@@ -368,16 +368,18 @@ def portfolio_digest(state: PipelineState) -> dict[str, Any]:
         "|-----------|------|------|--------|------------|----------|",
         hold_rows,
     )
-    md += """
-## 今日相对昨日的变化提示
-- 首日无对比（骨架试跑）
+    from .board_view import diff_actions
 
-## 审计摘要
-"""
+    changes = diff_actions(as_of)
+    md += "\n## 今日相对昨日的变化提示\n"
+    for line in changes:
+        md += f"- {line}\n"
+
+    md += "\n## 审计摘要\n"
     for code, aud in (state.get("audits") or {}).items():
         md += f"- {code}: {aud.get('verdict')} {aud.get('issues')}\n"
 
     paths.PORTFOLIO_BOARDS.mkdir(parents=True, exist_ok=True)
     board_path = paths.PORTFOLIO_BOARDS / f"{as_of}.md"
     board_path.write_text(md, encoding="utf-8")
-    return {"board_md": md, "board_path": str(board_path)}
+    return {"board_md": md, "board_path": str(board_path), "board_changes": changes}

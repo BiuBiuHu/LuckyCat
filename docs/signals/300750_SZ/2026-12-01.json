@@ -9,8 +9,8 @@
   "position_context": {
     "shares": 200,
     "cost": 180.0,
-    "last": 219.51,
-    "pnl_pct": 21.95,
+    "last": 220.0,
+    "pnl_pct": 22.22,
     "weight_pct": null,
     "max_weight_pct": 15
   },
@@ -27,12 +27,12 @@
   "evidence": [
     {
       "type": "FACT",
-      "text": "报价 last=219.51 chg_pct=0.324",
+      "text": "报价 last=220.0 chg_pct=0.548",
       "source": "akshare.stock_zh_a_spot_sina"
     },
     {
       "type": "FACT",
-      "text": "宁德时代(300750.SZ) 现价=219.51 日涨跌=0.324% 相对成本=21.95%",
+      "text": "宁德时代(300750.SZ) 现价=220.0 日涨跌=0.548% 相对成本=22.22%",
       "source": "akshare.stock_zh_a_spot_sina"
     },
     {

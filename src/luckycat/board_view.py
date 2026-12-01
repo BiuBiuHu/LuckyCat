@@ -1,0 +1,253 @@
+"""行动看板 / 信号卡视图：供 Web 台与 CLI 共用。"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from . import paths
+from .schema import DISCLAIMER
+
+TZ = timezone(timedelta(hours=8))
+
+
+def _today() -> str:
+    return datetime.now(TZ).strftime("%Y-%m-%d")
+
+
+def list_board_dates() -> list[str]:
+    if not paths.PORTFOLIO_BOARDS.exists():
+        return []
+    dates = sorted(
+        p.stem for p in paths.PORTFOLIO_BOARDS.glob("*.md") if p.stem[:4].isdigit()
+    )
+    return dates
+
+
+def list_signal_files(as_of: str | None = None) -> list[Path]:
+    if not paths.SIGNALS.exists():
+        return []
+    out: list[Path] = []
+    for d in paths.SIGNALS.iterdir():
+        if not d.is_dir():
+            continue
+        if as_of:
+            p = d / f"{as_of}.json"
+            if p.exists():
+                out.append(p)
+        else:
+            files = sorted(d.glob("*.json"))
+            if files:
+                out.append(files[-1])
+    return out
+
+
+def latest_as_of() -> str:
+    dates = list_board_dates()
+    if dates:
+        return dates[-1]
+    # fallback: newest signal date
+    newest: str | None = None
+    for p in list_signal_files():
+        if newest is None or p.stem > newest:
+            newest = p.stem
+    return newest or _today()
+
+
+def load_signals(as_of: str | None = None) -> dict[str, Any]:
+    as_of = as_of or latest_as_of()
+    cards: dict[str, Any] = {}
+    for p in list_signal_files(as_of):
+        try:
+            card = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        code = card.get("code") or p.parent.name.replace("_", ".")
+        cards[code] = card
+    return {"as_of": as_of, "signals": cards}
+
+
+def _bucket_action(action: str | None, gate: str | None) -> str:
+    if action in ("卖出", "减仓"):
+        return "sell"
+    if action == "加仓":
+        if gate == "红":
+            return "hold"  # 红灯压加仓
+        return "add"
+    return "hold"
+
+
+def build_action_board(
+    signals: dict[str, Any],
+    *,
+    as_of: str,
+    gate: str | None = None,
+    gate_note: str | None = None,
+    mode: str = "dry_run",
+    intent: str = "portfolio_review",
+    audits: dict[str, Any] | None = None,
+    changes: list[str] | None = None,
+) -> dict[str, Any]:
+    gate = gate or "数据不足"
+    sell: list[dict[str, Any]] = []
+    add: list[dict[str, Any]] = []
+    hold: list[dict[str, Any]] = []
+
+    for code, card in signals.items():
+        g = card.get("liquidity_gate") or gate
+        ctx = card.get("position_context") or {}
+        evidence0 = ""
+        if card.get("evidence"):
+            evidence0 = (card["evidence"][0] or {}).get("text") or ""
+        row = {
+            "code": code,
+            "name": card.get("name") or code,
+            "action": card.get("action"),
+            "confidence": card.get("confidence"),
+            "pnl_pct": ctx.get("pnl_pct"),
+            "max_weight_pct": ctx.get("max_weight_pct"),
+            "reason": evidence0[:80],
+            "trigger": "；".join(
+                (card.get("exit_rules") or card.get("add_rules") or ["—"])[:1]
+            ),
+            "liquidity_gate": g,
+        }
+        bucket = _bucket_action(card.get("action"), g)
+        if bucket == "sell":
+            sell.append(row)
+        elif bucket == "add":
+            add.append(row)
+        else:
+            hold.append(row)
+
+    board_path = paths.PORTFOLIO_BOARDS / f"{as_of}.md"
+    return {
+        "as_of": as_of,
+        "liquidity_gate": gate,
+        "gate_note": gate_note,
+        "mode": mode,
+        "intent": intent,
+        "disclaimer": DISCLAIMER,
+        "sell": sell,
+        "add": add,
+        "hold": hold,
+        "audits": audits or {},
+        "changes": changes or [],
+        "board_path": str(board_path) if board_path.exists() else None,
+        "board_md": board_path.read_text(encoding="utf-8") if board_path.exists() else None,
+        "counts": {
+            "sell": len(sell),
+            "add": len(add),
+            "hold": len(hold),
+            "signals": len(signals),
+        },
+    }
+
+
+def action_board_snapshot(as_of: str | None = None) -> dict[str, Any]:
+    packed = load_signals(as_of)
+    signals = packed["signals"]
+    as_of = packed["as_of"]
+    gate = "数据不足"
+    for card in signals.values():
+        if card.get("liquidity_gate"):
+            gate = card["liquidity_gate"]
+            break
+    # day-over-day changes from adjacent signal dates
+    changes = diff_actions(as_of)
+    return build_action_board(
+        signals,
+        as_of=as_of,
+        gate=gate,
+        changes=changes,
+    )
+
+
+def previous_as_of(as_of: str) -> str | None:
+    dates = list_board_dates()
+    # also include signal-only dates
+    sig_dates = set()
+    if paths.SIGNALS.exists():
+        for d in paths.SIGNALS.iterdir():
+            if d.is_dir():
+                for f in d.glob("*.json"):
+                    sig_dates.add(f.stem)
+    all_dates = sorted(set(dates) | sig_dates)
+    if as_of not in all_dates:
+        older = [d for d in all_dates if d < as_of]
+        return older[-1] if older else None
+    i = all_dates.index(as_of)
+    return all_dates[i - 1] if i > 0 else None
+
+
+def diff_actions(as_of: str) -> list[str]:
+    prev = previous_as_of(as_of)
+    if not prev:
+        return ["无昨日信号可对比（首日或仅单日样例）"]
+    today = load_signals(as_of)["signals"]
+    yesterday = load_signals(prev)["signals"]
+    notes: list[str] = []
+    codes = set(today) | set(yesterday)
+    for code in sorted(codes):
+        a = (today.get(code) or {}).get("action")
+        b = (yesterday.get(code) or {}).get("action")
+        name = (today.get(code) or yesterday.get(code) or {}).get("name") or code
+        if a and b and a != b:
+            notes.append(f"{name}({code}): {b} → {a}")
+        elif a and not b:
+            notes.append(f"{name}({code}): 新增信号 {a}")
+        elif b and not a:
+            notes.append(f"{name}({code}): 昨日 {b}，今日无卡")
+    return notes or [f"相对 {prev}：动作无变化"]
+
+
+def pipeline_summary(result: dict[str, Any]) -> dict[str, Any]:
+    signals = result.get("signals") or {}
+    as_of = result.get("as_of") or _today()
+    board = build_action_board(
+        signals,
+        as_of=as_of,
+        gate=result.get("liquidity_gate"),
+        gate_note=result.get("gate_note"),
+        mode=result.get("mode") or "dry_run",
+        intent=result.get("intent") or "portfolio_review",
+        audits=result.get("audits") or {},
+        changes=diff_actions(as_of),
+    )
+    actions = {
+        f"{(v.get('name') or k)}({k})": v.get("action") for k, v in signals.items()
+    }
+    return {
+        "ok": True,
+        "board_path": result.get("board_path"),
+        "gate": result.get("liquidity_gate"),
+        "gate_note": result.get("gate_note"),
+        "mode": result.get("mode"),
+        "intent": result.get("intent"),
+        "actions": actions,
+        "errors": result.get("errors") or [],
+        "board": board,
+        "signals": signals,
+        "audits": result.get("audits") or {},
+    }
+
+
+def save_latest_pipeline(summary: dict[str, Any]) -> Path:
+    out = paths.INTERNAL / "ui" / "latest_pipeline.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    payload = dict(summary)
+    payload["saved_at"] = datetime.now(TZ).strftime("%Y-%m-%dT%H:%M:%S%z")
+    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return out
+
+
+def load_latest_pipeline() -> dict[str, Any] | None:
+    p = paths.INTERNAL / "ui" / "latest_pipeline.json"
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None

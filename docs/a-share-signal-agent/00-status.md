@@ -22,18 +22,23 @@ cursor:
 |----|------|
 | LangGraph 包 | `src/luckycat/` |
 | CLI | `python -m luckycat run-portfolio` / `run-symbol` / `ui` |
-| 持仓实时看板 | `src/luckycat/ui_server.py` → `http://127.0.0.1:8765` |
+| 控制台 Web | `ui` → 持仓 / 行动看板 / 信号卡 / 流水线（WS） |
+| 提示词草稿 | `docs/prompts/signal/`（含 analyst/bull/bear/judge） |
 | 试跑证据 | `docs/a-share-signal-agent/05-evidence-skeleton.md` |
 | 样板看板 | `docs/portfolio/2026-12-01.md` |
+
+## 诚实边界
+
+- 分析仍为 **dry_run**；LLM、新闻/财务 API、央行 MLF/OMO、飞书 **未接通**  
+- 流动性门控默认「数据不足」，可用 UI/CLI 覆盖红灯用例  
 
 ## 阻塞 / 稍后
 
 1. GitHub 写权限 / 本机 push  
-2. LLM Key · 飞书 · 上海机  
+2. LLM Key · 飞书 · 上海机定时  
 
 ## 下一步
 
-1. 补 analyst/bull/bear/judge 提示词  
-2. 接 LLM 模式（有 Key 后）  
-3. 推远程  
-4. 看板可选手动对接行动信号列（卖/加仓/持有）
+1. 接 LLM 模式（有 Key 后）  
+2. 新闻/财务 Tool + 真门控数据  
+3. 推远程 · 飞书推送

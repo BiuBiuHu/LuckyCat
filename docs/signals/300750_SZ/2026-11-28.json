@@ -1,42 +1,41 @@
 {
   "code": "300750.SZ",
+  "name": "宁德时代",
   "as_of": "2026-11-28",
   "in_portfolio": true,
   "action": "持有",
-  "confidence": "中",
+  "confidence": "低",
   "horizon": "中线",
   "position_context": {
     "shares": 200,
     "cost": 180.0,
-    "last": 219.51,
-    "pnl_pct": 21.95,
+    "last": 220.23,
+    "pnl_pct": 22.35,
     "weight_pct": null,
     "max_weight_pct": 15
   },
   "entry_rules": [],
   "exit_rules": [],
-  "add_rules": [
-    "趋势确认且未超 max_weight 时可小额加仓；红灯禁止"
-  ],
+  "add_rules": [],
   "invalid_if": [
     "行情源失败超过1日",
     "持仓文件未更新"
   ],
-  "liquidity_gate": "数据不足",
+  "liquidity_gate": "红",
   "evidence": [
     {
       "type": "FACT",
-      "text": "报价 last=219.51 chg_pct=0.324",
+      "text": "报价 last=220.23 chg_pct=0.654",
       "source": "akshare.stock_zh_a_spot_sina"
     },
     {
       "type": "FACT",
-      "text": "现价=219.51 日涨跌=0.324% 相对成本=21.95%",
+      "text": "宁德时代(300750.SZ) 现价=220.23 日涨跌=0.654% 相对成本=22.35%",
       "source": "akshare.stock_zh_a_spot_sina"
     },
     {
       "type": "INFERENCE",
-      "text": "裁决倾向=偏多；门控=数据不足",
+      "text": "裁决倾向=偏多；门控=红",
       "source": "judge+liquidity-gate"
     }
   ],

@@ -1,5 +1,6 @@
 {
   "code": "600519.SH",
+  "name": "贵州茅台",
   "as_of": "2026-11-28",
   "in_portfolio": true,
   "action": "持有",
@@ -8,8 +9,8 @@
   "position_context": {
     "shares": 100,
     "cost": 1650.0,
-    "last": 1471.17,
-    "pnl_pct": -10.84,
+    "last": 1480.13,
+    "pnl_pct": -10.3,
     "weight_pct": null,
     "max_weight_pct": 20
   },
@@ -20,21 +21,21 @@
     "行情源失败超过1日",
     "持仓文件未更新"
   ],
-  "liquidity_gate": "数据不足",
+  "liquidity_gate": "红",
   "evidence": [
     {
       "type": "FACT",
-      "text": "报价 last=1471.17 chg_pct=0.387",
+      "text": "报价 last=1480.13 chg_pct=0.998",
       "source": "akshare.stock_zh_a_spot_sina"
     },
     {
       "type": "FACT",
-      "text": "现价=1471.17 日涨跌=0.387% 相对成本=-10.84%",
+      "text": "贵州茅台(600519.SH) 现价=1480.13 日涨跌=0.998% 相对成本=-10.3%",
       "source": "akshare.stock_zh_a_spot_sina"
     },
     {
       "type": "INFERENCE",
-      "text": "裁决倾向=中性；门控=数据不足",
+      "text": "裁决倾向=中性；门控=红",
       "source": "judge+liquidity-gate"
     }
   ],

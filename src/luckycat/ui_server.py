@@ -1,10 +1,4 @@
-"""本地持仓看板：HTTP + WebSocket 推送。
-
-说明：
-- UI 通道用 WebSocket 推送持仓快照 / 刷新状态（比轮询更实时）。
-- 行情数据源仍是 AkShare 新浪现货批量拉取，不是券商 tick 流；
-  刷新完成后通过 WS 立刻推给所有打开的页面。
-"""
+"""LuckyCat 本地控制台：持仓 + 行动看板 + 信号卡 + 流水线（HTTP + WebSocket）。"""
 
 from __future__ import annotations
 
@@ -15,351 +9,33 @@ import struct
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from .board_view import (
+    action_board_snapshot,
+    load_latest_pipeline,
+    load_signals,
+    pipeline_summary,
+    save_latest_pipeline,
+)
 from .paths import PORTFOLIO
 from .portfolio_view import refresh_and_persist, snapshot
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-
-INDEX_HTML = r"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>LuckyCat · 持仓看板</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,650&display=swap" rel="stylesheet" />
-<style>
-  :root {
-    --ink: #14201c;
-    --muted: #5b6b64;
-    --line: rgba(20, 32, 28, 0.10);
-    --panel: rgba(255,255,255,0.72);
-    --good: #0f7a4c;
-    --bad: #b42318;
-    --accent: #0e6b5c;
-    --shadow: 0 18px 50px rgba(20, 32, 28, 0.08);
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; min-height: 100%; }
-  body {
-    font-family: "DM Sans", system-ui, sans-serif;
-    color: var(--ink);
-    background:
-      radial-gradient(1200px 600px at 10% -10%, #d9efe6 0%, transparent 55%),
-      radial-gradient(900px 500px at 100% 0%, #e8f0d8 0%, transparent 50%),
-      linear-gradient(180deg, #eef3eb 0%, #f7f8f5 42%, #f3f6f2 100%);
-    background-attachment: fixed;
-  }
-  body::before {
-    content: "";
-    position: fixed; inset: 0; pointer-events: none; opacity: 0.35;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cpath d='M0 60h120M60 0v120' stroke='%2314201c' stroke-opacity='0.04'/%3E%3C/svg%3E");
-  }
-  .wrap { position: relative; max-width: 1100px; margin: 0 auto; padding: 28px 20px 64px; }
-  .brand {
-    font-family: "Fraunces", Georgia, serif;
-    font-weight: 650;
-    font-size: clamp(2.1rem, 5vw, 3.2rem);
-    letter-spacing: -0.03em;
-    margin: 0 0 6px;
-    opacity: 0; transform: translateY(10px);
-    animation: rise 0.7s ease forwards;
-  }
-  .sub {
-    color: var(--muted); margin: 0 0 22px; max-width: 42rem; line-height: 1.5;
-    opacity: 0; animation: rise 0.7s ease 0.08s forwards;
-  }
-  .toolbar {
-    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-    margin-bottom: 18px;
-    opacity: 0; animation: rise 0.7s ease 0.14s forwards;
-  }
-  .btn {
-    appearance: none; border: 1px solid var(--line); background: #fff;
-    color: var(--ink); border-radius: 10px; padding: 10px 14px;
-    font: 600 0.92rem "DM Sans", sans-serif; cursor: pointer;
-    transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
-  }
-  .btn:hover { transform: translateY(-1px); border-color: rgba(14,107,92,0.35); }
-  .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
-  .btn:disabled { opacity: 0.55; cursor: wait; transform: none; }
-  .meta {
-    color: var(--muted); font-size: 0.88rem; display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
-  }
-  .dot {
-    width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
-    display: inline-block; box-shadow: 0 0 0 0 rgba(14,107,92,0.45);
-  }
-  .dot.live { animation: pulse 1.8s ease infinite; }
-  .dot.busy { background: #c47b16; animation: pulse 0.9s ease infinite; }
-  .dot.err { background: var(--bad); animation: none; }
-  .stats {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
-    margin-bottom: 18px;
-    opacity: 0; animation: rise 0.7s ease 0.2s forwards;
-  }
-  @media (max-width: 820px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .stat {
-    background: var(--panel); backdrop-filter: blur(8px);
-    border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px;
-    box-shadow: var(--shadow);
-  }
-  .stat .label { color: var(--muted); font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; }
-  .stat .value {
-    font-family: "Fraunces", Georgia, serif; font-size: 1.55rem; margin-top: 6px;
-    font-variant-numeric: tabular-nums;
-  }
-  .panel {
-    background: var(--panel); backdrop-filter: blur(8px);
-    border: 1px solid var(--line); border-radius: 18px; overflow: hidden;
-    box-shadow: var(--shadow);
-    opacity: 0; animation: rise 0.7s ease 0.26s forwards;
-  }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { padding: 14px 16px; text-align: left; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
-  th { font-size: 0.75rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); background: rgba(255,255,255,0.5); }
-  tbody tr:hover { background: rgba(215,238,231,0.45); }
-  tbody tr.enter { animation: rowIn 0.45s ease both; }
-  tbody tr.flash td { animation: flash 0.7s ease; }
-  .name { font-weight: 600; }
-  .code { color: var(--muted); font-size: 0.85rem; }
-  .up { color: var(--bad); }
-  .down { color: var(--good); }
-  .flat { color: var(--muted); }
-  .foot { margin-top: 16px; color: var(--muted); font-size: 0.82rem; line-height: 1.5; }
-  .errbox {
-    margin: 0 0 14px; padding: 12px 14px; border-radius: 12px;
-    background: #fdeceb; color: #7a1c14; border: 1px solid #f3c0ba;
-    display: none;
-  }
-  @keyframes rise { to { opacity: 1; transform: none; } }
-  @keyframes rowIn {
-    from { opacity: 0; transform: translateY(6px); }
-    to { opacity: 1; transform: none; }
-  }
-  @keyframes flash {
-    0% { background: rgba(215,238,231,0.9); }
-    100% { background: transparent; }
-  }
-  @keyframes pulse {
-    0% { box-shadow: 0 0 0 0 rgba(14,107,92,0.45); }
-    70% { box-shadow: 0 0 0 10px rgba(14,107,92,0); }
-    100% { box-shadow: 0 0 0 0 rgba(14,107,92,0); }
-  }
-</style>
-</head>
-<body>
-  <div class="wrap">
-    <h1 class="brand">LuckyCat</h1>
-    <p class="sub">持仓看板 · WebSocket 推送本地快照；行情仍为新浪现价批量刷新（非券商 tick）。研究信号 ≠ 投资建议。</p>
-    <div class="toolbar">
-      <button class="btn primary" id="btnRefresh" type="button">刷新行情</button>
-      <button class="btn" id="btnReload" type="button">重载本地</button>
-      <div class="meta">
-        <span class="dot live" id="statusDot"></span>
-        <span id="statusText">连接中…</span>
-        <span id="transport"></span>
-        <span id="fetchedAt"></span>
-      </div>
-    </div>
-    <div class="errbox" id="errBox"></div>
-    <div class="stats" id="stats"></div>
-    <div class="panel">
-      <table>
-        <thead>
-          <tr>
-            <th>名称 / 代码</th>
-            <th>现价</th>
-            <th>持仓</th>
-            <th>市值</th>
-            <th>当日</th>
-            <th>相对成本</th>
-            <th>权重</th>
-          </tr>
-        </thead>
-        <tbody id="tbody"></tbody>
-      </table>
-    </div>
-    <p class="foot" id="foot"></p>
-  </div>
-<script>
-const fmt = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
-const fmtInt = new Intl.NumberFormat("zh-CN");
-let ws = null;
-let pollTimer = null;
-let lastJson = "";
-
-function money(n) {
-  if (n == null || Number.isNaN(n)) return "—";
-  return fmt.format(n);
-}
-function pct(n) {
-  if (n == null || Number.isNaN(n)) return "—";
-  return (n > 0 ? "+" : "") + fmt.format(n) + "%";
-}
-function tone(n) {
-  if (n == null || Number.isNaN(n) || n === 0) return "flat";
-  return n > 0 ? "up" : "down";
-}
-function setStatus(kind, text) {
-  document.getElementById("statusDot").className = "dot " + kind;
-  document.getElementById("statusText").textContent = text;
-}
-function render(data, flash) {
-  const raw = JSON.stringify(data);
-  const changed = raw !== lastJson;
-  lastJson = raw;
-  const t = data.totals || {};
-  document.getElementById("stats").innerHTML = `
-    <div class="stat"><div class="label">总市值</div><div class="value">${money(t.market_value)}</div></div>
-    <div class="stat"><div class="label">总成本</div><div class="value">${money(t.cost_value)}</div></div>
-    <div class="stat"><div class="label">相对成本</div><div class="value ${tone(t.pnl_vs_cost_pct)}">${pct(t.pnl_vs_cost_pct)}</div></div>
-    <div class="stat"><div class="label">当日盈亏</div><div class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}</div></div>
-  `;
-  const rows = data.positions || [];
-  const tb = document.getElementById("tbody");
-  tb.innerHTML = rows.map((p, i) => `
-    <tr class="enter${flash && changed ? " flash" : ""}" style="animation-delay:${i * 40}ms">
-      <td><div class="name">${p.name || ""}</div><div class="code">${p.code || ""}</div></td>
-      <td>${money(p.last)}</td>
-      <td>${fmtInt.format(p.shares || 0)} 股</td>
-      <td>${money(p.market_value)}</td>
-      <td class="${tone(p.day_pnl_pct)}">${pct(p.day_pnl_pct)}<div class="code">${money(p.day_pnl)}</div></td>
-      <td class="${tone(p.pnl_pct_vs_cost)}">${pct(p.pnl_pct_vs_cost)}</td>
-      <td>${p.weight_pct != null ? money(p.weight_pct) + "%" : "—"}</td>
-    </tr>
-  `).join("");
-  document.getElementById("fetchedAt").textContent = data.fetched_at
-    ? `行情时间 ${data.fetched_at}` : "尚未拉取行情";
-  document.getElementById("foot").textContent = data.disclaimer || "";
-}
-function applyStatus(st) {
-  const btn = document.getElementById("btnRefresh");
-  if (st.refreshing) {
-    btn.disabled = true;
-    setStatus("busy", "后台刷新行情中…");
-  } else {
-    btn.disabled = false;
-    if (st.last_error) {
-      setStatus("err", "刷新失败");
-      const box = document.getElementById("errBox");
-      box.style.display = "block";
-      box.textContent = st.last_error;
-    }
-  }
-}
-function handleMessage(msg) {
-  if (!msg || !msg.type) return;
-  if (msg.type === "holdings") {
-    render(msg.data, true);
-    if (!msg.data || !document.getElementById("btnRefresh").disabled) {
-      setStatus("live", "WebSocket 已推送");
-    }
-    document.getElementById("errBox").style.display = "none";
-  } else if (msg.type === "status") {
-    applyStatus(msg.data || {});
-  } else if (msg.type === "error") {
-    setStatus("err", msg.message || "错误");
-    const box = document.getElementById("errBox");
-    box.style.display = "block";
-    box.textContent = msg.message || "错误";
-  } else if (msg.type === "pong") {
-    /* ignore */
-  }
-}
-async function loadHoldingsHttp() {
-  const res = await fetch("/api/holdings");
-  if (!res.ok) throw new Error("读取持仓失败 " + res.status);
-  const data = await res.json();
-  render(data, true);
-  return data;
-}
-function startPollFallback() {
-  if (pollTimer) return;
-  document.getElementById("transport").textContent = "HTTP 轮询";
-  const tick = async () => {
-    try {
-      await loadHoldingsHttp();
-      setStatus("live", "已同步本地持仓");
-    } catch (e) {
-      setStatus("err", String(e.message || e));
-    }
-  };
-  tick();
-  pollTimer = setInterval(tick, 5000);
-}
-function stopPollFallback() {
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
-}
-function connectWs() {
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const url = `${proto}://${location.host}/ws`;
-  ws = new WebSocket(url);
-  ws.onopen = () => {
-    stopPollFallback();
-    document.getElementById("transport").textContent = "WebSocket";
-    setStatus("live", "WebSocket 已连接");
-    ws.send(JSON.stringify({ op: "subscribe" }));
-  };
-  ws.onmessage = (ev) => {
-    try { handleMessage(JSON.parse(ev.data)); }
-    catch (e) { console.warn(e); }
-  };
-  ws.onclose = () => {
-    setStatus("busy", "WebSocket 断开，回退轮询…");
-    startPollFallback();
-    setTimeout(connectWs, 2000);
-  };
-  ws.onerror = () => {
-    try { ws.close(); } catch (_) {}
-  };
-}
-function refreshQuotes() {
-  const btn = document.getElementById("btnRefresh");
-  btn.disabled = true;
-  setStatus("busy", "正在拉行情（新浪全市场，可能需约 1 分钟）…");
-  document.getElementById("errBox").style.display = "none";
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ op: "refresh" }));
-    return;
-  }
-  fetch("/api/refresh?async=1", { method: "POST" })
-    .then((r) => r.json())
-    .then(() => setStatus("busy", "后台刷新行情中…"))
-    .catch((e) => {
-      btn.disabled = false;
-      setStatus("err", String(e.message || e));
-    });
-}
-function reloadLocal() {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ op: "snapshot" }));
-    return;
-  }
-  loadHoldingsHttp().catch((e) => setStatus("err", String(e.message || e)));
-}
-document.getElementById("btnRefresh").addEventListener("click", refreshQuotes);
-document.getElementById("btnReload").addEventListener("click", reloadLocal);
-connectWs();
-</script>
-</body>
-</html>
-"""
-
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+CONSOLE_HTML = STATIC_DIR / "console.html"
 
 _lock = threading.Lock()
 _state: dict[str, Any] = {
     "refreshing": False,
+    "running": False,
     "last_error": None,
     "last_refresh_started_at": None,
     "last_refresh_finished_at": None,
+    "last_run_started_at": None,
+    "last_run_finished_at": None,
 }
 _clients: set["WsClient"] = set()
 _clients_lock = threading.Lock()
@@ -382,9 +58,8 @@ class WsClient:
 
     def send_text(self, text: str) -> None:
         payload = text.encode("utf-8")
-        header = bytearray()
+        header = bytearray([0x81])
         n = len(payload)
-        header.append(0x81)  # FIN + text
         if n < 126:
             header.append(n)
         elif n < (1 << 16):
@@ -428,6 +103,21 @@ def _push_holdings() -> None:
     _broadcast({"type": "status", "data": _status_payload()})
 
 
+def _push_board() -> None:
+    try:
+        board = action_board_snapshot()
+        packed = load_signals(board.get("as_of"))
+    except Exception as e:  # noqa: BLE001
+        _broadcast({"type": "error", "message": str(e)})
+        return
+    _broadcast({"type": "board", "data": board})
+    _broadcast({"type": "pipeline", "data": {
+        **(load_latest_pipeline() or {}),
+        "board": board,
+        "signals": packed.get("signals") or {},
+    }})
+
+
 def _do_refresh() -> None:
     with _lock:
         if _state["refreshing"]:
@@ -451,8 +141,62 @@ def _do_refresh() -> None:
         _broadcast({"type": "status", "data": _status_payload()})
 
 
+def _do_run_portfolio(*, gate: str | None = None, mode: str = "dry_run") -> dict[str, Any]:
+    with _lock:
+        if _state["running"]:
+            raise RuntimeError("已有流水线在运行")
+        _state["running"] = True
+        _state["last_error"] = None
+        _state["last_run_started_at"] = time.time()
+    _broadcast({"type": "status", "data": _status_payload()})
+    try:
+        from datetime import datetime, timedelta, timezone
+
+        from .graph import run_portfolio
+
+        today = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+        result = run_portfolio(
+            mode=mode or "dry_run",
+            as_of=today,
+            liquidity_gate=gate,
+        )
+        summary = pipeline_summary(result)
+        save_latest_pipeline(summary)
+        with _lock:
+            _state["last_run_finished_at"] = time.time()
+        _broadcast({"type": "pipeline", "data": summary})
+        if summary.get("board"):
+            _broadcast({"type": "board", "data": summary["board"]})
+        try:
+            _broadcast({"type": "holdings", "data": snapshot()})
+        except Exception:  # noqa: BLE001
+            pass
+        return summary
+    except Exception as e:  # noqa: BLE001
+        with _lock:
+            _state["last_error"] = str(e)
+        _broadcast({"type": "error", "message": str(e)})
+        raise
+    finally:
+        with _lock:
+            _state["running"] = False
+        _broadcast({"type": "status", "data": _status_payload()})
+
+
+def _do_run_symbol(code: str, *, mode: str = "dry_run") -> dict[str, Any]:
+    from .graph import run_symbol
+
+    result = run_symbol(code, mode=mode or "dry_run")
+    summary = pipeline_summary(result)
+    save_latest_pipeline(summary)
+    card = (result.get("signals") or {}).get(code)
+    _broadcast({"type": "pipeline", "data": summary})
+    if summary.get("board"):
+        _broadcast({"type": "board", "data": summary["board"]})
+    return {"summary": summary, "card": card, "errors": result.get("errors") or []}
+
+
 def _watch_portfolio(quote_interval_sec: float | None) -> None:
-    """Watch portfolio.yaml mtime; optionally auto-refresh quotes."""
     last_mtime: float | None = None
     last_quote = 0.0
     while not _stop.is_set():
@@ -470,7 +214,7 @@ def _watch_portfolio(quote_interval_sec: float | None) -> None:
             if now - last_quote >= quote_interval_sec:
                 last_quote = now
                 with _lock:
-                    busy = _state["refreshing"]
+                    busy = _state["refreshing"] or _state["running"]
                 if not busy:
                     threading.Thread(target=_do_refresh, daemon=True).start()
         _stop.wait(1.0)
@@ -512,8 +256,20 @@ def _json_bytes(obj: Any, status: int = 200) -> tuple[int, bytes, str]:
     return status, body, "application/json; charset=utf-8"
 
 
+def _read_json_body(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
+    length = int(handler.headers.get("Content-Length") or 0)
+    if length <= 0:
+        return {}
+    raw = handler.rfile.read(length)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 class HoldingsHandler(BaseHTTPRequestHandler):
-    server_version = "LuckyCatHoldings/0.2"
+    server_version = "LuckyCatConsole/0.3"
 
     def log_message(self, fmt: str, *args: Any) -> None:
         import sys
@@ -542,14 +298,37 @@ class HoldingsHandler(BaseHTTPRequestHandler):
         if path == "/ws":
             self._handle_websocket()
             return
-        if path == "/":
-            self._send(200, INDEX_HTML.encode("utf-8"), "text/html; charset=utf-8")
+        if path in ("/", "/index.html", "/console"):
+            html = CONSOLE_HTML.read_text(encoding="utf-8").encode("utf-8")
+            self._send(200, html, "text/html; charset=utf-8")
             return
         if path == "/api/holdings":
             try:
                 status, body, ctype = _json_bytes(snapshot())
             except Exception as e:  # noqa: BLE001
                 status, body, ctype = _json_bytes({"error": str(e)}, 500)
+            self._send(status, body, ctype)
+            return
+        if path == "/api/board":
+            try:
+                status, body, ctype = _json_bytes(action_board_snapshot())
+            except Exception as e:  # noqa: BLE001
+                status, body, ctype = _json_bytes({"error": str(e)}, 500)
+            self._send(status, body, ctype)
+            return
+        if path == "/api/signals":
+            try:
+                status, body, ctype = _json_bytes(load_signals())
+            except Exception as e:  # noqa: BLE001
+                status, body, ctype = _json_bytes({"error": str(e)}, 500)
+            self._send(status, body, ctype)
+            return
+        if path == "/api/pipeline/latest":
+            latest = load_latest_pipeline()
+            if not latest:
+                status, body, ctype = _json_bytes({"empty": True})
+            else:
+                status, body, ctype = _json_bytes(latest)
             self._send(status, body, ctype)
             return
         if path == "/api/status":
@@ -568,41 +347,70 @@ class HoldingsHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
         qs = parse_qs(parsed.query)
-        async_mode = qs.get("async", ["0"])[0] in {"1", "true", "yes"}
-        if path != "/api/refresh":
-            self._send(404, b'{"error":"not found"}', "application/json")
-            return
-        with _lock:
-            if _state["refreshing"]:
-                status, body, ctype = _json_bytes({"error": "已有刷新在进行中"}, 409)
-                self._send(status, body, ctype)
+        body = _read_json_body(self)
+
+        if path == "/api/refresh":
+            async_mode = qs.get("async", ["0"])[0] in {"1", "true", "yes"}
+            with _lock:
+                if _state["refreshing"]:
+                    status, raw, ctype = _json_bytes({"error": "已有刷新在进行中"}, 409)
+                    self._send(status, raw, ctype)
+                    return
+            if async_mode:
+                threading.Thread(target=_do_refresh, daemon=True).start()
+                status, raw, ctype = _json_bytes({"ok": True, "refreshing": True})
+                self._send(status, raw, ctype)
                 return
-        if async_mode:
-            threading.Thread(target=_do_refresh, daemon=True).start()
-            status, body, ctype = _json_bytes({"ok": True, "refreshing": True})
-            self._send(status, body, ctype)
+            try:
+                data = refresh_and_persist()
+                _broadcast({"type": "holdings", "data": data})
+                status, raw, ctype = _json_bytes(data)
+                self._send(status, raw, ctype)
+            except Exception as e:  # noqa: BLE001
+                status, raw, ctype = _json_bytes({"error": str(e)}, 500)
+                self._send(status, raw, ctype)
             return
-        # sync path still supported
-        try:
-            with _lock:
-                _state["refreshing"] = True
-                _state["last_error"] = None
-                _state["last_refresh_started_at"] = time.time()
-            data = refresh_and_persist()
-            with _lock:
-                _state["last_refresh_finished_at"] = time.time()
-            _broadcast({"type": "holdings", "data": data})
-            status, body, ctype = _json_bytes(data)
-            self._send(status, body, ctype)
-        except Exception as e:  # noqa: BLE001
-            with _lock:
-                _state["last_error"] = str(e)
-            status, body, ctype = _json_bytes({"error": str(e)}, 500)
-            self._send(status, body, ctype)
-        finally:
-            with _lock:
-                _state["refreshing"] = False
-            _broadcast({"type": "status", "data": _status_payload()})
+
+        if path == "/api/run-portfolio":
+            gate = body.get("gate") or None
+            mode = body.get("mode") or "dry_run"
+            async_mode = body.get("async") or qs.get("async", ["0"])[0] in {"1", "true", "yes"}
+            if async_mode:
+                def _job() -> None:
+                    try:
+                        _do_run_portfolio(gate=gate, mode=mode)
+                    except Exception:  # noqa: BLE001
+                        pass
+
+                threading.Thread(target=_job, daemon=True).start()
+                status, raw, ctype = _json_bytes({"ok": True, "running": True})
+                self._send(status, raw, ctype)
+                return
+            try:
+                summary = _do_run_portfolio(gate=gate, mode=mode)
+                status, raw, ctype = _json_bytes(summary)
+                self._send(status, raw, ctype)
+            except Exception as e:  # noqa: BLE001
+                status, raw, ctype = _json_bytes({"error": str(e)}, 500)
+                self._send(status, raw, ctype)
+            return
+
+        if path == "/api/run-symbol":
+            code = (body.get("code") or "").strip()
+            if not code:
+                status, raw, ctype = _json_bytes({"error": "缺少 code"}, 400)
+                self._send(status, raw, ctype)
+                return
+            try:
+                out = _do_run_symbol(code, mode=body.get("mode") or "dry_run")
+                status, raw, ctype = _json_bytes(out)
+                self._send(status, raw, ctype)
+            except Exception as e:  # noqa: BLE001
+                status, raw, ctype = _json_bytes({"error": str(e)}, 500)
+                self._send(status, raw, ctype)
+            return
+
+        self._send(404, b'{"error":"not found"}', "application/json")
 
     def _handle_websocket(self) -> None:
         key = self.headers.get("Sec-WebSocket-Key")
@@ -619,10 +427,14 @@ class HoldingsHandler(BaseHTTPRequestHandler):
         client = WsClient(self)
         with _clients_lock:
             _clients.add(client)
-        # initial push
         try:
             client.send_json({"type": "status", "data": _status_payload()})
             client.send_json({"type": "holdings", "data": snapshot()})
+            board = action_board_snapshot()
+            client.send_json({"type": "board", "data": board})
+            latest = load_latest_pipeline()
+            if latest:
+                client.send_json({"type": "pipeline", "data": latest})
         except Exception:  # noqa: BLE001
             pass
 
@@ -630,10 +442,9 @@ class HoldingsHandler(BaseHTTPRequestHandler):
         try:
             while not _stop.is_set() and client.alive:
                 opcode, payload = _read_ws_frame(conn)
-                if opcode == 0x8:  # close
+                if opcode == 0x8:
                     break
-                if opcode == 0x9:  # ping
-                    # pong
+                if opcode == 0x9:
                     frame = bytearray([0x8A, len(payload)]) + payload
                     with client.lock:
                         conn.sendall(frame)
@@ -647,9 +458,24 @@ class HoldingsHandler(BaseHTTPRequestHandler):
                 op = (msg or {}).get("op")
                 if op in {"subscribe", "snapshot"}:
                     client.send_json({"type": "holdings", "data": snapshot()})
+                    client.send_json({"type": "board", "data": action_board_snapshot()})
                     client.send_json({"type": "status", "data": _status_payload()})
+                    latest = load_latest_pipeline()
+                    if latest:
+                        client.send_json({"type": "pipeline", "data": latest})
                 elif op == "refresh":
                     threading.Thread(target=_do_refresh, daemon=True).start()
+                elif op == "run_portfolio":
+                    gate = msg.get("gate")
+                    mode = msg.get("mode") or "dry_run"
+
+                    def _job(g=gate, m=mode) -> None:
+                        try:
+                            _do_run_portfolio(gate=g, mode=m)
+                        except Exception:  # noqa: BLE001
+                            pass
+
+                    threading.Thread(target=_job, daemon=True).start()
                     client.send_json({"type": "status", "data": _status_payload()})
                 elif op == "ping":
                     client.send_json({"type": "pong", "ts": time.time()})
@@ -676,11 +502,11 @@ def serve(
     watcher.start()
     httpd = ThreadingHTTPServer((host, port), HoldingsHandler)
     url = f"http://{host}:{port}/"
-    print(f"LuckyCat 持仓看板: {url}", flush=True)
+    print(f"LuckyCat 控制台: {url}", flush=True)
     print(f"WebSocket: ws://{host}:{port}/ws", flush=True)
+    print("页签：持仓 · 行动看板 · 信号卡 · 流水线", flush=True)
     if quote_interval_sec:
         print(f"自动拉行情间隔: {quote_interval_sec:.0f}s", flush=True)
-    print("Ctrl+C 停止。portfolio.yaml 变更与行情刷新会经 WS 推送。", flush=True)
     if open_browser:
         try:
             import webbrowser

@@ -20,6 +20,8 @@ dist/
 # runtime outputs
 internal/quotes/*.json
 !internal/quotes/.gitkeep
+internal/ui/*.json
+!internal/ui/.gitkeep
 data/paper-ledger/
 data/portfolio/
 logs/
