@@ -1,20 +1,19 @@
-"""OpenAI-compatible LLM client（默认 DeepSeek Flash）。"""
+"""OpenAI-compatible LLM client（默认通义千问 Qwen-Flash / 百炼）。"""
 
 from __future__ import annotations
 
 import json
 import os
 import re
-from pathlib import Path
 from typing import Any
 
 import httpx
 
 from . import paths
 
-# 兼容旧 .env 命名；默认走 DeepSeek Flash
-DEFAULT_BASE = "https://api.deepseek.com/v1"
-DEFAULT_MODEL = "deepseek-flash"
+# 首期默认：阿里云百炼 OpenAI 兼容接口 + qwen-flash
+DEFAULT_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+DEFAULT_MODEL = "qwen-flash"
 
 
 def _load_dotenv() -> None:
@@ -26,7 +25,6 @@ def _load_dotenv() -> None:
 
         load_dotenv(env_path, override=False)
     except Exception:  # noqa: BLE001
-        # 无 python-dotenv 时手解析 KEY=
         for line in env_path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
@@ -42,6 +40,7 @@ _load_dotenv()
 def llm_config() -> dict[str, Any]:
     key = (
         os.environ.get("LLM_API_KEY")
+        or os.environ.get("DASHSCOPE_API_KEY")
         or os.environ.get("DEEPSEEK_API_KEY")
         or ""
     ).strip()
@@ -55,6 +54,9 @@ def llm_config() -> dict[str, Any]:
             or DEFAULT_MODEL
         ),
         "ready": bool(key),
+        "provider": "dashscope"
+        if "dashscope" in (os.environ.get("LLM_BASE_URL") or DEFAULT_BASE)
+        else "openai-compatible",
     }
 
 
@@ -99,9 +101,9 @@ def chat_json(
 ) -> dict[str, Any]:
     cfg = llm_config()
     if not cfg["ready"]:
-        raise RuntimeError("LLM_API_KEY / DEEPSEEK_API_KEY 未配置")
+        raise RuntimeError("LLM_API_KEY / DASHSCOPE_API_KEY 未配置")
 
-    payload = {
+    payload: dict[str, Any] = {
         "model": model or cfg["model"],
         "temperature": temperature,
         "messages": [
@@ -112,18 +114,24 @@ def chat_json(
                 + "\n\n请只输出一个 JSON 对象，不要 Markdown 解释。",
             },
         ],
-        # DeepSeek 思考模式：首期关闭以控成本
-        "thinking": {"type": "disabled"},
     }
-    url = f"{cfg['base_url']}/chat/completions"
+    # 控成本：关闭思考链（百炼 / DeepSeek 字段不同，失败则去掉重试）
+    base = cfg["base_url"]
+    if "dashscope" in base:
+        payload["enable_thinking"] = False
+    elif "deepseek" in base:
+        payload["thinking"] = {"type": "disabled"}
+
+    url = f"{base}/chat/completions"
     headers = {
         "Authorization": f"Bearer {cfg['api_key']}",
         "Content-Type": "application/json",
     }
     with httpx.Client(timeout=timeout) as client:
         resp = client.post(url, headers=headers, json=payload)
-        # 部分网关不认 thinking 字段
-        if resp.status_code >= 400 and "thinking" in (resp.text or ""):
+        if resp.status_code >= 400:
+            # 去掉厂商扩展字段再试一次
+            payload.pop("enable_thinking", None)
             payload.pop("thinking", None)
             resp = client.post(url, headers=headers, json=payload)
         resp.raise_for_status()

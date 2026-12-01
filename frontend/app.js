@@ -315,8 +315,8 @@
       const hint = document.getElementById("modeHint");
       if (hint) {
         hint.textContent = st.llm_ready
-          ? `llm · ${st.llm_model || "deepseek-flash"}`
-          : "dry_run（未配置 LLM_API_KEY）";
+          ? `llm · ${st.llm_model || "qwen-flash"}`
+          : "dry_run（未配置 LLM_API_KEY / DASHSCOPE_API_KEY）";
       }
     })
     .catch(() => {

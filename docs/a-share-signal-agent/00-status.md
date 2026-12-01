@@ -30,18 +30,18 @@ cursor:
 
 ## 诚实边界
 
-- **LLM 模式已接线**：默认 DeepSeek Flash（`LLM_MODEL=deepseek-flash`）；`bull/bear/judge/trader` 在 `mode=llm` 且有 Key 时走模型，失败回退 dry_run  
+- **LLM 模式已接线**：默认通义千问 **Qwen-Flash**（百炼 `compatible-mode`）；`bull/bear/judge/trader` 在 `mode=llm` 且有 Key 时走模型，失败回退 dry_run  
 - 新闻/财务 API、央行 MLF/OMO、飞书 **仍未接通**；分析师节点仍是报价启发式 + 缺口标注  
 - 流动性门控默认「数据不足」，可用 UI/CLI 覆盖红灯用例  
 
 ## 阻塞 / 稍后
 
 1. GitHub 写权限 / 本机 push  
-2. **ECS / `.env` 配置 `LLM_API_KEY`（或 `DEEPSEEK_API_KEY`）**  
+2. **ECS / `.env` 配置 `LLM_API_KEY` 或 `DASHSCOPE_API_KEY`（百炼 Key）**  
 3. 飞书 · 上海机定时  
 
 ## 下一步
 
-1. 写入 DeepSeek Key 后在 UI 点「跑持仓复盘」验收 llm 信号  
+1. 写入百炼 Key 后在 UI 点「跑持仓复盘」验收 llm 信号  
 2. 新闻/财务 Tool + 真门控数据  
 3. 推远程 · 飞书推送
