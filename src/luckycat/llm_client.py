@@ -80,19 +80,21 @@ def _extract_json(text: str) -> dict[str, Any]:
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
-    try:
-        data = json.loads(text)
-        if isinstance(data, dict):
-            return data
-    except json.JSONDecodeError:
-        pass
+    candidates = [text]
     m = re.search(r"\{[\s\S]*\}", text)
-    if not m:
-        raise ValueError("LLM 未返回 JSON 对象")
-    data = json.loads(m.group(0))
-    if not isinstance(data, dict):
-        raise ValueError("LLM JSON 顶层须为对象")
-    return data
+    if m:
+        candidates.append(m.group(0))
+    last_err: Exception | None = None
+    for cand in candidates:
+        for variant in (cand, re.sub(r",\s*([}\]])", r"\1", cand)):
+            try:
+                data = json.loads(variant)
+                if isinstance(data, dict):
+                    return data
+            except Exception as e:  # noqa: BLE001
+                last_err = e
+                continue
+    raise ValueError(f"LLM 未返回可用 JSON: {last_err}")
 
 
 def chat_json(
