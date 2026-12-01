@@ -9,6 +9,7 @@
   const fmtInt = new Intl.NumberFormat("zh-CN");
   let ws = null;
   let pollTimer = null;
+  let runMode = "dry_run";
 
   function api(path, opts) {
     return fetch(`${API_BASE}${path}`, opts).then(async (r) => {
@@ -268,13 +269,13 @@
     showErr("");
     switchTab("board");
     if (ws && ws.readyState === 1) {
-      ws.send(JSON.stringify({ op: "run_portfolio", gate: gate || null, mode: "dry_run" }));
+      ws.send(JSON.stringify({ op: "run_portfolio", gate: gate || null, mode: runMode }));
       return;
     }
     api("/api/run-portfolio", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ gate: gate || null, mode: "dry_run" }),
+      body: JSON.stringify({ gate: gate || null, mode: runMode }),
     })
       .then((d) => {
         renderPipelineSummary(d);
@@ -295,7 +296,7 @@
     api("/api/run-symbol", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, mode: "dry_run" }),
+      body: JSON.stringify({ code, mode: runMode }),
     })
       .then((d) => {
         document.getElementById("pipeLog").textContent = JSON.stringify(d.card || d, null, 2);
@@ -308,9 +309,26 @@
   };
 
   document.getElementById("apiBaseLabel").textContent = API_BASE || "(同源 / nginx 反代)";
-  connectWs();
-  loadAll().catch((e) => {
-    setStatus("err", String(e.message || e));
-    showErr(String(e.message || e));
-  });
+  api("/api/status")
+    .then((st) => {
+      runMode = st.default_mode || (st.llm_ready ? "llm" : "dry_run");
+      const hint = document.getElementById("modeHint");
+      if (hint) {
+        hint.textContent = st.llm_ready
+          ? `llm · ${st.llm_model || "deepseek-flash"}`
+          : "dry_run（未配置 LLM_API_KEY）";
+      }
+    })
+    .catch(() => {
+      runMode = "dry_run";
+      const hint = document.getElementById("modeHint");
+      if (hint) hint.textContent = "dry_run";
+    })
+    .finally(() => {
+      connectWs();
+      loadAll().catch((e) => {
+        setStatus("err", String(e.message || e));
+        showErr(String(e.message || e));
+      });
+    });
 })();

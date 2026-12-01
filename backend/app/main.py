@@ -126,6 +126,17 @@ def api_status() -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         st["snapshot_error"] = str(e)
     st["ws_clients"] = len(_clients)
+    try:
+        from luckycat.llm_client import llm_config
+
+        cfg = llm_config()
+        st["llm_ready"] = bool(cfg.get("ready"))
+        st["llm_model"] = cfg.get("model")
+        st["default_mode"] = "llm" if cfg.get("ready") else "dry_run"
+    except Exception as e:  # noqa: BLE001
+        st["llm_ready"] = False
+        st["default_mode"] = "dry_run"
+        st["llm_error"] = str(e)
     return st
 
 

@@ -19,7 +19,7 @@
     <h1 class="brand">LuckyCat</h1>
     <p class="sub">
       前后端分离控制台 · 持仓 / 行动看板 / 信号卡 / 流水线。
-      研究信号 ≠ 投资建议。当前分析多为 dry_run；LLM / 央行真门控 / 飞书未接通。
+      研究信号 ≠ 投资建议。有 Key 时默认 DeepSeek Flash（llm）；新闻/财务/央行真门控/飞书仍未接通。
       API：<span id="apiBaseLabel"></span>
     </p>
     <div class="tabs" id="tabs">
@@ -48,7 +48,7 @@
     </div>
     <div class="errbox" id="errBox"></div>
     <div class="notebox" id="limitBox">
-      能力边界：dry_run · 新闻/财务未接 · 流动性默认「数据不足」· 无飞书推送。
+      能力边界：<span id="modeHint">检测中…</span> · 新闻/财务未接 · 流动性默认「数据不足」· 无飞书推送。
       Mac 上旧的一体式 <code>luckycat ui</code> 与本前后端分离线上方案是两套入口，勿混用配置。
     </div>
 

@@ -155,7 +155,7 @@ def analyst_bundle(state: PipelineState) -> dict[str, Any]:
     return {"analyst_tech": tech, "analyst_news": news, "analyst_fund": fund}
 
 
-def bull_bear_judge(state: PipelineState) -> dict[str, Any]:
+def _bull_bear_judge_dry(state: PipelineState) -> dict[str, Any]:
     tech = state.get("analyst_tech") or {}
     pnl = tech.get("pnl_pct_vs_cost")
     chg = tech.get("chg_pct")
@@ -174,7 +174,6 @@ def bull_bear_judge(state: PipelineState) -> dict[str, Any]:
     if not bear_pts:
         bear_pts.append("暂无明显空头量价证据（dry_run）")
 
-    # 简单裁决
     score = 0
     if chg is not None:
         score += 1 if float(chg) > 0 else -1
@@ -197,7 +196,65 @@ def bull_bear_judge(state: PipelineState) -> dict[str, Any]:
     }
 
 
-def trader(state: PipelineState) -> dict[str, Any]:
+def _bull_bear_judge_llm(state: PipelineState) -> dict[str, Any]:
+    from .llm_client import chat_json, load_prompt
+
+    tech = state.get("analyst_tech") or {}
+    news = state.get("analyst_news") or {}
+    fund = state.get("analyst_fund") or {}
+    gate = state.get("liquidity_gate") or "数据不足"
+    payload = {
+        "analyst_tech": tech,
+        "analyst_news": news,
+        "analyst_fund": fund,
+        "liquidity_gate": gate,
+        "disclaimer": DISCLAIMER,
+    }
+    user = json.dumps(payload, ensure_ascii=False)
+    bull = chat_json(system=load_prompt("bull"), user=user)
+    bear = chat_json(system=load_prompt("bear"), user=user)
+    judge = chat_json(
+        system=load_prompt("judge"),
+        user=json.dumps(
+            {"bull": bull, "bear": bear, "liquidity_gate": gate, "tech": tech},
+            ensure_ascii=False,
+        ),
+    )
+    lean = judge.get("lean") or "中性"
+    if lean not in ("偏多", "偏空", "中性"):
+        lean = "中性"
+    return {
+        "bull": {"points": list(bull.get("points") or []) or ["LLM 未给出多头点"]},
+        "bear": {"points": list(bear.get("points") or []) or ["LLM 未给出空头点"]},
+        "judge": {
+            "lean": lean,
+            "rationale": judge.get("rationale") or "",
+            "open_questions": judge.get("open_questions") or [],
+            "note": "llm",
+        },
+    }
+
+
+def bull_bear_judge(state: PipelineState) -> dict[str, Any]:
+    if state.get("mode") == "llm":
+        try:
+            from .llm_client import llm_ready
+
+            if llm_ready():
+                return _bull_bear_judge_llm(state)
+            err = "llm 模式但未配置 API Key，回退 dry_run"
+        except Exception as e:  # noqa: BLE001
+            err = f"llm bull_bear_judge 失败，回退 dry_run: {e}"
+        out = _bull_bear_judge_dry(state)
+        out["judge"] = {**(out.get("judge") or {}), "fallback": err}
+        return {
+            **out,
+            "errors": list(state.get("errors") or []) + [err],
+        }
+    return _bull_bear_judge_dry(state)
+
+
+def _trader_dry(state: PipelineState) -> dict[str, Any]:
     code = state["current_code"]
     as_of = state.get("as_of") or _today()
     gate = state.get("liquidity_gate") or "数据不足"
@@ -224,7 +281,6 @@ def trader(state: PipelineState) -> dict[str, Any]:
             "max_weight_pct": pos.get("max_weight_pct"),
         }
 
-    # 动作启发式
     if in_pf and pnl is not None and float(pnl) <= -12:
         action, conf = "减仓", "中"
         card["exit_rules"] = [f"相对成本浮亏约 {pnl}%：评估减仓/止损"]
@@ -237,7 +293,7 @@ def trader(state: PipelineState) -> dict[str, Any]:
     elif in_pf:
         action, conf = "持有", "低"
     else:
-        action, conf = ("观望" if gate == "红" else "观望"), "低"
+        action, conf = "观望", "低"
 
     if gate == "红" and action in ("买入", "加仓"):
         action, conf = ("持有" if in_pf else "观望"), "低"
@@ -268,6 +324,114 @@ def trader(state: PipelineState) -> dict[str, Any]:
     card["invalid_if"] = ["行情源失败超过1日", "持仓文件未更新"]
     card["disclaimer"] = DISCLAIMER
     return {"signal": card}
+
+
+def _trader_llm(state: PipelineState) -> dict[str, Any]:
+    from .llm_client import chat_json, load_prompt
+
+    code = state["current_code"]
+    as_of = state.get("as_of") or _today()
+    gate = state.get("liquidity_gate") or "数据不足"
+    pos = _pos_map(state.get("portfolio") or {}).get(code)
+    in_pf = pos is not None
+    tech = state.get("analyst_tech") or {}
+    news = state.get("analyst_news") or {}
+    fund = state.get("analyst_fund") or {}
+    judge = state.get("judge") or {}
+    bull = state.get("bull") or {}
+    bear = state.get("bear") or {}
+    last = tech.get("last")
+    pnl = tech.get("pnl_pct_vs_cost")
+
+    name = _resolve_name(code, pos, (state.get("quotes") or {}).get(code))
+    if not name or name == code:
+        name = tech.get("name") or code
+
+    base = empty_card(code, as_of, name=name, in_portfolio=in_pf)
+    base["liquidity_gate"] = gate
+    if pos:
+        base["position_context"] = {
+            "shares": pos.get("shares"),
+            "cost": pos.get("cost"),
+            "last": last,
+            "pnl_pct": pnl,
+            "weight_pct": None,
+            "max_weight_pct": pos.get("max_weight_pct"),
+        }
+
+    user = json.dumps(
+        {
+            "code": code,
+            "name": name,
+            "as_of": as_of,
+            "in_portfolio": in_pf,
+            "liquidity_gate": gate,
+            "position": pos,
+            "analyst_tech": tech,
+            "analyst_news": news,
+            "analyst_fund": fund,
+            "bull": bull,
+            "bear": bear,
+            "judge": judge,
+            "required_schema_keys": list(base.keys()),
+            "allowed_actions": ["买入", "加仓", "持有", "减仓", "卖出", "观望"],
+            "allowed_confidence": ["低", "中", "高"],
+            "disclaimer": DISCLAIMER,
+        },
+        ensure_ascii=False,
+    )
+    raw = chat_json(system=load_prompt("trader"), user=user)
+    card = {**base, **{k: raw[k] for k in raw if k in base or k in (
+        "action", "confidence", "horizon", "entry_rules", "exit_rules",
+        "add_rules", "invalid_if", "evidence", "position_context",
+    )}}
+    card["code"] = code
+    card["name"] = name
+    card["as_of"] = as_of
+    card["in_portfolio"] = in_pf
+    card["liquidity_gate"] = gate
+    card["disclaimer"] = DISCLAIMER
+    if card.get("action") not in ("买入", "加仓", "持有", "减仓", "卖出", "观望"):
+        card["action"] = "持有" if in_pf else "观望"
+    if card.get("confidence") not in ("低", "中", "高"):
+        card["confidence"] = "低"
+    if gate == "红" and card.get("action") in ("买入", "加仓"):
+        card["action"] = "持有" if in_pf else "观望"
+        card["confidence"] = "低"
+    if not card.get("evidence"):
+        card["evidence"] = [
+            {
+                "type": "FACT",
+                "text": tech.get("summary") or f"报价 last={last}",
+                "source": tech.get("source") or "quotes",
+            },
+            {
+                "type": "INFERENCE",
+                "text": f"LLM 裁决 lean={judge.get('lean')}；门控={gate}",
+                "source": "llm:trader",
+            },
+        ]
+    if not card.get("invalid_if"):
+        card["invalid_if"] = ["行情源失败超过1日", "持仓文件未更新", "新闻/财务缺口未补"]
+    return {"signal": card}
+
+
+def trader(state: PipelineState) -> dict[str, Any]:
+    if state.get("mode") == "llm":
+        try:
+            from .llm_client import llm_ready
+
+            if llm_ready():
+                return _trader_llm(state)
+            err = "llm 模式但未配置 API Key，回退 dry_run"
+        except Exception as e:  # noqa: BLE001
+            err = f"llm trader 失败，回退 dry_run: {e}"
+        out = _trader_dry(state)
+        return {
+            **out,
+            "errors": list(state.get("errors") or []) + [err],
+        }
+    return _trader_dry(state)
 
 
 def auditor(state: PipelineState) -> dict[str, Any]:
