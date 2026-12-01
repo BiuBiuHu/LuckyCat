@@ -38,8 +38,12 @@ _load_dotenv()
 
 
 def llm_config() -> dict[str, Any]:
+    # 用户 Cursor Secret 约定名：LLM_API_KEY_QWen（大小写变体一并兼容）
     key = (
-        os.environ.get("LLM_API_KEY")
+        os.environ.get("LLM_API_KEY_QWen")
+        or os.environ.get("LLM_API_KEY_QWEN")
+        or os.environ.get("LLM_API_KEY_Qwen")
+        or os.environ.get("LLM_API_KEY")
         or os.environ.get("DASHSCOPE_API_KEY")
         or os.environ.get("DEEPSEEK_API_KEY")
         or ""
@@ -101,7 +105,7 @@ def chat_json(
 ) -> dict[str, Any]:
     cfg = llm_config()
     if not cfg["ready"]:
-        raise RuntimeError("LLM_API_KEY / DASHSCOPE_API_KEY 未配置")
+        raise RuntimeError("LLM_API_KEY_QWen / LLM_API_KEY / DASHSCOPE_API_KEY 未配置")
 
     payload: dict[str, Any] = {
         "model": model or cfg["model"],
