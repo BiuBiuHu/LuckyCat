@@ -65,16 +65,28 @@ def intent_router(state: PipelineState) -> dict[str, Any]:
 
 
 def liquidity_gate(state: PipelineState) -> dict[str, Any]:
-    """首期：无央行实时抓取 → 数据不足；可由环境变量覆盖。"""
+    """央行 OMO + 短端利率真门控；ENV 覆盖优先。红灯压加仓不压卖出。"""
     import os
 
     override = os.environ.get("LIQUIDITY_GATE_OVERRIDE", "").strip()
     if override in ("绿", "黄", "红", "数据不足"):
         return {"liquidity_gate": override, "gate_note": "环境变量覆盖"}
-    return {
-        "liquidity_gate": "数据不足",
-        "gate_note": "未接央行公告抓取；不默认绿灯",
-    }
+
+    try:
+        from a_share_data.liquidity import evaluate_liquidity_gate
+
+        result = evaluate_liquidity_gate()
+        gate = result.get("liquidity_gate") or "数据不足"
+        note = result.get("gate_note") or ""
+        gaps = result.get("gaps") or []
+        if gaps:
+            note = (note + "｜gaps=" + ";".join(str(g) for g in gaps[:3])).strip("｜")
+        return {"liquidity_gate": gate, "gate_note": note}
+    except Exception as e:  # noqa: BLE001
+        return {
+            "liquidity_gate": "数据不足",
+            "gate_note": f"流动性抓取异常：{e}；不默认绿灯",
+        }
 
 
 def fetch_quotes(state: PipelineState) -> dict[str, Any]:
