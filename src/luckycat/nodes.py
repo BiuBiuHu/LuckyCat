@@ -65,12 +65,17 @@ def intent_router(state: PipelineState) -> dict[str, Any]:
 
 
 def liquidity_gate(state: PipelineState) -> dict[str, Any]:
-    """央行 OMO + 短端利率真门控；ENV 覆盖优先。红灯压加仓不压卖出。"""
+    """央行 OMO + 短端利率真门控；请求级/ENV 覆盖优先。红灯压加仓不压卖出。"""
     import os
 
-    override = os.environ.get("LIQUIDITY_GATE_OVERRIDE", "").strip()
+    override = str(
+        state.get("liquidity_gate_override")
+        or os.environ.get("LIQUIDITY_GATE_OVERRIDE")
+        or ""
+    ).strip()
     if override in ("绿", "黄", "红", "数据不足"):
-        return {"liquidity_gate": override, "gate_note": "环境变量覆盖"}
+        src = "请求覆盖" if state.get("liquidity_gate_override") else "环境变量覆盖"
+        return {"liquidity_gate": override, "gate_note": src}
 
     try:
         from a_share_data.liquidity import evaluate_liquidity_gate

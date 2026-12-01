@@ -63,11 +63,6 @@ def run_portfolio(
     as_of: str | None = None,
     liquidity_gate: str | None = None,
 ) -> dict[str, Any]:
-    import os
-
-    if liquidity_gate:
-        os.environ["LIQUIDITY_GATE_OVERRIDE"] = liquidity_gate
-
     state: PipelineState = {
         "query": query,
         "mode": mode,
@@ -78,6 +73,9 @@ def run_portfolio(
     }
     if as_of:
         state["as_of"] = as_of
+    if liquidity_gate:
+        # 请求级覆盖，禁止写入进程 ENV（避免污染后续请求）
+        state["liquidity_gate_override"] = liquidity_gate
 
     state = {**state, **nodes.load_portfolio(state)}
     state = {**state, **nodes.intent_router(state)}

@@ -12,6 +12,7 @@ class PipelineState(TypedDict, total=False):
     reason: str
     portfolio: dict[str, Any]
     liquidity_gate: str
+    liquidity_gate_override: str
     gate_note: str
     quotes: dict[str, Any]
     quote_errors: dict[str, str]
