@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .graph import run_portfolio, run_symbol
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="luckycat", description="LuckyCat A股信号 Agent")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pp = sub.add_parser("run-portfolio", help="持仓复盘 → 行动看板")
+    pp.add_argument("--as-of", default=None)
+    pp.add_argument("--gate", default=None, help="覆盖流动性灯：绿|黄|红|数据不足")
+    pp.add_argument("--mode", default="dry_run", choices=["dry_run", "llm"])
+
+    ps = sub.add_parser("run-symbol", help="单票深研")
+    ps.add_argument("code")
+    ps.add_argument("--as-of", default=None)
+    ps.add_argument("--mode", default="dry_run", choices=["dry_run", "llm"])
+
+    pu = sub.add_parser("ui", help="打开本地持仓实时看板")
+    pu.add_argument("--host", default="127.0.0.1")
+    pu.add_argument("--port", type=int, default=8765)
+    pu.add_argument("--open", action="store_true", help="尝试自动打开浏览器")
+
+    args = p.parse_args(argv)
+    if args.cmd == "run-portfolio":
+        out = run_portfolio(mode=args.mode, as_of=args.as_of, liquidity_gate=args.gate)
+        actions = {}
+        for k, v in (out.get("signals") or {}).items():
+            label = f"{v.get('name') or k}({k})"
+            actions[label] = v.get("action")
+        print(json.dumps(
+            {
+                "board_path": out.get("board_path"),
+                "gate": out.get("liquidity_gate"),
+                "symbols": list((out.get("signals") or {}).keys()),
+                "actions": actions,
+                "errors": out.get("errors"),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ))
+        return 0 if out.get("board_path") else 1
+
+    if args.cmd == "run-symbol":
+        out = run_symbol(args.code, mode=args.mode, as_of=args.as_of)
+        card = (out.get("signals") or {}).get(args.code) or out.get("signal")
+        print(json.dumps(card, ensure_ascii=False, indent=2))
+        return 0 if card else 1
+
+    if args.cmd == "ui":
+        from .ui_server import serve
+
+        serve(host=args.host, port=args.port, open_browser=args.open)
+        return 0
+
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

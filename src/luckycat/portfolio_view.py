@@ -1,0 +1,118 @@
+"""持仓视图：读 portfolio.yaml，汇总市值/盈亏，供 UI API 使用。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from a_share_data.quotes import refresh_portfolio_quotes
+
+from .paths import PORTFOLIO, PORTFOLIO_EXAMPLE, QUOTES_LATEST
+
+
+def load_portfolio(path: Path | None = None) -> dict[str, Any]:
+    p = path or PORTFOLIO
+    if not p.exists():
+        p = PORTFOLIO_EXAMPLE
+    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        raise ValueError("portfolio.yaml 格式错误：顶层须为映射")
+    return data
+
+
+def summarize_portfolio(portfolio: dict[str, Any]) -> dict[str, Any]:
+    positions = list(portfolio.get("positions") or [])
+    rows: list[dict[str, Any]] = []
+    total_mv = 0.0
+    total_cost = 0.0
+    total_day_pnl = 0.0
+
+    for pos in positions:
+        shares = float(pos.get("shares") or 0)
+        cost = float(pos.get("cost") or 0)
+        last = pos.get("last")
+        last_f = float(last) if last is not None else None
+        mv = pos.get("market_value")
+        if mv is None and last_f is not None:
+            mv = round(last_f * shares, 2)
+        mv_f = float(mv) if mv is not None else 0.0
+        cost_v = cost * shares
+        day_pnl = float(pos.get("day_pnl") or 0)
+        total_mv += mv_f
+        total_cost += cost_v
+        total_day_pnl += day_pnl
+        weight = round(mv_f / total_mv * 100, 2) if False else None  # filled below
+        rows.append(
+            {
+                "code": pos.get("code"),
+                "name": pos.get("name") or pos.get("code"),
+                "shares": shares,
+                "cost": cost,
+                "last": last_f,
+                "market_value": mv_f if mv is not None else None,
+                "day_pnl": pos.get("day_pnl"),
+                "day_pnl_pct": pos.get("day_pnl_pct"),
+                "pnl_pct_vs_cost": pos.get("pnl_pct_vs_cost"),
+                "max_weight_pct": pos.get("max_weight_pct"),
+                "notes": pos.get("notes"),
+                "quote_source": pos.get("quote_source"),
+                "quote_error": pos.get("quote_error"),
+                "weight_pct": weight,
+            }
+        )
+
+    if total_mv > 0:
+        for r in rows:
+            if r["market_value"] is not None:
+                r["weight_pct"] = round(float(r["market_value"]) / total_mv * 100, 2)
+
+    pnl_vs_cost = None
+    if total_cost:
+        pnl_vs_cost = round((total_mv / total_cost - 1) * 100, 2)
+
+    return {
+        "as_of": portfolio.get("as_of"),
+        "fetched_at": portfolio.get("quotes_fetched_at"),
+        "quote_provider": portfolio.get("quote_provider") or "akshare",
+        "timezone": "Asia/Shanghai",
+        "cash_cny": portfolio.get("cash_cny"),
+        "totals": {
+            "market_value": round(total_mv, 2),
+            "cost_value": round(total_cost, 2),
+            "pnl_vs_cost_pct": pnl_vs_cost,
+            "day_pnl": round(total_day_pnl, 2),
+            "position_count": len(rows),
+        },
+        "positions": rows,
+        "disclaimer": "研究信号 ≠ 投资建议；纸面台账，非实盘。",
+    }
+
+
+def snapshot(path: Path | None = None) -> dict[str, Any]:
+    return summarize_portfolio(load_portfolio(path))
+
+
+def refresh_and_persist(path: Path | None = None) -> dict[str, Any]:
+    """拉行情、写回 portfolio.yaml 与 latest.json，返回最新快照。"""
+    p = path or PORTFOLIO
+    if not p.exists():
+        # 首次：从示例复制再刷新
+        p.write_text(PORTFOLIO_EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    data = load_portfolio(p)
+    updated, payload = refresh_portfolio_quotes(data)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(
+        yaml.safe_dump(updated, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    QUOTES_LATEST.parent.mkdir(parents=True, exist_ok=True)
+    QUOTES_LATEST.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    snap = summarize_portfolio(updated)
+    snap["errors"] = payload.get("errors") or {}
+    return snap

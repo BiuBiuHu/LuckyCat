@@ -1,0 +1,44 @@
+{
+  "code": "300750.SZ",
+  "as_of": "2026-11-28",
+  "in_portfolio": true,
+  "action": "持有",
+  "confidence": "中",
+  "horizon": "中线",
+  "position_context": {
+    "shares": 200,
+    "cost": 180.0,
+    "last": 219.51,
+    "pnl_pct": 21.95,
+    "weight_pct": null,
+    "max_weight_pct": 15
+  },
+  "entry_rules": [],
+  "exit_rules": [],
+  "add_rules": [
+    "趋势确认且未超 max_weight 时可小额加仓；红灯禁止"
+  ],
+  "invalid_if": [
+    "行情源失败超过1日",
+    "持仓文件未更新"
+  ],
+  "liquidity_gate": "数据不足",
+  "evidence": [
+    {
+      "type": "FACT",
+      "text": "报价 last=219.51 chg_pct=0.324",
+      "source": "akshare.stock_zh_a_spot_sina"
+    },
+    {
+      "type": "FACT",
+      "text": "现价=219.51 日涨跌=0.324% 相对成本=21.95%",
+      "source": "akshare.stock_zh_a_spot_sina"
+    },
+    {
+      "type": "INFERENCE",
+      "text": "裁决倾向=偏多；门控=数据不足",
+      "source": "judge+liquidity-gate"
+    }
+  ],
+  "disclaimer": "研究信号，非投资建议；可能错误；盈亏自负；请优先纸面验证。"
+}

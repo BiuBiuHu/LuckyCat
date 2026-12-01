@@ -29,20 +29,34 @@
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp configs/portfolio.example.yaml configs/portfolio.yaml   # 填你的持仓
-cp .env.example .env                                       # 填 LLM Key
+cp .env.example .env                                       # LLM Key（llm 模式再用）
+
+# 只刷新行情
 PYTHONPATH=src python -m a_share_data.refresh_quotes
+
+# 持仓复盘（首期 dry_run：无 LLM，启发式 + 审计）
+PYTHONPATH=src python -m luckycat run-portfolio
+PYTHONPATH=src python -m luckycat run-portfolio --gate 红    # 红灯用例
+PYTHONPATH=src python -m luckycat run-symbol 600519.SH
+
+# 本地持仓实时看板（默认 http://127.0.0.1:8765 ）
+PYTHONPATH=src python -m luckycat ui
+# 或指定端口：PYTHONPATH=src python -m luckycat ui --port 8765
 ```
 
-LangGraph 骨架见 `docs/a-share-signal-agent/04-implementation-plan.md`（待实施授权）。
+产出：`docs/portfolio/{date}.md`、`docs/signals/{code}/{date}.json`。
+
+持仓 UI：页面每 5 秒重载 `configs/portfolio.yaml`；点「刷新行情」会走 AkShare 新浪现价（全市场拉取，可能约 1 分钟）。
 
 ## 仓库结构
 
 ```text
 configs/                 # portfolio.example.yaml；真持仓本地 portfolio.yaml
 src/a_share_data/        # AkShare 行情（算数，非 LLM）
-docs/                    # 架构、PRD、opc、部署、提示词
+src/luckycat/            # LangGraph 流水线（router→gate→分析→多空→trader→auditor→digest）
+docs/                    # 架构、PRD、opc、部署、提示词、日看板
 internal/quotes/         # 行情缓存（默认不入库）
-data/                    # 看板与纸面台账（本地）
+data/                    # 纸面台账（本地）
 ```
 
 ## 文档入口

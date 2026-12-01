@@ -1,0 +1,383 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from . import paths
+from .schema import DISCLAIMER, audit_card, empty_card
+from .state import PipelineState
+
+TZ = timezone(timedelta(hours=8))
+
+
+def _today() -> str:
+    return datetime.now(TZ).strftime("%Y-%m-%d")
+
+
+def load_portfolio(state: PipelineState) -> dict[str, Any]:
+    path = paths.PORTFOLIO if paths.PORTFOLIO.exists() else paths.PORTFOLIO_EXAMPLE
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return {
+        "portfolio": data,
+        "as_of": state.get("as_of") or data.get("as_of") or _today(),
+        "errors": list(state.get("errors") or []),
+    }
+
+
+def intent_router(state: PipelineState) -> dict[str, Any]:
+    q = (state.get("query") or "").strip()
+    symbols = list(state.get("symbols") or [])
+    if state.get("intent"):
+        return {
+            "intent": state["intent"],
+            "symbols": symbols,
+            "reason": state.get("reason") or "调用方指定意图",
+        }
+
+    # dry_run / 无 LLM：规则路由
+    if any(k in q for k in ("持仓", "该卖", "加仓", "复盘", "portfolio")):
+        intent = "portfolio_review"
+        reason = "命中持仓复盘关键词"
+    elif any(k in q for k in ("MLF", "流动性", "大盘", "宏观")) and not symbols:
+        intent = "macro_only"
+        reason = "宏观/流动性问询"
+    elif any(k in q for k in ("稳赚", "必涨", "保证收益", "随便荐")):
+        intent = "out_of_scope"
+        reason = "非法/无约束荐股话术"
+    elif symbols or any(c.isdigit() for c in q):
+        intent = "deep_symbol"
+        reason = "单票深研"
+        if not symbols:
+            # 粗提 6 位代码
+            import re
+
+            m = re.findall(r"\b(\d{6})\b", q)
+            symbols = [f"{c}.SH" if c.startswith(("5", "6", "9")) else f"{c}.SZ" for c in m]
+    else:
+        intent = "portfolio_review"
+        reason = "默认持仓复盘"
+
+    return {"intent": intent, "symbols": symbols, "reason": reason}
+
+
+def liquidity_gate(state: PipelineState) -> dict[str, Any]:
+    """首期：无央行实时抓取 → 数据不足；可由环境变量覆盖。"""
+    import os
+
+    override = os.environ.get("LIQUIDITY_GATE_OVERRIDE", "").strip()
+    if override in ("绿", "黄", "红", "数据不足"):
+        return {"liquidity_gate": override, "gate_note": "环境变量覆盖"}
+    return {
+        "liquidity_gate": "数据不足",
+        "gate_note": "未接央行公告抓取；不默认绿灯",
+    }
+
+
+def fetch_quotes(state: PipelineState) -> dict[str, Any]:
+    portfolio = state.get("portfolio") or {}
+    positions = portfolio.get("positions") or []
+    codes = [p["code"] for p in positions]
+    if state.get("intent") == "deep_symbol":
+        codes = list(dict.fromkeys((state.get("symbols") or []) + codes))
+
+    if not codes:
+        return {"quotes": {}, "quote_errors": {"_": "no codes"}}
+
+    try:
+        from a_share_data.quotes import fetch_quotes_for_codes
+
+        payload = fetch_quotes_for_codes(codes)
+        # 可选落盘
+        paths.QUOTES_LATEST.parent.mkdir(parents=True, exist_ok=True)
+        paths.QUOTES_LATEST.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return {"quotes": payload.get("quotes") or {}, "quote_errors": payload.get("errors") or {}}
+    except Exception as e:  # noqa: BLE001
+        errors = {c: str(e) for c in codes}
+        return {
+            "quotes": {},
+            "quote_errors": errors,
+            "errors": list(state.get("errors") or []) + [f"quotes:{e}"],
+        }
+
+
+def _pos_map(portfolio: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {p["code"]: p for p in (portfolio.get("positions") or [])}
+
+
+def _resolve_name(code: str, pos: dict[str, Any] | None, quote: dict[str, Any] | None) -> str:
+    for src in (pos or {}, quote or {}):
+        n = src.get("name")
+        if n:
+            return str(n)
+    return code
+
+
+def analyst_bundle(state: PipelineState) -> dict[str, Any]:
+    """tech/news/fund 合并节点（首期 dry_run 启发式）。"""
+    code = state["current_code"]
+    q = (state.get("quotes") or {}).get(code) or {}
+    pos = _pos_map(state.get("portfolio") or {}).get(code) or {}
+    name = _resolve_name(code, pos, q)
+    last = q.get("last") or pos.get("last")
+    chg = q.get("chg_pct")
+    cost = pos.get("cost")
+    pnl = None
+    if last and cost:
+        pnl = round((float(last) / float(cost) - 1) * 100, 2)
+
+    tech = {
+        "code": code,
+        "name": name,
+        "last": last,
+        "chg_pct": chg,
+        "pnl_pct_vs_cost": pnl if pnl is not None else pos.get("pnl_pct_vs_cost"),
+        "source": q.get("source") or pos.get("quote_source") or "portfolio/snapshot",
+        "summary": f"{name}({code}) 现价={last} 日涨跌={chg}% 相对成本={pnl if pnl is not None else '未知'}%",
+    }
+    news = {
+        "code": code,
+        "items": [],
+        "summary": "首期 dry_run 未接新闻源；标记数据缺口",
+    }
+    fund = {
+        "code": code,
+        "summary": "首期 dry_run 未接财务 API；仅保留仓位事实",
+        "max_weight_pct": pos.get("max_weight_pct"),
+        "shares": pos.get("shares"),
+        "cost": cost,
+    }
+    return {"analyst_tech": tech, "analyst_news": news, "analyst_fund": fund}
+
+
+def bull_bear_judge(state: PipelineState) -> dict[str, Any]:
+    tech = state.get("analyst_tech") or {}
+    pnl = tech.get("pnl_pct_vs_cost")
+    chg = tech.get("chg_pct")
+    bull_pts = []
+    bear_pts = []
+    if chg is not None and float(chg) > 0:
+        bull_pts.append(f"当日上涨 {chg}%")
+    if chg is not None and float(chg) < 0:
+        bear_pts.append(f"当日下跌 {chg}%")
+    if pnl is not None and float(pnl) > 5:
+        bull_pts.append(f"相对成本浮盈 {pnl}%")
+    if pnl is not None and float(pnl) < -8:
+        bear_pts.append(f"相对成本浮亏 {pnl}%")
+    if not bull_pts:
+        bull_pts.append("暂无明显多头量价证据（dry_run）")
+    if not bear_pts:
+        bear_pts.append("暂无明显空头量价证据（dry_run）")
+
+    # 简单裁决
+    score = 0
+    if chg is not None:
+        score += 1 if float(chg) > 0 else -1
+    if pnl is not None:
+        if float(pnl) < -10:
+            score -= 2
+        elif float(pnl) > 10:
+            score += 1
+    if score <= -2:
+        lean = "偏空"
+    elif score >= 2:
+        lean = "偏多"
+    else:
+        lean = "中性"
+
+    return {
+        "bull": {"points": bull_pts},
+        "bear": {"points": bear_pts},
+        "judge": {"lean": lean, "score": score, "note": "dry_run 启发式裁决"},
+    }
+
+
+def trader(state: PipelineState) -> dict[str, Any]:
+    code = state["current_code"]
+    as_of = state.get("as_of") or _today()
+    gate = state.get("liquidity_gate") or "数据不足"
+    pos = _pos_map(state.get("portfolio") or {}).get(code)
+    in_pf = pos is not None
+    tech = state.get("analyst_tech") or {}
+    judge = state.get("judge") or {}
+    lean = judge.get("lean") or "中性"
+    pnl = tech.get("pnl_pct_vs_cost")
+    last = tech.get("last")
+
+    name = _resolve_name(code, pos, (state.get("quotes") or {}).get(code))
+    if not name or name == code:
+        name = tech.get("name") or code
+    card = empty_card(code, as_of, name=name, in_portfolio=in_pf)
+    card["liquidity_gate"] = gate
+    if pos:
+        card["position_context"] = {
+            "shares": pos.get("shares"),
+            "cost": pos.get("cost"),
+            "last": last,
+            "pnl_pct": pnl,
+            "weight_pct": None,
+            "max_weight_pct": pos.get("max_weight_pct"),
+        }
+
+    # 动作启发式
+    if in_pf and pnl is not None and float(pnl) <= -12:
+        action, conf = "减仓", "中"
+        card["exit_rules"] = [f"相对成本浮亏约 {pnl}%：评估减仓/止损"]
+    elif in_pf and lean == "偏空" and pnl is not None and float(pnl) < 0:
+        action, conf = "持有", "低"
+        card["exit_rules"] = ["若继续跌破成本再下探 5% 则复评减仓"]
+    elif in_pf and lean == "偏多" and gate != "红":
+        action, conf = "持有", "中"
+        card["add_rules"] = ["趋势确认且未超 max_weight 时可小额加仓；红灯禁止"]
+    elif in_pf:
+        action, conf = "持有", "低"
+    else:
+        action, conf = ("观望" if gate == "红" else "观望"), "低"
+
+    if gate == "红" and action in ("买入", "加仓"):
+        action, conf = ("持有" if in_pf else "观望"), "低"
+
+    card["action"] = action
+    card["confidence"] = conf
+    card["evidence"] = [
+        {
+            "type": "FACT",
+            "text": tech.get("summary") or "无行情摘要",
+            "source": tech.get("source") or "unknown",
+        },
+        {
+            "type": "INFERENCE",
+            "text": f"裁决倾向={lean}；门控={gate}",
+            "source": "judge+liquidity-gate",
+        },
+    ]
+    if tech.get("last") is not None:
+        card["evidence"].insert(
+            0,
+            {
+                "type": "FACT",
+                "text": f"报价 last={tech.get('last')} chg_pct={tech.get('chg_pct')}",
+                "source": tech.get("source") or "quotes",
+            },
+        )
+    card["invalid_if"] = ["行情源失败超过1日", "持仓文件未更新"]
+    card["disclaimer"] = DISCLAIMER
+    return {"signal": card}
+
+
+def auditor(state: PipelineState) -> dict[str, Any]:
+    card = state.get("signal") or {}
+    result = audit_card(card)
+    # 红灯高置信冲突时降级动作（自动修复一轮）
+    if result["verdict"] == "REVISE" and any("红灯" in i for i in result["issues"]):
+        fixed = dict(card)
+        if fixed.get("action") in ("买入", "加仓"):
+            fixed["action"] = "持有" if fixed.get("in_portfolio") else "观望"
+            fixed["confidence"] = "低"
+            result = audit_card(fixed)
+            return {"signal": fixed, "audit": result}
+    return {"audit": result}
+
+
+def accumulate_signal(state: PipelineState) -> dict[str, Any]:
+    code = state["current_code"]
+    signals = dict(state.get("signals") or {})
+    audits = dict(state.get("audits") or {})
+    signals[code] = state.get("signal") or {}
+    audits[code] = state.get("audit") or {}
+    # 落盘单票
+    as_of = state.get("as_of") or _today()
+    out_dir = paths.SIGNALS / code.replace(".", "_")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / f"{as_of}.json").write_text(
+        json.dumps(signals[code], ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return {"signals": signals, "audits": audits}
+
+
+def portfolio_digest(state: PipelineState) -> dict[str, Any]:
+    as_of = state.get("as_of") or _today()
+    gate = state.get("liquidity_gate") or "数据不足"
+    signals = state.get("signals") or {}
+
+    sell_rows: list[str] = []
+    add_rows: list[str] = []
+    hold_rows: list[str] = []
+
+    for code, card in signals.items():
+        name = card.get("name") or code
+        label = f"{name} `{code}`"
+        action = card.get("action")
+        conf = card.get("confidence")
+        ctx = card.get("position_context") or {}
+        pnl = ctx.get("pnl_pct")
+        pnl_s = f"{pnl}%" if pnl is not None else "未知"
+        reason = ""
+        if card.get("evidence"):
+            reason = card["evidence"][0].get("text", "")[:48]
+        trigger = "；".join((card.get("exit_rules") or card.get("add_rules") or ["—"])[:1])
+        if action in ("卖出", "减仓"):
+            sell_rows.append(
+                f"| {label} | {action} | {conf} | {pnl_s} | {reason} | {trigger} |"
+            )
+        elif action == "加仓":
+            if gate == "红":
+                continue
+            add_rows.append(
+                f"| {label} | {conf} | {pnl_s} | {ctx.get('max_weight_pct')} | {reason} | {trigger} |"
+            )
+        else:
+            hold_rows.append(
+                f"| {label} | {action} | {conf} | {pnl_s} | {reason} | {trigger} |"
+            )
+
+    def _section(title: str, header: str, sep: str, rows: list[str]) -> str:
+        body = "\n".join(rows) if rows else "| （无） |"
+        return f"## {title}\n{header}\n{sep}\n{body}\n"
+
+    md = f"""# 持仓行动看板 {as_of}
+
+> {DISCLAIMER}
+
+**大盘/流动性门控：** {gate}（{state.get('gate_note') or ''}）
+**模式：** {state.get('mode') or 'dry_run'} · 意图：{state.get('intent')}
+
+"""
+    md += _section(
+        "建议卖出 / 减仓",
+        "| 名称/代码 | 动作 | 置信 | 浮盈亏 | 一句话原因 | 触发条件 |",
+        "|-----------|------|------|--------|------------|----------|",
+        sell_rows,
+    )
+    md += "\n"
+    md += _section(
+        "建议加仓",
+        "| 名称/代码 | 置信 | 浮盈亏 | 距仓位上限 | 一句话原因 | 触发条件 |",
+        "|-----------|------|--------|------------|------------|----------|",
+        add_rows,
+    )
+    md += "\n"
+    md += _section(
+        "建议持有（观察）",
+        "| 名称/代码 | 动作 | 置信 | 浮盈亏 | 一句话原因 | 触发条件 |",
+        "|-----------|------|------|--------|------------|----------|",
+        hold_rows,
+    )
+    md += """
+## 今日相对昨日的变化提示
+- 首日无对比（骨架试跑）
+
+## 审计摘要
+"""
+    for code, aud in (state.get("audits") or {}).items():
+        md += f"- {code}: {aud.get('verdict')} {aud.get('issues')}\n"
+
+    paths.PORTFOLIO_BOARDS.mkdir(parents=True, exist_ok=True)
+    board_path = paths.PORTFOLIO_BOARDS / f"{as_of}.md"
+    board_path.write_text(md, encoding="utf-8")
+    return {"board_md": md, "board_path": str(board_path)}

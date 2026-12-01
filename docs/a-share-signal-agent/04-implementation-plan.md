@@ -16,12 +16,12 @@ cursor:
 
 ## 阶段 B — LangGraph 骨架
 
-1. `PipelineState` + 节点：router、gate、三分析师、bull/bear、judge、trader、auditor、digest。  
-2. 入口：`run_symbol` / `run_portfolio`。  
-3. Tool：封装现有 AkShare 模块；失败降级观望并写看板。  
-4. Auditor：schema + 红灯规则。  
+1. [x] `PipelineState` + 节点：router、gate、分析师包、bull/bear/judge、trader、auditor、digest（`src/luckycat/`）  
+2. [x] 入口：`run_symbol` / `run_portfolio`（CLI）  
+3. [x] Tool：AkShare；失败记 errors，看板仍出  
+4. [x] Auditor：schema + 红灯规则（dry_run）  
 
-**最小验证：** 对持仓样例跑通一次，落盘看板 + `internal/` 证据。
+**最小验证：** 见 `05-evidence-skeleton.md`（样例持仓 + 红灯用例已跑通）。
 
 ## 阶段 C — 提示词补全
 

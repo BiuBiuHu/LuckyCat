@@ -5,45 +5,35 @@ cursor:
 
 # Feature：a-share-signal-agent · 状态板
 
-> 遵守 [`../opc-skills-adoption.md`](../opc-skills-adoption.md)（opc-skills v0.6.2 本地化）。
+> 遵守 [`../opc-skills-adoption.md`](../opc-skills-adoption.md)
 
 ## 模式
 
-`manual-gated`（默认）→ 待用户授权后切 `implementation-loop` 搭 LangGraph 骨架；上机挂 cron 时切 `release-gated`。
+**`implementation-loop`**（用户授权先开发，Git 写权限稍后）
 
-## 关键决策（已锁定）
+## 关键决策
 
-- 产品方向 **A**：买卖信号 + 持仓行动看板  
-- 编排：**LangGraph**  
-- 行情：**AkShare**（新浪个股；ETF 日线）  
-- 部署：**上海自备机**；可用 Cursor 自托管 Worker 试跑  
-- 流程纪律：**opc-skills** 硬门禁  
-- 代码仓：**https://github.com/BiuBiuHu/LuckyCat**
+- 仓：https://github.com/BiuBiuHu/LuckyCat（远程推送稍后）  
+- 本地树：`export/LuckyCat/`  
 
-## 产物路径
+## 本轮产物
 
-| 产物 | 路径 |
-|------|------|
-| 遵守声明 | `docs/opc-skills-adoption.md` |
-| 本状态板 | `docs/a-share-signal-agent/00-status.md` |
-| PRD | `docs/a-share-signal-agent/01-prd.md` |
-| 实施计划 | `docs/a-share-signal-agent/04-implementation-plan.md` |
-| 技术详案 | `docs/a-share-signal-agent-tech-plan.md` |
-| 架构图 | `docs/architecture-overview.md` + Canvas |
-| 部署手册 | `docs/deploy-shanghai.md` |
-| 提示词 | `docs/prompts/signal/` |
-| AkShare 代码 | `src/a_share_data/` |
-| 持仓样板 | `configs/portfolio.example.yaml` |
+| 项 | 路径 |
+|----|------|
+| LangGraph 包 | `src/luckycat/` |
+| CLI | `python -m luckycat run-portfolio` / `run-symbol` / `ui` |
+| 持仓实时看板 | `src/luckycat/ui_server.py` → `http://127.0.0.1:8765` |
+| 试跑证据 | `docs/a-share-signal-agent/05-evidence-skeleton.md` |
+| 样板看板 | `docs/portfolio/2026-12-01.md` |
 
-## 阻塞项
+## 阻塞 / 稍后
 
-1. ~~Git 仓~~ → [BiuBiuHu/LuckyCat](https://github.com/BiuBiuHu/LuckyCat)  
-2. 目标机未最终确认（Worker `U-J6XQ0RPF-0117` vs 其它上海机）  
-3. LLM Key / 飞书 Webhook（Secrets）未配  
-4. **实施授权**：是否进入 LangGraph 骨架编码  
+1. GitHub 写权限 / 本机 push  
+2. LLM Key · 飞书 · 上海机  
 
-## 下一步动作
+## 下一步
 
-1. 确认初稿已推到 LuckyCat  
-2. 进入 `implementation-loop`：补 prompts → LangGraph 骨架 → AkShare 冒烟  
-3. 选定上海 Worker / 主机试跑  
+1. 补 analyst/bull/bear/judge 提示词  
+2. 接 LLM 模式（有 Key 后）  
+3. 推远程  
+4. 看板可选手动对接行动信号列（卖/加仓/持有）
