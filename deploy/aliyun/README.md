@@ -61,6 +61,8 @@ Secrets：`LUCKYCAT_SSH_HOST=8.130.141.78`、`LUCKYCAT_SSH_USER`、`LUCKYCAT_SSH
 
 安全组需放行该 HTTP 端口；SSH 路径还需放行 22。
 
+> **实测：** 本机 Docker Hub 不可达时，用原生部署（`native-deploy-notes.md`）。公网入口落在 **:80**（默认安全组往往未开 8080）。
+
 ## 本机先验证（无需 Secrets）
 
 ```bash
