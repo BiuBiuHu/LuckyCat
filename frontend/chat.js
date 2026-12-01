@@ -309,12 +309,13 @@
         stats.textContent = `共 ${rows.length} 只 · 更新 ${d.fetched_at || "—"}`;
         body.innerHTML = rows
           .map((p) => {
-            const chg = p.change_pct ?? p.pct_chg;
-            const pnl = p.pnl_pct;
+            const chg = p.day_pnl_pct ?? p.change_pct ?? p.pct_chg;
+            const pnl = p.pnl_pct_vs_cost ?? p.pnl_pct;
+            const px = p.last ?? p.price;
             const tone = (n) => (n == null || n === 0 ? "" : n > 0 ? "up" : "down");
             return `<tr>
               <td>${esc(p.name || "")} <span style="color:var(--muted)">${esc(p.code || "")}</span></td>
-              <td>${p.price != null ? fmt.format(p.price) : "—"}</td>
+              <td>${px != null ? fmt.format(px) : "—"}</td>
               <td class="${tone(chg)}">${chg == null ? "—" : (chg > 0 ? "+" : "") + fmt.format(chg) + "%"}</td>
               <td class="${tone(pnl)}">${pnl == null ? "—" : (pnl > 0 ? "+" : "") + fmt.format(pnl) + "%"}</td>
               <td>${p.weight_pct != null ? fmt.format(p.weight_pct) + "%" : "—"}</td>
