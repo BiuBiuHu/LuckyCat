@@ -39,14 +39,15 @@ PYTHONPATH=src python -m luckycat run-portfolio
 PYTHONPATH=src python -m luckycat run-portfolio --gate 红    # 红灯用例
 PYTHONPATH=src python -m luckycat run-symbol 600519.SH
 
-# 本地持仓实时看板（默认 http://127.0.0.1:8765 ）
+# 本地持仓实时看板（HTTP + WebSocket，默认 http://127.0.0.1:8765 ）
 PYTHONPATH=src python -m luckycat ui
-# 或指定端口：PYTHONPATH=src python -m luckycat ui --port 8765
+# 可选：盘中每 3 分钟自动拉行情并经 WS 推送
+PYTHONPATH=src python -m luckycat ui --quote-interval 180
 ```
 
 产出：`docs/portfolio/{date}.md`、`docs/signals/{code}/{date}.json`。
 
-持仓 UI：页面每 5 秒重载 `configs/portfolio.yaml`；点「刷新行情」会走 AkShare 新浪现价（全市场拉取，可能约 1 分钟）。
+持仓 UI：`ws://127.0.0.1:8765/ws` 推送持仓快照与刷新状态；`portfolio.yaml` 变更会立刻广播。点「刷新行情」走 AkShare 新浪现价（全市场批量，非券商 tick，可能约 1 分钟）。WS 断开时前端自动回退 HTTP 轮询。
 
 ## 仓库结构
 

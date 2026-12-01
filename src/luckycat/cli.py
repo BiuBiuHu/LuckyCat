@@ -21,10 +21,16 @@ def main(argv: list[str] | None = None) -> int:
     ps.add_argument("--as-of", default=None)
     ps.add_argument("--mode", default="dry_run", choices=["dry_run", "llm"])
 
-    pu = sub.add_parser("ui", help="打开本地持仓实时看板")
+    pu = sub.add_parser("ui", help="打开本地持仓实时看板（HTTP + WebSocket）")
     pu.add_argument("--host", default="127.0.0.1")
     pu.add_argument("--port", type=int, default=8765)
     pu.add_argument("--open", action="store_true", help="尝试自动打开浏览器")
+    pu.add_argument(
+        "--quote-interval",
+        type=float,
+        default=0,
+        help="自动拉行情秒数；0=仅手动。新浪全市场较慢，建议 ≥120",
+    )
 
     args = p.parse_args(argv)
     if args.cmd == "run-portfolio":
@@ -55,7 +61,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "ui":
         from .ui_server import serve
 
-        serve(host=args.host, port=args.port, open_browser=args.open)
+        interval = args.quote_interval if args.quote_interval and args.quote_interval > 0 else None
+        serve(
+            host=args.host,
+            port=args.port,
+            open_browser=args.open,
+            quote_interval_sec=interval,
+        )
         return 0
 
     return 2
