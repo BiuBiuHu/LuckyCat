@@ -118,8 +118,61 @@ def _resolve_name(code: str, pos: dict[str, Any] | None, quote: dict[str, Any] |
     return code
 
 
+def _analyst_news_for_code(code: str, *, mode: str) -> dict[str, Any]:
+    """拉取公开新闻；llm 模式下用提示词润色 summary（禁止无来源编造）。"""
+    try:
+        from a_share_data.news import fetch_news_for_code
+
+        news = fetch_news_for_code(code)
+    except Exception as e:  # noqa: BLE001
+        news = {
+            "code": code,
+            "items": [],
+            "summary": "新闻拉取失败",
+            "gaps": [str(e)],
+            "source": "a_share_data.news",
+        }
+
+    if mode != "llm" or not news.get("items"):
+        return news
+
+    try:
+        from .llm_client import chat_json, llm_ready, load_prompt
+
+        if not llm_ready():
+            return news
+        packed = {
+            "code": code,
+            "items": news.get("items") or [],
+            "gaps": news.get("gaps") or [],
+            "rule": "只能基于 items 中已有 title/source/url 写 summary 与 sentiment；禁止新增无来源事件",
+        }
+        out = chat_json(
+            system=load_prompt("analyst-news"),
+            user=json.dumps(packed, ensure_ascii=False),
+        )
+        # 只允许覆盖 summary / items.sentiment；items 本体仍以工具结果为准
+        if isinstance(out.get("summary"), str) and out["summary"].strip():
+            news["summary"] = out["summary"].strip()
+        llm_items = out.get("items")
+        if isinstance(llm_items, list) and llm_items:
+            by_title = {
+                str(it.get("title") or ""): it
+                for it in llm_items
+                if isinstance(it, dict)
+            }
+            for it in news["items"]:
+                hit = by_title.get(it.get("title") or "")
+                if hit and hit.get("sentiment") in ("偏多", "偏空", "中性"):
+                    it["sentiment"] = hit["sentiment"]
+        news["llm_enriched"] = True
+    except Exception as e:  # noqa: BLE001
+        news["gaps"] = list(news.get("gaps") or []) + [f"analyst-news llm 润色失败: {e}"]
+    return news
+
+
 def analyst_bundle(state: PipelineState) -> dict[str, Any]:
-    """tech/news/fund 合并节点（首期 dry_run 启发式）。"""
+    """tech/news/fund 合并节点：行情启发式 + 新闻 Tool；财务仍占位。"""
     code = state["current_code"]
     q = (state.get("quotes") or {}).get(code) or {}
     pos = _pos_map(state.get("portfolio") or {}).get(code) or {}
@@ -140,17 +193,14 @@ def analyst_bundle(state: PipelineState) -> dict[str, Any]:
         "source": q.get("source") or pos.get("quote_source") or "portfolio/snapshot",
         "summary": f"{name}({code}) 现价={last} 日涨跌={chg}% 相对成本={pnl if pnl is not None else '未知'}%",
     }
-    news = {
-        "code": code,
-        "items": [],
-        "summary": "首期 dry_run 未接新闻源；标记数据缺口",
-    }
+    news = _analyst_news_for_code(code, mode=str(state.get("mode") or "dry_run"))
     fund = {
         "code": code,
-        "summary": "首期 dry_run 未接财务 API；仅保留仓位事实",
+        "summary": "财务 API 未接（T-31 排队）；仅保留仓位事实",
         "max_weight_pct": pos.get("max_weight_pct"),
         "shares": pos.get("shares"),
         "cost": cost,
+        "gaps": ["未接财务/估值数据源"],
     }
     return {"analyst_tech": tech, "analyst_news": news, "analyst_fund": fund}
 

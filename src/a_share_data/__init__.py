@@ -1,5 +1,6 @@
-"""A股行情数据层（AkShare）。数字由本模块拉取，禁止由 LLM 编造。"""
+"""A股数据层（AkShare）。数字与新闻由本模块拉取，禁止由 LLM 编造。"""
 
+from .news import fetch_news_for_code
 from .quotes import fetch_quotes_for_codes, refresh_portfolio_quotes
 
-__all__ = ["fetch_quotes_for_codes", "refresh_portfolio_quotes"]
+__all__ = ["fetch_quotes_for_codes", "refresh_portfolio_quotes", "fetch_news_for_code"]
