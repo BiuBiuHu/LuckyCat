@@ -60,20 +60,32 @@ def audit_card(card: dict[str, Any]) -> dict[str, Any]:
         if k not in card or card[k] in (None, ""):
             issues.append(f"缺字段:{k}")
 
+    evidence = card.get("evidence") or []
+    evidence_texts: list[str] = []
+    for e in evidence:
+        if isinstance(e, dict):
+            evidence_texts.append(str(e.get("text") or ""))
+        else:
+            evidence_texts.append(str(e))
+
     text_blob = " ".join(
         [
             str(card.get("action", "")),
             str(card.get("disclaimer", "")),
-            " ".join(card.get("entry_rules") or []),
-            " ".join(card.get("exit_rules") or []),
-            " ".join(e.get("text", "") for e in (card.get("evidence") or [])),
+            " ".join(str(x) for x in (card.get("entry_rules") or [])),
+            " ".join(str(x) for x in (card.get("exit_rules") or [])),
+            " ".join(evidence_texts),
         ]
     )
     for w in FORBIDDEN:
         if w in text_blob:
             issues.append(f"违禁词:{w}")
 
-    facts = [e for e in (card.get("evidence") or []) if e.get("type") == "FACT"]
+    facts = [
+        e
+        for e in evidence
+        if isinstance(e, dict) and e.get("type") == "FACT"
+    ]
     if card.get("confidence") == "高" and len(facts) < 2:
         issues.append("高置信需至少2条FACT")
 

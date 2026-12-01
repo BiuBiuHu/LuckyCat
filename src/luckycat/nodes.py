@@ -398,6 +398,31 @@ def _trader_llm(state: PipelineState) -> dict[str, Any]:
     if gate == "红" and card.get("action") in ("买入", "加仓"):
         card["action"] = "持有" if in_pf else "观望"
         card["confidence"] = "低"
+
+    # 规范化列表字段：模型常把 evidence 弄成纯字符串列表
+    for list_key in ("entry_rules", "exit_rules", "add_rules", "invalid_if"):
+        val = card.get(list_key)
+        if isinstance(val, str):
+            card[list_key] = [val] if val.strip() else []
+        elif not isinstance(val, list):
+            card[list_key] = []
+        else:
+            card[list_key] = [str(x) for x in val if x is not None]
+
+    ev_norm: list[dict[str, Any]] = []
+    for e in card.get("evidence") or []:
+        if isinstance(e, dict):
+            ev_norm.append(
+                {
+                    "type": e.get("type") or "INFERENCE",
+                    "text": str(e.get("text") or ""),
+                    "source": str(e.get("source") or "llm:trader"),
+                }
+            )
+        elif isinstance(e, str) and e.strip():
+            ev_norm.append({"type": "INFERENCE", "text": e.strip(), "source": "llm:trader"})
+    card["evidence"] = ev_norm
+
     if not card.get("evidence"):
         card["evidence"] = [
             {
@@ -413,6 +438,8 @@ def _trader_llm(state: PipelineState) -> dict[str, Any]:
         ]
     if not card.get("invalid_if"):
         card["invalid_if"] = ["行情源失败超过1日", "持仓文件未更新", "新闻/财务缺口未补"]
+    if not isinstance(card.get("position_context"), dict):
+        card["position_context"] = base.get("position_context") or {}
     return {"signal": card}
 
 

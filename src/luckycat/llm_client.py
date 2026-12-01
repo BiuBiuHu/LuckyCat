@@ -131,7 +131,8 @@ def chat_json(
         "Authorization": f"Bearer {cfg['api_key']}",
         "Content-Type": "application/json",
     }
-    with httpx.Client(timeout=timeout) as client:
+    # ECS 可能有全局 SOCKS/HTTP 代理环境变量，直连百炼时关掉
+    with httpx.Client(timeout=timeout, trust_env=False) as client:
         resp = client.post(url, headers=headers, json=payload)
         if resp.status_code >= 400:
             # 去掉厂商扩展字段再试一次
