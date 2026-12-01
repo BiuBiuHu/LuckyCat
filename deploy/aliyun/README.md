@@ -21,20 +21,45 @@
 | 适用 | 本机/Worker 试跑 | ECS / Docker 公网访问 |
 | 配置 | 本地 `portfolio.yaml` | 同左，经 compose volume |
 
-**在 Cursor Secrets 配好 `LUCKYCAT_SSH_*` 之前，不要声称已上线。**
+**在 Cursor Secrets 配好凭据之前，不要声称已上线。**
+
+## 怎么连你这台 ECS（两种）
+
+目标机（截图）：公网 `8.130.141.78` · 实例 `i-0jlhpu6mpbzqhh26j1f6` · 地域 **华北6 乌兰察布** `cn-wulanchabu` · Alibaba Cloud Linux 3 · 2C2G。
+
+### A. Workbench CLI（推荐，Agent 原生；可不靠公网 SSH）
+
+本环境已安装：`workbench`（`/usr/local/bin/workbench`）。
+
+```bash
+# 1) Secrets 里放 RAM 用户 AK（最小权限见阿里云文档 ecs-workbench:* 等）
+#    ALIBABA_CLOUD_ACCESS_KEY_ID
+#    ALIBABA_CLOUD_ACCESS_KEY_SECRET
+bash deploy/aliyun/workbench-auth.sh          # 写入 ~/.workbench/config.json
+workbench list ecs -r cn-wulanchabu           # 应能看到实例
+workbench exec -r cn-wulanchabu -i i-0jlhpu6mpbzqhh26j1f6 -c "uname -a"
+bash deploy/aliyun/workbench-deploy.sh        # 上传 + docker compose
+```
+
+### B. 经典 SSH（公网 IP）
+
+Secrets：`LUCKYCAT_SSH_HOST=8.130.141.78`、`LUCKYCAT_SSH_USER`、`LUCKYCAT_SSH_PRIVATE_KEY`  
+然后：`bash deploy/aliyun/ecs-deploy.sh`
 
 ## Secrets（勿贴聊天）
 
 | 名 | 用途 |
 |----|------|
-| `LUCKYCAT_SSH_HOST` | ECS 公网 IP / 域名 |
+| `ALIBABA_CLOUD_ACCESS_KEY_ID` / `SECRET` | Workbench AK（推荐） |
+| 或 `LUCKYCAT_ALIYUN_AK_ID` / `LUCKYCAT_ALIYUN_AK_SECRET` | 同上别名 |
+| `LUCKYCAT_SSH_HOST` | ECS 公网 IP（SSH 路径；可用 `8.130.141.78`） |
 | `LUCKYCAT_SSH_USER` | SSH 用户 |
 | `LUCKYCAT_SSH_PRIVATE_KEY` | 私钥全文 |
-| 可选 `LUCKYCAT_SSH_PORT` | 默认 22 |
-| 可选 `LUCKYCAT_REMOTE_DIR` | 默认 `/opt/luckycat` |
+| 可选 `LUCKYCAT_ECS_INSTANCE_ID` | 默认 `i-0jlhpu6mpbzqhh26j1f6` |
+| 可选 `LUCKYCAT_ALIYUN_REGION` | 默认 `cn-wulanchabu` |
 | 可选 `LUCKYCAT_HTTP_PORT` | 默认 8080 |
 
-安全组需放行该 HTTP 端口（及 SSH）。
+安全组需放行该 HTTP 端口；SSH 路径还需放行 22。
 
 ## 本机先验证（无需 Secrets）
 
