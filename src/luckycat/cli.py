@@ -16,6 +16,29 @@ def main(argv: list[str] | None = None) -> int:
     pp.add_argument("--gate", default=None, help="覆盖流动性灯：绿|黄|红|数据不足")
     pp.add_argument("--mode", default="dry_run", choices=["dry_run", "llm"])
 
+    pd = sub.add_parser(
+        "run-daily",
+        help="交易日日更：复盘 + 纸面台账 + alerts + 可选飞书",
+    )
+    pd.add_argument("--as-of", default=None)
+    pd.add_argument("--gate", default=None, help="覆盖流动性灯：绿|黄|红|数据不足")
+    pd.add_argument("--mode", default="dry_run", choices=["dry_run", "llm"])
+    pd.add_argument(
+        "--force",
+        action="store_true",
+        help="非交易日也跑（节假日调试用）",
+    )
+    pd.add_argument(
+        "--no-notify",
+        action="store_true",
+        help="不推飞书（仍写 alerts 文件）",
+    )
+    pd.add_argument(
+        "--notify-always",
+        action="store_true",
+        help="即使无卖出/加仓变化也推送摘要",
+    )
+
     ps = sub.add_parser("run-symbol", help="单票深研")
     ps.add_argument("code")
     ps.add_argument("--as-of", default=None)
@@ -48,12 +71,30 @@ def main(argv: list[str] | None = None) -> int:
                 "gate": out.get("liquidity_gate"),
                 "symbols": list((out.get("signals") or {}).keys()),
                 "actions": actions,
+                "ledger": out.get("ledger"),
+                "alerts": out.get("alerts"),
                 "errors": out.get("errors"),
             },
             ensure_ascii=False,
             indent=2,
         ))
         return 0 if out.get("board_path") else 1
+
+    if args.cmd == "run-daily":
+        from .daily_job import run_daily
+
+        out = run_daily(
+            mode=args.mode,
+            as_of=args.as_of,
+            liquidity_gate=args.gate,
+            force=args.force,
+            notify=not args.no_notify,
+            notify_even_if_unchanged=args.notify_always,
+        )
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        if out.get("skipped"):
+            return 0
+        return 0 if out.get("ok") else 1
 
     if args.cmd == "run-symbol":
         out = run_symbol(args.code, mode=args.mode, as_of=args.as_of)

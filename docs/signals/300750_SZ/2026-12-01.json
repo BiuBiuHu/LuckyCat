@@ -23,7 +23,7 @@
     "行情源失败超过1日",
     "持仓文件未更新"
   ],
-  "liquidity_gate": "数据不足",
+  "liquidity_gate": "绿",
   "evidence": [
     {
       "type": "FACT",
@@ -37,7 +37,7 @@
     },
     {
       "type": "INFERENCE",
-      "text": "裁决倾向=偏多；门控=数据不足",
+      "text": "裁决倾向=偏多；门控=绿",
       "source": "judge+liquidity-gate"
     }
   ],

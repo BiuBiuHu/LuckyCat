@@ -22,6 +22,10 @@ internal/quotes/*.json
 !internal/quotes/.gitkeep
 internal/ui/*.json
 !internal/ui/.gitkeep
+internal/paper-ledger/*
+!internal/paper-ledger/.gitkeep
+internal/alerts/*
+!internal/alerts/.gitkeep
 data/paper-ledger/
 data/portfolio/
 logs/

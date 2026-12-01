@@ -1,0 +1,94 @@
+"""阶段 3 日更：交易日 run_portfolio → 纸面台账 → alerts → 可选飞书。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from .alerts import write_alerts
+from .graph import run_portfolio
+from .notify import format_daily_alert_message, send_feishu_text
+from .paper_ledger import write_paper_ledger
+from .trading_calendar import is_trading_day
+
+TZ = timezone(timedelta(hours=8))
+
+
+def post_portfolio_artifacts(result: dict[str, Any]) -> dict[str, Any]:
+    """任意持仓复盘结束后落台账与告警（CLI / API / cron 共用）。"""
+    if result.get("intent") == "out_of_scope":
+        return {"ledger": None, "alerts": None, "notify": None}
+    ledger = write_paper_ledger(result)
+    alerts = write_alerts(result)
+    return {"ledger": ledger, "alerts": alerts}
+
+
+def run_daily(
+    *,
+    mode: str = "dry_run",
+    as_of: str | None = None,
+    liquidity_gate: str | None = None,
+    force: bool = False,
+    notify: bool = True,
+    notify_even_if_unchanged: bool = False,
+) -> dict[str, Any]:
+    day = as_of or datetime.now(TZ).strftime("%Y-%m-%d")
+    trading = is_trading_day(day)
+    if not trading and not force:
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": f"{day} 非交易日（加 --force 可强跑）",
+            "as_of": day,
+            "is_trading_day": False,
+        }
+
+    result = run_portfolio(
+        query="每日持仓复盘（cron）",
+        mode=mode,
+        as_of=day,
+        liquidity_gate=liquidity_gate,
+    )
+    artifacts = post_portfolio_artifacts(result)
+    alert = artifacts.get("alerts") or {}
+
+    notify_result: dict[str, Any] | None = None
+    should = bool(alert.get("should_notify")) or notify_even_if_unchanged
+    if notify and should:
+        text = format_daily_alert_message(
+            alert,
+            gate=result.get("liquidity_gate"),
+        )
+        notify_result = send_feishu_text(text)
+    elif notify:
+        notify_result = {
+            "ok": True,
+            "skipped": True,
+            "reason": "无卖出/加仓类变化，跳过推送（可用 --notify-always）",
+        }
+
+    actions = {
+        f"{(v.get('name') or k)}({k})": v.get("action")
+        for k, v in (result.get("signals") or {}).items()
+    }
+    return {
+        "ok": bool(result.get("board_path")),
+        "skipped": False,
+        "as_of": day,
+        "is_trading_day": trading,
+        "forced": bool(force and not trading),
+        "mode": mode,
+        "gate": result.get("liquidity_gate"),
+        "gate_note": result.get("gate_note"),
+        "board_path": result.get("board_path"),
+        "actions": actions,
+        "errors": result.get("errors") or [],
+        "ledger": artifacts.get("ledger"),
+        "alerts": {
+            "path": alert.get("path"),
+            "should_notify": alert.get("should_notify"),
+            "n_changes": alert.get("n_changes"),
+            "lines": alert.get("lines"),
+        },
+        "notify": notify_result,
+    }

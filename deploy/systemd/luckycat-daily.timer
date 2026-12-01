@@ -1,0 +1,11 @@
+[Unit]
+Description=LuckyCat weekday 16:05 Asia/Shanghai portfolio cron
+
+[Timer]
+# 交易日过滤由 run-daily / trading_calendar 负责；timer 工作日触发即可
+OnCalendar=Mon..Fri *-*-* 16:05:00
+Persistent=true
+Unit=luckycat-daily.service
+
+[Install]
+WantedBy=timers.target

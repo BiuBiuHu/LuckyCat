@@ -52,6 +52,14 @@ class RunPortfolioBody(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class RunDailyBody(BaseModel):
+    mode: str = "dry_run"
+    gate: str | None = None
+    force: bool = False
+    notify: bool = True
+    notify_always: bool = False
+
+
 class RunSymbolBody(BaseModel):
     code: str
     mode: str = "dry_run"
@@ -288,6 +296,30 @@ async def api_run_portfolio(body: RunPortfolioBody) -> dict[str, Any]:
         if summary.get("board"):
             await _broadcast({"type": "board", "data": summary["board"]})
         return summary
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.post("/api/run-daily")
+async def api_run_daily(body: RunDailyBody) -> dict[str, Any]:
+    """交易日日更：复盘 + 纸面台账 + alerts + 可选飞书。"""
+
+    def _do() -> dict[str, Any]:
+        from luckycat.daily_job import run_daily
+
+        return run_daily(
+            mode=body.mode or "dry_run",
+            liquidity_gate=body.gate,
+            force=body.force,
+            notify=body.notify,
+            notify_even_if_unchanged=body.notify_always,
+        )
+
+    try:
+        out = await _run_in_thread(_do)
+        if out.get("board_path"):
+            await _broadcast({"type": "daily", "data": out})
+        return out
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
 

@@ -89,7 +89,18 @@ def run_portfolio(
         state = _run_one_symbol(state, code)
 
     state = {**state, **nodes.portfolio_digest(state)}
-    return dict(state)
+    out = dict(state)
+    try:
+        from .daily_job import post_portfolio_artifacts
+
+        artifacts = post_portfolio_artifacts(out)
+        out["ledger"] = artifacts.get("ledger")
+        out["alerts"] = artifacts.get("alerts")
+    except Exception as e:  # noqa: BLE001
+        errs = list(out.get("errors") or [])
+        errs.append(f"post_artifacts: {e}")
+        out["errors"] = errs
+    return out
 
 
 def run_symbol(

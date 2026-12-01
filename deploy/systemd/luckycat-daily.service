@@ -1,0 +1,18 @@
+[Unit]
+Description=LuckyCat daily portfolio review (paper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/luckycat
+Environment=TZ=Asia/Shanghai
+Environment=LUCKYCAT_DAILY_MODE=dry_run
+# Optional: EnvironmentFile=-/opt/luckycat/.env
+EnvironmentFile=-/opt/luckycat/.env
+ExecStart=/bin/bash /opt/luckycat/scripts/run-daily.sh
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

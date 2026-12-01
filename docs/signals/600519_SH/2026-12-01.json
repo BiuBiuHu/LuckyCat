@@ -9,8 +9,8 @@
   "position_context": {
     "shares": 100,
     "cost": 1650.0,
-    "last": 1480.05,
-    "pnl_pct": -10.3,
+    "last": 1481.06,
+    "pnl_pct": -10.24,
     "weight_pct": null,
     "max_weight_pct": 20
   },
@@ -21,21 +21,21 @@
     "行情源失败超过1日",
     "持仓文件未更新"
   ],
-  "liquidity_gate": "数据不足",
+  "liquidity_gate": "绿",
   "evidence": [
     {
       "type": "FACT",
-      "text": "报价 last=1480.05 chg_pct=0.993",
+      "text": "报价 last=1481.06 chg_pct=1.062",
       "source": "akshare.stock_zh_a_spot_sina"
     },
     {
       "type": "FACT",
-      "text": "贵州茅台(600519.SH) 现价=1480.05 日涨跌=0.993% 相对成本=-10.3%",
+      "text": "贵州茅台(600519.SH) 现价=1481.06 日涨跌=1.062% 相对成本=-10.24%",
       "source": "akshare.stock_zh_a_spot_sina"
     },
     {
       "type": "INFERENCE",
-      "text": "裁决倾向=中性；门控=数据不足",
+      "text": "裁决倾向=中性；门控=绿",
       "source": "judge+liquidity-gate"
     }
   ],

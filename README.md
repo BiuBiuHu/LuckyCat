@@ -39,6 +39,11 @@ PYTHONPATH=src python -m luckycat run-portfolio
 PYTHONPATH=src python -m luckycat run-portfolio --gate 红    # 红灯用例
 PYTHONPATH=src python -m luckycat run-symbol 600519.SH
 
+# 交易日日更（台账 + alerts；配置 FEISHU_WEBHOOK 后可推送）
+PYTHONPATH=src python -m luckycat run-daily --mode dry_run
+PYTHONPATH=src python -m luckycat run-daily --force --no-notify   # 节假日调试
+# ECS：bash deploy/systemd/install-daily-timer.sh  → 工作日 16:05 Asia/Shanghai
+
 # —— 推荐：前后端分离（本地 Docker / 未来阿里云 ECS）——
 docker compose up -d --build
 # 浏览器 http://127.0.0.1:8080  → Nginx 静态前端 + 反代 FastAPI(/api,/ws)
@@ -58,8 +63,9 @@ PYTHONPATH=src python -m luckycat ui
 | **新 · 分离架构** | `:8080` | `frontend/` + `backend/` + Nginx；阿里云目标形态 |
 | **旧 · 一体式** | `:8765` | `luckycat ui`；Mac bootstrap / launchd 仍用此入口 |
 
-分析默认 **dry_run**；LLM / 央行真门控 / 飞书尚未接通。  
-**阿里云上线**需 Cursor Secrets `LUCKYCAT_SSH_*` 后执行 `bash deploy/aliyun/ecs-deploy.sh`（缺密钥会失败，不会假装成功）。见 `deploy/aliyun/README.md`。
+分析默认 **dry_run**；LLM / 央行真门控已可接通；飞书需在 `.env` 填 `FEISHU_WEBHOOK`。  
+产出补充：`internal/paper-ledger/`、`internal/alerts/`（相对昨日卖出/加仓变化）。  
+**阿里云上线**见 `deploy/aliyun/README.md`；公网域名经 Cloudflare Tunnel。
 
 ## 上海机 / Mac Worker（旧一体式 UI）
 
