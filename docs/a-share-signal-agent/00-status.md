@@ -9,42 +9,39 @@ cursor:
 
 ## 模式
 
-**`implementation-loop`**（用户授权先开发，Git 写权限稍后）
+**`implementation-loop`** → 阶段 3 后进入 **`release-gated` 预核销**（观察窗口进行中）
 
 ## 关键决策
 
-- 仓：https://github.com/BiuBiuHu/LuckyCat（远程推送稍后）  
-- 本地树：`export/LuckyCat/`  
+- 仓：https://github.com/BiuBiuHu/LuckyCat  
+- 分支：`cursor/phase3-daily-loop-853e`（含 T-34/T-35；PR 需维护者权限创建）  
+- 生产：阿里云 ECS + Cloudflare Tunnel · `https://ecardaily.top/`
 
 ## 本轮产物
 
-| 项 | 路径 |
-|----|------|
-| LangGraph 包 | `src/luckycat/` |
-| CLI | `python -m luckycat run-portfolio` / `run-symbol` / `ui` |
-| 前后端分离 | `frontend/` + `backend/` FastAPI + Nginx/Docker |
-| 控制台 Web（旧一体） | `ui` → 持仓 / 行动看板 / 信号卡 / 流水线（WS） |
-| 提示词草稿 | `docs/prompts/signal/`（含 analyst/bull/bear/judge） |
-| 试跑证据 | `docs/a-share-signal-agent/05-evidence-skeleton.md` |
-| 样板看板 | `docs/portfolio/2026-12-01.md` |
+| 项 | 路径 / 说明 |
+|----|-------------|
+| 日更 | `luckycat run-daily` · `POST /api/run-daily` · timer 16:05 |
+| 台账 / 告警 | `internal/paper-ledger/` · `internal/alerts/` |
+| 观察窗口 | `internal/release-window/` · `GET /api/release-window` |
+| UI | 主对话「日更·告警」；控制台同 Tab |
+| 变更影响 | `06-change-impact-phase3.md` |
 
 ## 诚实边界
 
-- **LLM 模式已接线**：默认通义千问 **Qwen-Flash**（百炼 `compatible-mode`）；`bull/bear/judge/trader` 在 `mode=llm` 且有 Key 时走模型，失败回退 dry_run  
-- **新闻 Tool（T-30）**：`a_share_data.news` → `stock_news_em`，条目带 source/url；接入 `analyst-news`  
-- **财务/估值（T-31）**：`a_share_data.fundamentals` → `stock_value_em` + `stock_financial_abstract`；接入 `analyst-fund`  
-- **流动性门控（T-32）**：`a_share_data.liquidity` 拉 PBOC OMO + FDR007/FR007（+ 可选 MLF 早餐转述）；输出绿/黄/红/数据不足；红灯压加仓不压卖出；可用 UI/CLI/ENV 覆盖  
-- **主对话壳（T-33）**：默认首页为自然语言研究壳（执行过程 / Markdown 报告卡 / 本对话文件 / 求证）；旧 Tab 控制台在 `/console`  
-- 飞书 **仍未接通**；tech 仍是报价启发式 
+- LLM / 新闻 / 财务 / OMO 门控 / 主对话壳：**已接**  
+- **飞书**：ECS `.env` 有 `FEISHU_WEBHOOK=` **空值** → 未接通  
+- GitHub App/Token **无开 PR 权限**（403）  
+- 池扫描 / 阶段 5 硬化：未做  
 
-## 阻塞 / 稍后
+## 阻塞
 
-1. GitHub 写权限 / 本机 push  
-2. **ECS / `.env` 配置 `LLM_API_KEY` 或 `DASHSCOPE_API_KEY`（百炼 Key）**  
-3. 飞书 · 上海机定时  
+1. 填写真实 `FEISHU_WEBHOOK`（用户）  
+2. 有权限账号开/合 PR 进 `main`  
+3. 观察窗口满 3 个交易日  
 
 ## 下一步
 
-1. 写入百炼 Key 后在 UI 点「跑持仓复盘」验收 llm 信号  
-2. 新闻/财务 Tool + 真门控数据  
-3. 推远程 · 飞书推送
+1. 用户填飞书 Webhook → 冒烟推送  
+2. 继续观察窗口自动记账（每日 timer）  
+3. 下一功能候选：阶段 5 硬化（重试/熔断）或池扫描（可选）

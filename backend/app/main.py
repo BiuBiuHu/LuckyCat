@@ -155,6 +155,20 @@ def api_status() -> dict[str, Any]:
         st["llm_ready"] = False
         st["default_mode"] = "dry_run"
         st["llm_error"] = str(e)
+    try:
+        from luckycat.notify import feishu_webhook_url
+        from luckycat.release_window import load_window_state
+
+        st["feishu_configured"] = bool(feishu_webhook_url())
+        win = load_window_state()
+        st["release_window"] = {
+            "trading_day_count": win.get("trading_day_count") or 0,
+            "target_trading_days": win.get("target_trading_days") or 3,
+            "complete": bool(win.get("complete")),
+        }
+    except Exception as e:  # noqa: BLE001
+        st["feishu_configured"] = False
+        st["release_window_error"] = str(e)
     return st
 
 
@@ -214,6 +228,19 @@ def api_ledger(as_of: str | None = None) -> dict[str, Any]:
     day = as_of or latest_as_of()
     data = load_ledger(day)
     return {"as_of": day, "empty": data is None, "ledger": data}
+
+
+@app.get("/api/release-window")
+def api_release_window() -> dict[str, Any]:
+    """opc release-gated：3 交易日观察窗口状态。"""
+    from luckycat.release_window import load_window_state, window_dir
+
+    state = load_window_state()
+    readme = window_dir() / "README.md"
+    return {
+        "state": state,
+        "readme": readme.read_text(encoding="utf-8") if readme.exists() else None,
+    }
 
 
 def _do_refresh() -> dict[str, Any]:

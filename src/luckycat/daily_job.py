@@ -9,6 +9,7 @@ from .alerts import write_alerts
 from .graph import run_portfolio
 from .notify import format_daily_alert_message, send_feishu_text
 from .paper_ledger import write_paper_ledger
+from .release_window import record_observation
 from .trading_calendar import is_trading_day
 
 TZ = timezone(timedelta(hours=8))
@@ -71,7 +72,7 @@ def run_daily(
         f"{(v.get('name') or k)}({k})": v.get("action")
         for k, v in (result.get("signals") or {}).items()
     }
-    return {
+    out = {
         "ok": bool(result.get("board_path")),
         "skipped": False,
         "as_of": day,
@@ -92,3 +93,10 @@ def run_daily(
         },
         "notify": notify_result,
     }
+    try:
+        out["release_window"] = record_observation(out)
+    except Exception as e:  # noqa: BLE001
+        errs = list(out.get("errors") or [])
+        errs.append(f"release_window: {e}")
+        out["errors"] = errs
+    return out

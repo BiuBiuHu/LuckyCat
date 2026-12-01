@@ -25,19 +25,20 @@ cursor:
 
 ## 阶段 C — 提示词补全
 
-补 `analyst-*`、`bull`/`bear`、`judge`；已有 router/trader/auditor/digest 对齐 schema。
+- [x] `analyst-*`、`bull`/`bear`、`judge` 与 router/trader/auditor/digest（`docs/prompts/signal/`）
 
-## 阶段 D — 上海机试跑（release 预演，非宣告上线）
+## 阶段 D — 上机试跑（release 预演）
 
-1. Worker 或 SSH：venv、`.env`、portfolio、冒烟 refresh_quotes。  
-2. 手工 `run_portfolio`；飞书测试消息（若已配）。  
-3. 证据：命令输出 + 看板路径写入 `evidence` 短记。
+- [x] ECS venv + `.env`（LLM Key 已有）+ 冒烟  
+- [ ] 飞书测试消息（Webhook 仍为空）  
+- [x] 证据短记（T-30～T-35 smoke docs）
 
 ## 阶段 E — release-gated
 
-1. 交易日 cron/launchd 16:05 Asia/Shanghai。  
-2. 与昨日 diff → 推送。  
-3. 观察窗口 **3 个交易日** 后方可称「试运行完成」。
+- [x] 交易日 timer 16:05 Asia/Shanghai（`luckycat-daily.timer`）  
+- [x] 昨日 diff → `internal/alerts`；推送待 Webhook  
+- [x] 观察窗口记账（`internal/release-window/`，目标 3 交易日）  
+- [ ] 满 3 日且飞书核销后称「试运行完成」
 
 ## 明确暂缓
 

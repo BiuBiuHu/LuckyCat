@@ -30,7 +30,8 @@
       </nav>
       <div class="rail-foot">
         <div class="cap" id="modeHint">检测中…</div>
-        <div class="cap muted">日更台账 · OMO 门控 · 飞书可选</div>
+        <div class="cap muted" id="feishuHint">飞书检测中…</div>
+        <div class="cap muted" id="windowHint">观察窗口 —</div>
       </div>
     </aside>
 
@@ -110,6 +111,13 @@
           </div>
           <div class="mono" id="ledgerBox">加载中…</div>
         </div>
+      </div>
+      <div class="daily-card" style="margin-bottom:12px">
+        <div class="daily-card-head">
+          <h2>试运行观察窗口</h2>
+          <span class="pill" id="windowPill">—</span>
+        </div>
+        <div class="mono" id="windowBox">加载中…</div>
       </div>
       <pre class="daily-md mono" id="alertMd"></pre>
     </section>

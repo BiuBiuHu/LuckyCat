@@ -310,10 +310,13 @@
     const alertPill = document.getElementById("alertPill");
     const ledgerPill = document.getElementById("ledgerPill");
     const alertMd = document.getElementById("alertMd");
+    const windowBox = document.getElementById("windowBox");
+    const windowPill = document.getElementById("windowPill");
     alertBox.textContent = "加载中…";
     ledgerBox.textContent = "加载中…";
-    Promise.all([api("/api/alerts"), api("/api/ledger")])
-      .then(([alerts, ledger]) => {
+    if (windowBox) windowBox.textContent = "加载中…";
+    Promise.all([api("/api/alerts"), api("/api/ledger"), api("/api/release-window")])
+      .then(([alerts, ledger, windowRes]) => {
         const a = alerts.alert;
         if (!a) {
           alertPill.textContent = "暂无";
@@ -347,10 +350,22 @@
             `as_of ${L.as_of || ledger.as_of}\n门控 ${L.liquidity_gate || "—"}\n模式 ${L.mode || "—"}\n\n` +
             (summary || "（空）");
         }
+
+        const st = (windowRes && windowRes.state) || {};
+        const count = st.trading_day_count || 0;
+        const target = st.target_trading_days || 3;
+        if (windowPill) {
+          windowPill.textContent = st.complete ? `完成 ${count}/${target}` : `${count}/${target} 交易日`;
+          windowPill.className = "pill " + (st.complete ? "ok" : "warn");
+        }
+        if (windowBox) {
+          windowBox.textContent = windowRes.readme || JSON.stringify(st.days || [], null, 2) || "尚无观察记录";
+        }
       })
       .catch((e) => {
         alertBox.textContent = String(e.message || e);
         ledgerBox.textContent = String(e.message || e);
+        if (windowBox) windowBox.textContent = String(e.message || e);
       });
   }
 
@@ -431,6 +446,21 @@
         hint.textContent = st.llm_ready
           ? `模式 llm · ${st.llm_model || "qwen-flash"}`
           : "模式 dry_run（未配置 Key）";
+      }
+      const fh = document.getElementById("feishuHint");
+      if (fh) {
+        fh.textContent = st.feishu_configured
+          ? "飞书 Webhook 已配置"
+          : "飞书未配置（.env FEISHU_WEBHOOK 为空）";
+      }
+      const wh = document.getElementById("windowHint");
+      const win = st.release_window || {};
+      if (wh) {
+        const c = win.trading_day_count || 0;
+        const t = win.target_trading_days || 3;
+        wh.textContent = win.complete
+          ? `观察窗口已完成 ${c}/${t}`
+          : `观察窗口 ${c}/${t} 交易日`;
       }
     })
     .catch(() => {
