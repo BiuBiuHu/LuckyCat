@@ -49,6 +49,17 @@ PYTHONPATH=src python -m luckycat ui --quote-interval 180
 
 持仓 UI：`ws://127.0.0.1:8765/ws` 推送持仓快照与刷新状态；`portfolio.yaml` 变更会立刻广播。点「刷新行情」走 AkShare 新浪现价（全市场批量，非券商 tick，可能约 1 分钟）。WS 断开时前端自动回退 HTTP 轮询。
 
+## 上海机 / Mac Worker 部署
+
+```bash
+# 在自托管 Worker 机器上（推荐 ~/code/LuckyCat）
+bash deploy/mac-bootstrap-luckycat.sh
+# 或指定 Store 导出目录：
+# LUCKYCAT_EXPORT=/path/to/export bash deploy/mac-bootstrap-luckycat.sh
+```
+
+装好后：`http://127.0.0.1:8765`，launchd 标签 `com.luckycat.ui`（KeepAlive）。细节见 `docs/deploy-shanghai.md`。
+
 ## 仓库结构
 
 ```text

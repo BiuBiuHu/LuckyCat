@@ -14,12 +14,13 @@ cursor:
 
 | 项 | 状态 |
 |----|------|
-| Project Store | 有文档 / 提示词 / AkShare 原型；**不是**生产运行环境 |
-| 正式 Git 代码仓 | **尚未创建**（挡脚手架） |
+| Project Store | 有完整 `export/LuckyCat` + `mac-bootstrap-luckycat.sh` + bundle/tgz |
+| 正式 Git 代码仓 | `BiuBiuHu/LuckyCat` 已建；**云端 push 仍 403**（需 Mac `gh` 或写权限 PAT） |
+| 本仓库部署脚本 | `deploy/mac-bootstrap-luckycat.sh` · `scripts/start-ui.sh` · launchd 模板 |
 | SSH 到上海机 | **当前会话未配置**主机/密钥 |
-| Cursor 自托管 Worker | 检测到 1 台在线：`U-J6XQ0RPF-0117`（**darwin/Mac**，idle，已 approved） |
+| Cursor 自托管 Worker | `U-J6XQ0RPF-0117` / `08679427-8e0f-5170-b6e8-d2eb870bc87d`（darwin，approved，可派子 Agent） |
 
-因此：**不能直接「远程 scp 上不知名 IP」**；要走下面两条通路之一。
+因此：**生产安装 = 派活到自托管 Worker 跑 bootstrap**（或本机手动执行脚本）；云端 VM 只能做试跑。
 
 ---
 
