@@ -34,6 +34,7 @@ cursor:
 - **新闻 Tool（T-30）**：`a_share_data.news` → `stock_news_em`，条目带 source/url；接入 `analyst-news`  
 - **财务/估值（T-31）**：`a_share_data.fundamentals` → `stock_value_em` + `stock_financial_abstract`；接入 `analyst-fund`  
 - **流动性门控（T-32）**：`a_share_data.liquidity` 拉 PBOC OMO + FDR007/FR007（+ 可选 MLF 早餐转述）；输出绿/黄/红/数据不足；红灯压加仓不压卖出；可用 UI/CLI/ENV 覆盖  
+- **主对话壳（T-33）**：默认首页为自然语言研究壳（执行过程 / Markdown 报告卡 / 本对话文件 / 求证）；旧 Tab 控制台在 `/console`  
 - 飞书 **仍未接通**；tech 仍是报价启发式 
 
 ## 阻塞 / 稍后

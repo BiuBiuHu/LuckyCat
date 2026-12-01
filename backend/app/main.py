@@ -57,6 +57,16 @@ class RunSymbolBody(BaseModel):
     mode: str = "dry_run"
 
 
+class ChatBody(BaseModel):
+    message: str
+    conversation_id: str | None = None
+    mode: str | None = None
+    verify: bool = False
+    async_mode: bool = Field(default=False, alias="async")
+
+    model_config = {"populate_by_name": True}
+
+
 def _status() -> dict[str, Any]:
     with _lock:
         return dict(_state)
@@ -297,6 +307,224 @@ async def api_run_symbol(body: RunSymbolBody) -> dict[str, Any]:
         return out
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
+
+
+def _default_chat_mode() -> str:
+    try:
+        from luckycat.llm_client import llm_config
+
+        return "llm" if llm_config().get("ready") else "dry_run"
+    except Exception:  # noqa: BLE001
+        return "dry_run"
+
+
+def _do_chat(
+    *,
+    message: str,
+    conversation_id: str | None,
+    mode: str,
+    verify: bool,
+    step_queue: list[dict[str, Any]] | None = None,
+    manage_lock: bool = True,
+) -> dict[str, Any]:
+    from luckycat.chat_runner import run_chat
+
+    if manage_lock:
+        with _lock:
+            if _state["running"]:
+                raise RuntimeError("已有流水线在运行")
+            _state["running"] = True
+            _state["last_error"] = None
+    try:
+
+        def on_step(evt: dict[str, Any]) -> None:
+            if step_queue is not None:
+                step_queue.append(evt)
+
+        return run_chat(
+            message,
+            mode=mode,
+            conversation_id=conversation_id,
+            verify=verify,
+            on_step=on_step,
+        )
+    except Exception as e:  # noqa: BLE001
+        with _lock:
+            _state["last_error"] = str(e)
+        raise
+    finally:
+        if manage_lock:
+            with _lock:
+                _state["running"] = False
+
+
+async def _job_chat(
+    *,
+    message: str,
+    conversation_id: str,
+    mode: str,
+    verify: bool,
+) -> dict[str, Any] | None:
+    with _lock:
+        if _state["running"]:
+            await _broadcast({"type": "error", "message": "已有流水线在运行"})
+            return None
+        _state["running"] = True
+        _state["last_error"] = None
+
+    await _broadcast(
+        {
+            "type": "chat_status",
+            "data": {"running": True, "conversation_id": conversation_id},
+        }
+    )
+    await _broadcast({"type": "status", "data": {**_status(), "running": True}})
+    step_queue: list[dict[str, Any]] = []
+
+    async def pump() -> None:
+        idx = 0
+        while True:
+            while idx < len(step_queue):
+                evt = step_queue[idx]
+                idx += 1
+                await _broadcast(
+                    {
+                        "type": "chat_step",
+                        "data": {**evt, "conversation_id": conversation_id},
+                    }
+                )
+            await asyncio.sleep(0.05)
+            with _lock:
+                still = _state["running"]
+            if not still and idx >= len(step_queue):
+                break
+
+    pump_task = asyncio.create_task(pump())
+    try:
+        out = await _run_in_thread(
+            _do_chat,
+            message=message,
+            conversation_id=conversation_id,
+            mode=mode,
+            verify=verify,
+            step_queue=step_queue,
+            manage_lock=False,
+        )
+        await asyncio.sleep(0.12)
+        await _broadcast({"type": "chat_result", "data": out})
+        if out.get("summary"):
+            await _broadcast({"type": "pipeline", "data": out["summary"]})
+            board = (out.get("summary") or {}).get("board")
+            if board:
+                await _broadcast({"type": "board", "data": board})
+        return out
+    except Exception as e:  # noqa: BLE001
+        await _broadcast({"type": "error", "message": str(e)})
+        return None
+    finally:
+        with _lock:
+            _state["running"] = False
+        await asyncio.sleep(0.15)
+        pump_task.cancel()
+        await _broadcast({"type": "status", "data": _status()})
+        await _broadcast(
+            {
+                "type": "chat_status",
+                "data": {"running": False, "conversation_id": conversation_id},
+            }
+        )
+
+
+@app.post("/api/chat")
+async def api_chat(body: ChatBody) -> dict[str, Any]:
+    import uuid
+
+    message = (body.message or "").strip()
+    if not message:
+        raise HTTPException(400, "缺少 message")
+    mode = (body.mode or "").strip() or _default_chat_mode()
+    conversation_id = (body.conversation_id or "").strip() or uuid.uuid4().hex[:12]
+    if body.async_mode:
+        asyncio.create_task(
+            _job_chat(
+                message=message,
+                conversation_id=conversation_id,
+                mode=mode,
+                verify=body.verify,
+            )
+        )
+        return {
+            "ok": True,
+            "running": True,
+            "conversation_id": conversation_id,
+            "mode": mode,
+        }
+    step_queue: list[dict[str, Any]] = []
+    try:
+
+        async def pump() -> None:
+            idx = 0
+            while True:
+                while idx < len(step_queue):
+                    evt = step_queue[idx]
+                    idx += 1
+                    await _broadcast(
+                        {
+                            "type": "chat_step",
+                            "data": {
+                                **evt,
+                                "conversation_id": conversation_id,
+                            },
+                        }
+                    )
+                await asyncio.sleep(0.05)
+                with _lock:
+                    still = _state["running"]
+                if not still and idx >= len(step_queue):
+                    break
+
+        await _broadcast({"type": "status", "data": {**_status(), "running": True}})
+        pump_task = asyncio.create_task(pump())
+        try:
+            out = await _run_in_thread(
+                _do_chat,
+                message=message,
+                conversation_id=conversation_id,
+                mode=mode,
+                verify=body.verify,
+                step_queue=step_queue,
+                manage_lock=True,
+            )
+            await asyncio.sleep(0.1)
+            await _broadcast({"type": "chat_result", "data": out})
+            return out
+        finally:
+            pump_task.cancel()
+            await _broadcast({"type": "status", "data": _status()})
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.get("/api/conversations/{conversation_id}/files")
+def api_conversation_files(conversation_id: str) -> dict[str, Any]:
+    from luckycat.chat_runner import list_conversation_files
+
+    return {
+        "conversation_id": conversation_id,
+        "files": list_conversation_files(conversation_id),
+    }
+
+
+@app.get("/api/conversations/{conversation_id}/files/{name}")
+def api_conversation_file(conversation_id: str, name: str):
+    from fastapi.responses import PlainTextResponse
+    from luckycat.chat_runner import read_conversation_file
+
+    try:
+        text, media = read_conversation_file(conversation_id, name)
+    except FileNotFoundError as e:
+        raise HTTPException(404, "文件不存在") from e
+    return PlainTextResponse(text, media_type=media)
 
 
 @app.websocket("/ws")

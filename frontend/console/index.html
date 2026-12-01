@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LuckyCat · 调试控制台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,650&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script>
+    // 生产：由 Nginx 同源反代 /api 与 /ws，保持 apiBase 为空即可。
+    // 本地前后端分离调试：可设 apiBase: "http://127.0.0.1:8000"
+    window.__LUCKYCAT__ = window.__LUCKYCAT__ || { apiBase: "", wsUrl: "" };
+  </script>
+</head>
+<body>
+  <div class="wrap">
+    <p class="sub" style="margin-bottom:10px"><a href="/">← 返回主对话</a> · 本页为旧版 Tab 调试控制台（/console）</p>
+
+    <h1 class="brand">LuckyCat</h1>
+    <p class="sub">
+      前后端分离控制台 · 持仓 / 行动看板 / 信号卡 / 流水线。
+      研究信号 ≠ 投资建议。有 Key 时默认通义千问 Qwen-Flash（llm）；已接东财新闻与简易财务估值；流动性真门控已接；飞书仍未接通。
+      API：<span id="apiBaseLabel"></span>
+    </p>
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-tab="holdings" type="button">持仓</button>
+      <button class="tab" data-tab="board" type="button">行动看板</button>
+      <button class="tab" data-tab="signals" type="button">信号卡</button>
+      <button class="tab" data-tab="pipeline" type="button">流水线</button>
+    </div>
+    <div class="toolbar">
+      <button class="btn primary" id="btnRun" type="button">跑持仓复盘</button>
+      <button class="btn" id="btnRefresh" type="button">刷新行情</button>
+      <button class="btn" id="btnReload" type="button">重载本地</button>
+      <select id="gateSel" title="流动性门控覆盖">
+        <option value="">门控：默认</option>
+        <option value="绿">覆盖·绿</option>
+        <option value="黄">覆盖·黄</option>
+        <option value="红">覆盖·红</option>
+        <option value="数据不足">覆盖·数据不足</option>
+      </select>
+      <div class="meta">
+        <span class="dot live" id="statusDot"></span>
+        <span id="statusText">连接中…</span>
+        <span id="transport"></span>
+        <span id="fetchedAt"></span>
+      </div>
+    </div>
+    <div class="errbox" id="errBox"></div>
+    <div class="notebox" id="limitBox">
+      能力边界：<span id="modeHint">检测中…</span> · 新闻/财务已接 · 流动性=OMO/短端真门控 · 无飞书推送。
+      Mac 上旧的一体式 <code>luckycat ui</code> 与本前后端分离线上方案是两套入口，勿混用配置。
+    </div>
+
+    <section id="view-holdings">
+      <div class="stats" id="holdStats"></div>
+      <div class="panel">
+        <h2>持仓明细</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>名称/代码</th><th>现价</th><th>持仓</th><th>市值</th><th>当日</th><th>相对成本</th><th>权重</th>
+            </tr>
+          </thead>
+          <tbody id="holdBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="view-board" class="hidden">
+      <div class="stats" id="boardStats"></div>
+      <div class="panel">
+        <h2>建议卖出 / 减仓</h2>
+        <table>
+          <thead><tr><th>名称</th><th>动作</th><th>置信</th><th>浮盈亏</th><th>原因</th><th>触发</th></tr></thead>
+          <tbody id="sellBody"></tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <h2>建议加仓</h2>
+        <table>
+          <thead><tr><th>名称</th><th>置信</th><th>浮盈亏</th><th>仓位上限</th><th>原因</th><th>触发</th></tr></thead>
+          <tbody id="addBody"></tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <h2>建议持有</h2>
+        <table>
+          <thead><tr><th>名称</th><th>动作</th><th>置信</th><th>浮盈亏</th><th>原因</th><th>触发</th></tr></thead>
+          <tbody id="holdActBody"></tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <h2>相对昨日变化</h2>
+        <div class="sig mono" id="changesBox">—</div>
+      </div>
+    </section>
+
+    <section id="view-signals" class="hidden">
+      <div class="panel">
+        <h2>Signal Cards</h2>
+        <div id="sigList"></div>
+      </div>
+    </section>
+
+    <section id="view-pipeline" class="hidden">
+      <div class="grid2">
+        <div class="panel">
+          <h2>单票深研</h2>
+          <div class="sig" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input type="text" id="symInput" placeholder="600519.SH" style="min-width:160px" />
+            <button class="btn" id="btnSym" type="button">跑单票</button>
+          </div>
+          <div class="sig mono" id="pipeLog">尚未运行</div>
+        </div>
+        <div class="panel">
+          <h2>最近一次流水线</h2>
+          <div class="sig mono" id="pipeSummary">—</div>
+        </div>
+      </div>
+    </section>
+
+    <p class="foot" id="foot"></p>
+  </div>
+  <script src="./app.js"></script>
+</body>
+</html>
