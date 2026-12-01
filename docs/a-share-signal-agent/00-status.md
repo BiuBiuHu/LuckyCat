@@ -32,7 +32,8 @@ cursor:
 
 - **LLM 模式已接线**：默认通义千问 **Qwen-Flash**（百炼 `compatible-mode`）；`bull/bear/judge/trader` 在 `mode=llm` 且有 Key 时走模型，失败回退 dry_run  
 - **新闻 Tool（T-30）**：`a_share_data.news` → `stock_news_em`，条目带 source/url；接入 `analyst-news`  
-- 财务 API（T-31）、央行 MLF/OMO（T-32）、飞书 **仍未接通**；tech 仍是报价启发式  
+- **财务/估值（T-31）**：`a_share_data.fundamentals` → `stock_value_em` + `stock_financial_abstract`；接入 `analyst-fund`  
+- 央行 MLF/OMO（T-32）、飞书 **仍未接通**；tech 仍是报价启发式  
 - 流动性门控默认「数据不足」，可用 UI/CLI 覆盖红灯用例  
 
 ## 阻塞 / 稍后

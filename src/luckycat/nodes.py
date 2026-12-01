@@ -171,8 +171,62 @@ def _analyst_news_for_code(code: str, *, mode: str) -> dict[str, Any]:
     return news
 
 
+def _analyst_fund_for_code(
+    code: str,
+    *,
+    mode: str,
+    pos: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """拉取估值/财报可算事实；llm 可选润色 summary（禁止编造数字）。"""
+    try:
+        from a_share_data.fundamentals import fetch_fundamentals_for_code
+
+        fund = fetch_fundamentals_for_code(code)
+    except Exception as e:  # noqa: BLE001
+        fund = {
+            "code": code,
+            "metrics": [],
+            "summary": "财务/估值拉取失败",
+            "gaps": [str(e)],
+            "source": "a_share_data.fundamentals",
+        }
+
+    # 附带仓位事实（非估值 API，但 trader 需要）
+    fund["max_weight_pct"] = (pos or {}).get("max_weight_pct")
+    fund["shares"] = (pos or {}).get("shares")
+    fund["cost"] = (pos or {}).get("cost")
+
+    if mode != "llm" or not fund.get("metrics"):
+        return fund
+
+    try:
+        from .llm_client import chat_json, llm_ready, load_prompt
+
+        if not llm_ready():
+            return fund
+        packed = {
+            "code": code,
+            "metrics": fund.get("metrics") or [],
+            "gaps": fund.get("gaps") or [],
+            "as_of": fund.get("as_of"),
+            "rule": "只能复述 metrics 中已有 value/source/as_of；禁止预测点位与编造数字",
+        }
+        out = chat_json(
+            system=load_prompt("analyst-fundamentals"),
+            user=json.dumps(packed, ensure_ascii=False),
+        )
+        if isinstance(out.get("summary"), str) and out["summary"].strip():
+            fund["summary"] = out["summary"].strip()
+        fund["llm_enriched"] = True
+    except Exception as e:  # noqa: BLE001
+        fund["gaps"] = list(fund.get("gaps") or []) + [
+            f"analyst-fundamentals llm 润色失败: {e}"
+        ]
+    return fund
+
+
 def analyst_bundle(state: PipelineState) -> dict[str, Any]:
-    """tech/news/fund 合并节点：行情启发式 + 新闻 Tool；财务仍占位。"""
+    """tech/news/fund：行情启发式 + 新闻 Tool + 财务/估值事实。"""
     code = state["current_code"]
     q = (state.get("quotes") or {}).get(code) or {}
     pos = _pos_map(state.get("portfolio") or {}).get(code) or {}
@@ -183,6 +237,7 @@ def analyst_bundle(state: PipelineState) -> dict[str, Any]:
     pnl = None
     if last and cost:
         pnl = round((float(last) / float(cost) - 1) * 100, 2)
+    mode = str(state.get("mode") or "dry_run")
 
     tech = {
         "code": code,
@@ -193,15 +248,8 @@ def analyst_bundle(state: PipelineState) -> dict[str, Any]:
         "source": q.get("source") or pos.get("quote_source") or "portfolio/snapshot",
         "summary": f"{name}({code}) 现价={last} 日涨跌={chg}% 相对成本={pnl if pnl is not None else '未知'}%",
     }
-    news = _analyst_news_for_code(code, mode=str(state.get("mode") or "dry_run"))
-    fund = {
-        "code": code,
-        "summary": "财务 API 未接（T-31 排队）；仅保留仓位事实",
-        "max_weight_pct": pos.get("max_weight_pct"),
-        "shares": pos.get("shares"),
-        "cost": cost,
-        "gaps": ["未接财务/估值数据源"],
-    }
+    news = _analyst_news_for_code(code, mode=mode)
+    fund = _analyst_fund_for_code(code, mode=mode, pos=pos)
     return {"analyst_tech": tech, "analyst_news": news, "analyst_fund": fund}
 
 
