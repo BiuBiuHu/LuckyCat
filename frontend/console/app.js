@@ -49,14 +49,53 @@
     document.querySelectorAll(".tab").forEach((t) =>
       t.classList.toggle("active", t.dataset.tab === name)
     );
-    ["holdings", "board", "signals", "pipeline"].forEach((id) => {
+    ["holdings", "board", "signals", "pipeline", "daily"].forEach((id) => {
       document.getElementById("view-" + id).classList.toggle("hidden", id !== name);
     });
+    if (name === "daily") loadDaily().catch(() => {});
   }
   document.getElementById("tabs").addEventListener("click", (e) => {
     const t = e.target.closest(".tab");
     if (t) switchTab(t.dataset.tab);
   });
+
+  function loadDaily() {
+    return Promise.all([api("/api/alerts"), api("/api/ledger")]).then(([alerts, ledger]) => {
+      const a = alerts.alert;
+      const L = ledger.ledger;
+      const n = a ? a.n_changes != null ? a.n_changes : (a.changes || []).length : 0;
+      document.getElementById("dailyStats").innerHTML = `
+        <div class="stat"><div class="label">alerts</div><div class="value">${a ? alerts.as_of : "暂无"}</div></div>
+        <div class="stat"><div class="label">需关注</div><div class="value">${a && a.should_notify ? n : 0}</div></div>
+        <div class="stat"><div class="label">台账行</div><div class="value">${L ? (L.rows || []).length : 0}</div></div>
+        <div class="stat"><div class="label">门控</div><div class="value">${(a && a.liquidity_gate) || (L && L.liquidity_gate) || "—"}</div></div>`;
+      document.getElementById("alertBox").textContent = a
+        ? JSON.stringify(
+            {
+              as_of: a.as_of,
+              should_notify: a.should_notify,
+              lines: a.lines,
+              changes: a.changes,
+            },
+            null,
+            2
+          )
+        : "暂无 alerts（先跑日更）";
+      document.getElementById("ledgerBox").textContent = L
+        ? JSON.stringify(
+            {
+              as_of: L.as_of,
+              mode: L.mode,
+              liquidity_gate: L.liquidity_gate,
+              rows: L.rows,
+            },
+            null,
+            2
+          )
+        : "暂无 ledger（先跑日更）";
+      document.getElementById("alertMd").textContent = alerts.latest_md || "—";
+    });
+  }
 
   function renderHoldings(data) {
     const t = data.totals || {};
@@ -287,6 +326,35 @@
       })
       .finally(() => {
         document.getElementById("btnRun").disabled = false;
+      });
+  };
+  document.getElementById("btnDaily").onclick = () => {
+    const gate = document.getElementById("gateSel").value;
+    const btn = document.getElementById("btnDaily");
+    btn.disabled = true;
+    setStatus("busy", "日更运行中…");
+    showErr("");
+    switchTab("daily");
+    api("/api/run-daily", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: runMode,
+        gate: gate || null,
+        force: true,
+        notify: false,
+      }),
+    })
+      .then((d) => {
+        setStatus("live", d.skipped ? "日更跳过" : "日更完成");
+        return loadDaily();
+      })
+      .catch((e) => {
+        setStatus("err", String(e.message || e));
+        showErr(String(e.message || e));
+      })
+      .finally(() => {
+        btn.disabled = false;
       });
   };
   document.getElementById("btnSym").onclick = () => {

@@ -25,11 +25,12 @@
       <nav class="rail-nav">
         <button type="button" class="nav-item active" data-view="chat">主对话</button>
         <button type="button" class="nav-item" data-view="holdings">持仓快览</button>
+        <button type="button" class="nav-item" data-view="daily">日更 · 告警</button>
         <a class="nav-item link" href="/console/">调试控制台</a>
       </nav>
       <div class="rail-foot">
         <div class="cap" id="modeHint">检测中…</div>
-        <div class="cap muted">新闻/财务 · OMO 门控 · 无飞书</div>
+        <div class="cap muted">日更台账 · OMO 门控 · 飞书可选</div>
       </div>
     </aside>
 
@@ -57,6 +58,7 @@
           <button type="button" data-q="今天持仓哪些该卖、哪些可加仓？">今日复盘</button>
           <button type="button" data-q="当前流动性门控是什么？MLF/OMO 怎么看？">流动性门控</button>
           <button type="button" data-q="513310 该不该卖？">513310 深研</button>
+          <button type="button" id="btnDailyChip" data-daily="1">跑日更（台账+告警）</button>
         </div>
         <div class="composer-row">
           <textarea id="input" rows="1" placeholder="分配任务或提出任何问题…" autocomplete="off"></textarea>
@@ -81,6 +83,35 @@
           <tbody id="holdBody"></tbody>
         </table>
       </div>
+    </section>
+
+    <section class="stage hidden" id="view-daily">
+      <header class="stage-head">
+        <div>
+          <h1>日更 · 告警</h1>
+          <p class="hint">交易日复盘落纸面台账；相对昨日的卖出/加仓变化会出现在这里。飞书需配置 Webhook。</p>
+        </div>
+        <div class="head-meta">
+          <button type="button" class="send" id="btnRunDaily">跑日更</button>
+        </div>
+      </header>
+      <div class="daily-grid">
+        <div class="daily-card">
+          <div class="daily-card-head">
+            <h2>动作变化</h2>
+            <span class="pill" id="alertPill">—</span>
+          </div>
+          <div class="mono" id="alertBox">加载中…</div>
+        </div>
+        <div class="daily-card">
+          <div class="daily-card-head">
+            <h2>纸面台账</h2>
+            <span class="pill" id="ledgerPill">—</span>
+          </div>
+          <div class="mono" id="ledgerBox">加载中…</div>
+        </div>
+      </div>
+      <pre class="daily-md mono" id="alertMd"></pre>
     </section>
 
     <aside class="files" aria-label="本对话文件">

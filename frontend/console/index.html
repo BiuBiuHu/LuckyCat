@@ -20,8 +20,8 @@
 
     <h1 class="brand">LuckyCat</h1>
     <p class="sub">
-      前后端分离控制台 · 持仓 / 行动看板 / 信号卡 / 流水线。
-      研究信号 ≠ 投资建议。有 Key 时默认通义千问 Qwen-Flash（llm）；已接东财新闻与简易财务估值；流动性真门控已接；飞书仍未接通。
+      前后端分离控制台 · 持仓 / 行动看板 / 信号卡 / 流水线 / 日更告警。
+      研究信号 ≠ 投资建议。有 Key 时默认通义千问 Qwen-Flash（llm）；已接新闻/财务与 OMO 门控；日更写纸面台账；飞书需配 FEISHU_WEBHOOK。
       API：<span id="apiBaseLabel"></span>
     </p>
     <div class="tabs" id="tabs">
@@ -29,9 +29,11 @@
       <button class="tab" data-tab="board" type="button">行动看板</button>
       <button class="tab" data-tab="signals" type="button">信号卡</button>
       <button class="tab" data-tab="pipeline" type="button">流水线</button>
+      <button class="tab" data-tab="daily" type="button">日更·告警</button>
     </div>
     <div class="toolbar">
       <button class="btn primary" id="btnRun" type="button">跑持仓复盘</button>
+      <button class="btn" id="btnDaily" type="button">跑日更</button>
       <button class="btn" id="btnRefresh" type="button">刷新行情</button>
       <button class="btn" id="btnReload" type="button">重载本地</button>
       <select id="gateSel" title="流动性门控覆盖">
@@ -50,7 +52,7 @@
     </div>
     <div class="errbox" id="errBox"></div>
     <div class="notebox" id="limitBox">
-      能力边界：<span id="modeHint">检测中…</span> · 新闻/财务已接 · 流动性=OMO/短端真门控 · 无飞书推送。
+      能力边界：<span id="modeHint">检测中…</span> · 新闻/财务已接 · 流动性=OMO/短端真门控 · 日更台账/告警 · 飞书可选。
       Mac 上旧的一体式 <code>luckycat ui</code> 与本前后端分离线上方案是两套入口，勿混用配置。
     </div>
 
@@ -119,6 +121,24 @@
           <h2>最近一次流水线</h2>
           <div class="sig mono" id="pipeSummary">—</div>
         </div>
+      </div>
+    </section>
+
+    <section id="view-daily" class="hidden">
+      <div class="stats" id="dailyStats"></div>
+      <div class="grid2">
+        <div class="panel">
+          <h2>动作变化 alerts</h2>
+          <div class="sig mono" id="alertBox">—</div>
+        </div>
+        <div class="panel">
+          <h2>纸面台账 ledger</h2>
+          <div class="sig mono" id="ledgerBox">—</div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>latest.md</h2>
+        <div class="sig mono" id="alertMd">—</div>
       </div>
     </section>
 

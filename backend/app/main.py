@@ -188,6 +188,34 @@ def api_pipeline_latest() -> dict[str, Any]:
     return latest or {"empty": True}
 
 
+@app.get("/api/alerts")
+def api_alerts(as_of: str | None = None) -> dict[str, Any]:
+    """阶段 3：相对昨日动作变化（internal/alerts）。"""
+    from luckycat.alerts import alerts_dir, load_alerts
+    from luckycat.board_view import latest_as_of
+
+    day = as_of or latest_as_of()
+    data = load_alerts(day)
+    latest_md = alerts_dir() / "latest.md"
+    return {
+        "as_of": day,
+        "empty": data is None,
+        "alert": data,
+        "latest_md": latest_md.read_text(encoding="utf-8") if latest_md.exists() else None,
+    }
+
+
+@app.get("/api/ledger")
+def api_ledger(as_of: str | None = None) -> dict[str, Any]:
+    """阶段 3：纸面台账快照。"""
+    from luckycat.board_view import latest_as_of
+    from luckycat.paper_ledger import load_ledger
+
+    day = as_of or latest_as_of()
+    data = load_ledger(day)
+    return {"as_of": day, "empty": data is None, "ledger": data}
+
+
 def _do_refresh() -> dict[str, Any]:
     with _lock:
         if _state["refreshing"]:

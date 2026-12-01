@@ -289,16 +289,111 @@
   };
   document.getElementById("btnClosePreview").onclick = () => preview.classList.add("hidden");
 
-  document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".nav-item[data-view]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      const view = btn.dataset.view;
-      document.getElementById("view-chat").classList.toggle("hidden", view !== "chat");
-      document.getElementById("view-holdings").classList.toggle("hidden", view !== "holdings");
-      if (view === "holdings") loadHoldings();
+  function showView(view) {
+    document.querySelectorAll(".nav-item[data-view]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === view);
     });
+    document.getElementById("view-chat").classList.toggle("hidden", view !== "chat");
+    document.getElementById("view-holdings").classList.toggle("hidden", view !== "holdings");
+    document.getElementById("view-daily").classList.toggle("hidden", view !== "daily");
+    if (view === "holdings") loadHoldings();
+    if (view === "daily") loadDaily();
+  }
+
+  document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => showView(btn.dataset.view));
   });
+
+  function loadDaily() {
+    const alertBox = document.getElementById("alertBox");
+    const ledgerBox = document.getElementById("ledgerBox");
+    const alertPill = document.getElementById("alertPill");
+    const ledgerPill = document.getElementById("ledgerPill");
+    const alertMd = document.getElementById("alertMd");
+    alertBox.textContent = "加载中…";
+    ledgerBox.textContent = "加载中…";
+    Promise.all([api("/api/alerts"), api("/api/ledger")])
+      .then(([alerts, ledger]) => {
+        const a = alerts.alert;
+        if (!a) {
+          alertPill.textContent = "暂无";
+          alertPill.className = "pill";
+          alertBox.textContent = "还没有 alerts 文件。点「跑日更」生成。";
+        } else {
+          const n = a.n_changes != null ? a.n_changes : (a.changes || []).length;
+          const notify = !!a.should_notify;
+          alertPill.textContent = notify ? `${n} 条需关注` : "无卖/加仓变化";
+          alertPill.className = "pill " + (notify ? "warn" : "ok");
+          const lines = (a.lines || []).join("\n") || "—";
+          alertBox.textContent =
+            `as_of ${a.as_of || alerts.as_of}\n门控 ${a.liquidity_gate || "—"}\n` +
+            `推送标记 ${notify ? "是" : "否"}\n\n${lines}`;
+        }
+        alertMd.textContent = alerts.latest_md || "";
+
+        const L = ledger.ledger;
+        if (!L) {
+          ledgerPill.textContent = "暂无";
+          ledgerPill.className = "pill";
+          ledgerBox.textContent = "还没有纸面台账。点「跑日更」生成。";
+        } else {
+          const rows = L.rows || [];
+          ledgerPill.textContent = `${rows.length} 行`;
+          ledgerPill.className = "pill ok";
+          const summary = rows
+            .map((r) => `${r.name || r.code}: ${r.action || "—"} · 浮盈亏 ${r.pnl_pct ?? "—"}%`)
+            .join("\n");
+          ledgerBox.textContent =
+            `as_of ${L.as_of || ledger.as_of}\n门控 ${L.liquidity_gate || "—"}\n模式 ${L.mode || "—"}\n\n` +
+            (summary || "（空）");
+        }
+      })
+      .catch((e) => {
+        alertBox.textContent = String(e.message || e);
+        ledgerBox.textContent = String(e.message || e);
+      });
+  }
+
+  async function runDaily() {
+    if (busy) return;
+    setBusy(true);
+    setStatus("busy", "日更运行中…");
+    const btn = document.getElementById("btnRunDaily");
+    if (btn) btn.disabled = true;
+    try {
+      const out = await api("/api/run-daily", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: runMode,
+          force: true,
+          notify: false,
+        }),
+      });
+      showView("daily");
+      loadDaily();
+      const n = (out.alerts && out.alerts.n_changes) || 0;
+      setStatus("live", out.skipped ? "已跳过（非交易日）" : `日更完成 · 变化 ${n}`);
+      if (out.skipped) {
+        document.getElementById("alertBox").textContent = out.reason || "非交易日已跳过";
+      }
+    } catch (e) {
+      setStatus("err", String(e.message || e));
+    } finally {
+      setBusy(false);
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  const btnRunDaily = document.getElementById("btnRunDaily");
+  if (btnRunDaily) btnRunDaily.onclick = () => runDaily();
+  const btnDailyChip = document.getElementById("btnDailyChip");
+  if (btnDailyChip) {
+    btnDailyChip.onclick = (e) => {
+      e.preventDefault();
+      runDaily();
+    };
+  }
 
   function loadHoldings() {
     api("/api/holdings")
