@@ -1,0 +1,40 @@
+# LuckyCat 前后端分离（本地 / 阿里云 ECS 通用）
+# 用法：docker compose up -d --build
+# 浏览器：http://127.0.0.1:8080
+#
+# 注意：未配置 LUCKYCAT_SSH_* Secrets 前，本文件只保证本机构建与联调，不代表已上线。
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      TZ: Asia/Shanghai
+      LUCKYCAT_CORS_ALL: "1"
+      LIQUIDITY_GATE_OVERRIDE: ${LIQUIDITY_GATE_OVERRIDE:-}
+    volumes:
+      - luckycat-data:/app/data
+      - luckycat-internal:/app/internal
+      - luckycat-docs-portfolio:/app/docs/portfolio
+      - luckycat-docs-signals:/app/docs/signals
+      - ${LUCKYCAT_PORTFOLIO_FILE:-./configs/portfolio.example.yaml}:/app/configs/portfolio.yaml:ro
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "${LUCKYCAT_HTTP_PORT:-8080}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  luckycat-data:
+  luckycat-internal:
+  luckycat-docs-portfolio:
+  luckycat-docs-signals:

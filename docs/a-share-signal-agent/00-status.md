@@ -22,7 +22,8 @@ cursor:
 |----|------|
 | LangGraph 包 | `src/luckycat/` |
 | CLI | `python -m luckycat run-portfolio` / `run-symbol` / `ui` |
-| 控制台 Web | `ui` → 持仓 / 行动看板 / 信号卡 / 流水线（WS） |
+| 前后端分离 | `frontend/` + `backend/` FastAPI + Nginx/Docker |
+| 控制台 Web（旧一体） | `ui` → 持仓 / 行动看板 / 信号卡 / 流水线（WS） |
 | 提示词草稿 | `docs/prompts/signal/`（含 analyst/bull/bear/judge） |
 | 试跑证据 | `docs/a-share-signal-agent/05-evidence-skeleton.md` |
 | 样板看板 | `docs/portfolio/2026-12-01.md` |

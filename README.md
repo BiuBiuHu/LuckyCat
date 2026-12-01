@@ -39,26 +39,35 @@ PYTHONPATH=src python -m luckycat run-portfolio
 PYTHONPATH=src python -m luckycat run-portfolio --gate 红    # 红灯用例
 PYTHONPATH=src python -m luckycat run-symbol 600519.SH
 
-# 本地控制台（持仓 · 行动看板 · 信号卡 · 流水线）
+# —— 推荐：前后端分离（本地 Docker / 未来阿里云 ECS）——
+docker compose up -d --build
+# 浏览器 http://127.0.0.1:8080  → Nginx 静态前端 + 反代 FastAPI(/api,/ws)
+
+# 无 Docker：API
+pip install -r backend/requirements.txt
+cd backend && PYTHONPATH=../src uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# —— 旧入口：一体式 UI（Mac Worker / 本机试跑，默认 :8765）——
 PYTHONPATH=src python -m luckycat ui
-# 可选：盘中每 3 分钟自动拉行情并经 WS 推送
-PYTHONPATH=src python -m luckycat ui --quote-interval 180
 ```
 
 产出：`docs/portfolio/{date}.md`、`docs/signals/{code}/{date}.json`。
 
-控制台：`http://127.0.0.1:8765`（`ws://…/ws`）。可一键「跑持仓复盘」、看卖/加仓/持有分区与 Signal Card。分析默认 **dry_run**；LLM / 央行门控 / 飞书尚未接通。
+| 入口 | 地址 | 说明 |
+|------|------|------|
+| **新 · 分离架构** | `:8080` | `frontend/` + `backend/` + Nginx；阿里云目标形态 |
+| **旧 · 一体式** | `:8765` | `luckycat ui`；Mac bootstrap / launchd 仍用此入口 |
 
-## 上海机 / Mac Worker 部署
+分析默认 **dry_run**；LLM / 央行真门控 / 飞书尚未接通。  
+**阿里云上线**需 Cursor Secrets `LUCKYCAT_SSH_*` 后执行 `bash deploy/aliyun/ecs-deploy.sh`（缺密钥会失败，不会假装成功）。见 `deploy/aliyun/README.md`。
+
+## 上海机 / Mac Worker（旧一体式 UI）
 
 ```bash
-# 在自托管 Worker 机器上（推荐 ~/code/LuckyCat）
 bash deploy/mac-bootstrap-luckycat.sh
-# 或指定 Store 导出目录：
-# LUCKYCAT_EXPORT=/path/to/export bash deploy/mac-bootstrap-luckycat.sh
 ```
 
-装好后：`http://127.0.0.1:8765`，launchd 标签 `com.luckycat.ui`（KeepAlive）。细节见 `docs/deploy-shanghai.md`。
+装好后本机：`http://127.0.0.1:8765`。与 ECS 前后端分离栈分开维护。
 
 ## 仓库结构
 

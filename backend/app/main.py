@@ -1,0 +1,359 @@
+"""LuckyCat API — 前后端分离后端（FastAPI + WebSocket）。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import threading
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+# Ensure repo src is importable when running as `uvicorn app.main:app`
+import sys
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parents[2]
+_SRC = _REPO / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from luckycat.board_view import (  # noqa: E402
+    action_board_snapshot,
+    load_latest_pipeline,
+    load_signals,
+    pipeline_summary,
+    save_latest_pipeline,
+)
+from luckycat.portfolio_view import refresh_and_persist, snapshot  # noqa: E402
+
+TZ = timezone(timedelta(hours=8))
+
+_lock = threading.Lock()
+_state: dict[str, Any] = {
+    "refreshing": False,
+    "running": False,
+    "last_error": None,
+}
+_clients: set[WebSocket] = set()
+_clients_lock = asyncio.Lock()
+
+
+class RunPortfolioBody(BaseModel):
+    mode: str = "dry_run"
+    gate: str | None = None
+    async_mode: bool = Field(default=False, alias="async")
+
+    model_config = {"populate_by_name": True}
+
+
+class RunSymbolBody(BaseModel):
+    code: str
+    mode: str = "dry_run"
+
+
+def _status() -> dict[str, Any]:
+    with _lock:
+        return dict(_state)
+
+
+async def _broadcast(obj: dict[str, Any]) -> None:
+    dead: list[WebSocket] = []
+    payload = json.dumps(obj, ensure_ascii=False)
+    async with _clients_lock:
+        clients = list(_clients)
+    for ws in clients:
+        try:
+            await ws.send_text(payload)
+        except Exception:  # noqa: BLE001
+            dead.append(ws)
+    if dead:
+        async with _clients_lock:
+            for ws in dead:
+                _clients.discard(ws)
+
+
+def _run_in_thread(fn, *args, **kwargs):
+    loop = asyncio.get_running_loop()
+    return loop.run_in_executor(None, lambda: fn(*args, **kwargs))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+
+
+app = FastAPI(
+    title="LuckyCat API",
+    version="0.3.0",
+    description="A股持仓复盘研究信号 API（纸面；非投资建议）",
+    lifespan=lifespan,
+)
+
+_cors_all = os.environ.get("LUCKYCAT_CORS_ALL") == "1"
+_origins = [
+    o.strip()
+    for o in os.environ.get(
+        "LUCKYCAT_CORS_ORIGINS",
+        "http://127.0.0.1:8080,http://localhost:8080,http://127.0.0.1:8000,http://localhost:8000",
+    ).split(",")
+    if o.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"] if _cors_all else _origins,
+    allow_credentials=not _cors_all,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/healthz")
+def healthz() -> dict[str, str]:
+    return {"status": "ok", "service": "luckycat-api"}
+
+
+@app.get("/api/status")
+def api_status() -> dict[str, Any]:
+    st = _status()
+    try:
+        st["fetched_at"] = snapshot().get("fetched_at")
+    except Exception as e:  # noqa: BLE001
+        st["snapshot_error"] = str(e)
+    st["ws_clients"] = len(_clients)
+    return st
+
+
+@app.get("/api/holdings")
+def api_holdings() -> dict[str, Any]:
+    try:
+        return snapshot()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.get("/api/board")
+def api_board() -> dict[str, Any]:
+    try:
+        return action_board_snapshot()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.get("/api/signals")
+def api_signals() -> dict[str, Any]:
+    try:
+        return load_signals()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.get("/api/pipeline/latest")
+def api_pipeline_latest() -> dict[str, Any]:
+    latest = load_latest_pipeline()
+    return latest or {"empty": True}
+
+
+def _do_refresh() -> dict[str, Any]:
+    with _lock:
+        if _state["refreshing"]:
+            raise RuntimeError("已有刷新在进行中")
+        _state["refreshing"] = True
+        _state["last_error"] = None
+    try:
+        return refresh_and_persist()
+    except Exception as e:  # noqa: BLE001
+        with _lock:
+            _state["last_error"] = str(e)
+        raise
+    finally:
+        with _lock:
+            _state["refreshing"] = False
+
+
+def _do_run_portfolio(*, gate: str | None, mode: str) -> dict[str, Any]:
+    from luckycat.graph import run_portfolio
+
+    with _lock:
+        if _state["running"]:
+            raise RuntimeError("已有流水线在运行")
+        _state["running"] = True
+        _state["last_error"] = None
+    try:
+        today = datetime.now(TZ).strftime("%Y-%m-%d")
+        result = run_portfolio(mode=mode or "dry_run", as_of=today, liquidity_gate=gate)
+        summary = pipeline_summary(result)
+        save_latest_pipeline(summary)
+        return summary
+    except Exception as e:  # noqa: BLE001
+        with _lock:
+            _state["last_error"] = str(e)
+        raise
+    finally:
+        with _lock:
+            _state["running"] = False
+
+
+def _do_run_symbol(code: str, *, mode: str) -> dict[str, Any]:
+    from luckycat.graph import run_symbol
+
+    result = run_symbol(code, mode=mode or "dry_run")
+    summary = pipeline_summary(result)
+    save_latest_pipeline(summary)
+    card = (result.get("signals") or {}).get(code)
+    return {"summary": summary, "card": card, "errors": result.get("errors") or []}
+
+
+async def _job_refresh() -> None:
+    await _broadcast({"type": "status", "data": {**_status(), "refreshing": True}})
+    try:
+        data = await _run_in_thread(_do_refresh)
+        await _broadcast({"type": "holdings", "data": data})
+    except Exception as e:  # noqa: BLE001
+        await _broadcast({"type": "error", "message": str(e)})
+    finally:
+        await _broadcast({"type": "status", "data": _status()})
+
+
+async def _job_run_portfolio(*, gate: str | None, mode: str) -> dict[str, Any] | None:
+    await _broadcast({"type": "status", "data": {**_status(), "running": True}})
+    try:
+        summary = await _run_in_thread(_do_run_portfolio, gate=gate, mode=mode)
+        await _broadcast({"type": "pipeline", "data": summary})
+        if summary.get("board"):
+            await _broadcast({"type": "board", "data": summary["board"]})
+        try:
+            await _broadcast({"type": "holdings", "data": snapshot()})
+        except Exception:  # noqa: BLE001
+            pass
+        return summary
+    except Exception as e:  # noqa: BLE001
+        await _broadcast({"type": "error", "message": str(e)})
+        return None
+    finally:
+        await _broadcast({"type": "status", "data": _status()})
+
+
+@app.post("/api/refresh")
+async def api_refresh(async_mode: bool = False) -> dict[str, Any]:
+    if async_mode:
+        asyncio.create_task(_job_refresh())
+        return {"ok": True, "refreshing": True}
+    try:
+        await _broadcast({"type": "status", "data": {**_status(), "refreshing": True}})
+        data = await _run_in_thread(_do_refresh)
+        await _broadcast({"type": "holdings", "data": data})
+        await _broadcast({"type": "status", "data": _status()})
+        return data
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.post("/api/run-portfolio")
+async def api_run_portfolio(body: RunPortfolioBody) -> dict[str, Any]:
+    if body.async_mode:
+        asyncio.create_task(_job_run_portfolio(gate=body.gate, mode=body.mode))
+        return {"ok": True, "running": True}
+    try:
+        summary = await _run_in_thread(
+            _do_run_portfolio, gate=body.gate, mode=body.mode
+        )
+        await _broadcast({"type": "pipeline", "data": summary})
+        if summary.get("board"):
+            await _broadcast({"type": "board", "data": summary["board"]})
+        return summary
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.post("/api/run-symbol")
+async def api_run_symbol(body: RunSymbolBody) -> dict[str, Any]:
+    code = body.code.strip()
+    if not code:
+        raise HTTPException(400, "缺少 code")
+    try:
+        out = await _run_in_thread(_do_run_symbol, code, mode=body.mode)
+        if out.get("summary"):
+            await _broadcast({"type": "pipeline", "data": out["summary"]})
+            board = (out["summary"] or {}).get("board")
+            if board:
+                await _broadcast({"type": "board", "data": board})
+        return out
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket) -> None:
+    await ws.accept()
+    async with _clients_lock:
+        _clients.add(ws)
+    try:
+        await ws.send_text(json.dumps({"type": "status", "data": _status()}, ensure_ascii=False))
+        try:
+            await ws.send_text(
+                json.dumps({"type": "holdings", "data": snapshot()}, ensure_ascii=False)
+            )
+            board = action_board_snapshot()
+            await ws.send_text(json.dumps({"type": "board", "data": board}, ensure_ascii=False))
+            latest = load_latest_pipeline()
+            if latest:
+                await ws.send_text(
+                    json.dumps({"type": "pipeline", "data": latest}, ensure_ascii=False)
+                )
+        except Exception as e:  # noqa: BLE001
+            await ws.send_text(
+                json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False)
+            )
+
+        while True:
+            raw = await ws.receive_text()
+            try:
+                msg = json.loads(raw)
+            except Exception:  # noqa: BLE001
+                continue
+            op = (msg or {}).get("op")
+            if op in {"subscribe", "snapshot"}:
+                await ws.send_text(
+                    json.dumps({"type": "holdings", "data": snapshot()}, ensure_ascii=False)
+                )
+                await ws.send_text(
+                    json.dumps(
+                        {"type": "board", "data": action_board_snapshot()},
+                        ensure_ascii=False,
+                    )
+                )
+                await ws.send_text(
+                    json.dumps({"type": "status", "data": _status()}, ensure_ascii=False)
+                )
+                latest = load_latest_pipeline()
+                if latest:
+                    await ws.send_text(
+                        json.dumps({"type": "pipeline", "data": latest}, ensure_ascii=False)
+                    )
+            elif op == "refresh":
+                asyncio.create_task(_job_refresh())
+            elif op == "run_portfolio":
+                asyncio.create_task(
+                    _job_run_portfolio(
+                        gate=msg.get("gate"),
+                        mode=msg.get("mode") or "dry_run",
+                    )
+                )
+            elif op == "ping":
+                await ws.send_text(
+                    json.dumps(
+                        {"type": "pong", "ts": datetime.now(TZ).isoformat()},
+                        ensure_ascii=False,
+                    )
+                )
+    except WebSocketDisconnect:
+        pass
+    finally:
+        async with _clients_lock:
+            _clients.discard(ws)

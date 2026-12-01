@@ -21,7 +21,10 @@ def main(argv: list[str] | None = None) -> int:
     ps.add_argument("--as-of", default=None)
     ps.add_argument("--mode", default="dry_run", choices=["dry_run", "llm"])
 
-    pu = sub.add_parser("ui", help="打开本地持仓实时看板（HTTP + WebSocket）")
+    pu = sub.add_parser(
+        "ui",
+        help="旧一体式控制台（:8765）。线上/Docker 请用 frontend+backend 分离栈",
+    )
     pu.add_argument("--host", default="127.0.0.1")
     pu.add_argument("--port", type=int, default=8765)
     pu.add_argument("--open", action="store_true", help="尝试自动打开浏览器")
