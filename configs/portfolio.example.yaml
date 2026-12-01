@@ -1,0 +1,17 @@
+# 复制为 portfolio.yaml 后填入你的持仓（系统只读此文件做复盘）
+# 路径约定：configs/portfolio.yaml
+as_of: "2026-11-28"
+cash_cny: null
+positions:
+  - code: "600519.SH"
+    name: "贵州茅台"
+    shares: 100
+    cost: 1650.0
+    max_weight_pct: 20
+    notes: "中线样例"
+  - code: "300750.SZ"
+    name: "宁德时代"
+    shares: 200
+    cost: 180.0
+    max_weight_pct: 15
+    notes: "样例"

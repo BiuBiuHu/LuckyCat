@@ -1,0 +1,58 @@
+# LuckyCat · 招财猫（A 股）
+
+个人 **A 股 / ETF 持仓复盘与买卖研究信号**：LangGraph 多 Agent → 日看板「该卖 / 该加仓 / 持有」。
+
+仓库：[`BiuBiuHu/LuckyCat`](https://github.com/BiuBiuHu/LuckyCat)
+
+> **研究信号 ≠ 投资建议**；默认 **纸面台账**，不自动实盘下单。  
+> 流程纪律：[opc-skills](https://github.com/BiuBiuHu/opc-skills)（见 `docs/opc-skills-adoption.md`）。  
+> 真实 `portfolio.yaml` / `.env` 切勿提交（已 gitignore）。
+
+## 和参考仓的关系
+
+公开参考：[bambuo/LuckyCat](https://github.com/bambuo/LuckyCat)（招财猫 · 加密货币多智能体交易）。我们**不 fork** 其 .NET/交易所实现，只吸收可迁移实践：
+
+| 吸收 | 本仓落地 |
+|------|----------|
+| Paper / Live 隔离 | 首期 **仅 Paper**；Live 需单独授权与 fail-closed |
+| 执行硬闸在本地 | `liquidity-gate` + `auditor`；**无**交易所写权限 |
+| 凭据不进仓 | `.env` / 本机 Secrets；`portfolio.yaml` gitignore |
+| Artifact / 信号结构化 | Signal Card schema + Auditor PASS/REVISE |
+| 运行账本 | `internal/` · `data/paper-ledger/` |
+| 文档落盘 | `docs/` + opc feature 目录 |
+
+差异：标的是 **A 股（AkShare）**；编排是 **LangGraph + Python**；产品是 **持仓提示**，不是自主下单循环。
+
+## 快速开始
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp configs/portfolio.example.yaml configs/portfolio.yaml   # 填你的持仓
+cp .env.example .env                                       # 填 LLM Key
+PYTHONPATH=src python -m a_share_data.refresh_quotes
+```
+
+LangGraph 骨架见 `docs/a-share-signal-agent/04-implementation-plan.md`（待实施授权）。
+
+## 仓库结构
+
+```text
+configs/                 # portfolio.example.yaml；真持仓本地 portfolio.yaml
+src/a_share_data/        # AkShare 行情（算数，非 LLM）
+docs/                    # 架构、PRD、opc、部署、提示词
+internal/quotes/         # 行情缓存（默认不入库）
+data/                    # 看板与纸面台账（本地）
+```
+
+## 文档入口
+
+- 状态：`docs/a-share-signal-agent/00-status.md`
+- 技术案：`docs/a-share-signal-agent-tech-plan.md`
+- 架构：`docs/architecture-overview.md`
+- 部署：`docs/deploy-shanghai.md`
+- 参考对照：`docs/luckycat-reference.md`
+
+## License
+
+私有仓；代码与文档仅供仓库所有者使用。

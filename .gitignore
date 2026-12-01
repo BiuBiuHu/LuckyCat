@@ -1,0 +1,31 @@
+# secrets & local facts
+.env
+.env.*
+!.env.example
+configs/portfolio.yaml
+**/credentials*
+*.pem
+
+# python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+
+# runtime outputs
+internal/quotes/*.json
+!internal/quotes/.gitkeep
+data/paper-ledger/
+data/portfolio/
+logs/
+*.sqlite
+
+# ide / os
+.DS_Store
+.idea/
+.vscode/
