@@ -14,8 +14,7 @@ import type { ConversationNode, TreeFile } from "./types";
 
 export type TreeOpenTarget =
   | { kind: "cfile"; cid: string; file: TreeFile; id: string }
-  | { kind: "rfile"; rid: string; file: TreeFile; id: string }
-  | { kind: "run"; rid: string; status?: string; id: string };
+  | { kind: "rfile"; rid: string; file: TreeFile; id: string };
 
 type Props = {
   focus: ConversationNode;
@@ -145,7 +144,7 @@ export function FileTree({ focus, selectedId, onOpen }: Props) {
                   <div key={runKey}>
                     <Row
                       depth={1}
-                      selected={selectedId === runKey}
+                      selected={false}
                       icon={
                         open ? (
                           <FolderOpen
@@ -164,18 +163,13 @@ export function FileTree({ focus, selectedId, onOpen }: Props) {
                       label={shortId(rid)}
                       meta={statusLabel(run.status)}
                       twist={
-                        (run.files || []).length ? (
-                          open ? (
-                            <ChevronDown size={15} strokeWidth={2} />
-                          ) : (
-                            <ChevronRight size={15} strokeWidth={2} />
-                          )
-                        ) : undefined
+                        open ? (
+                          <ChevronDown size={15} strokeWidth={2} />
+                        ) : (
+                          <ChevronRight size={15} strokeWidth={2} />
+                        )
                       }
-                      onClick={() => {
-                        if ((run.files || []).length) toggle(runKey);
-                        onOpen({ kind: "run", rid, status: run.status, id: runKey });
-                      }}
+                      onClick={() => toggle(runKey)}
                     />
                     {open
                       ? (run.files || []).map((f) => {

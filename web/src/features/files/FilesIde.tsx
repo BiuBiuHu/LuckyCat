@@ -3,6 +3,7 @@ import Editor from "@monaco-editor/react";
 import { FileCode2, FileJson, FileText, X } from "lucide-react";
 import { api, apiText, apiUrl } from "@/api/client";
 import { FileTree, type TreeOpenTarget } from "./FileTree";
+import { MarkdownViewer } from "./MarkdownViewer";
 import type { ConversationNode, OpenTab } from "./types";
 
 type Props = {
@@ -21,18 +22,8 @@ function languageFor(name: string): string {
   return "plaintext";
 }
 
-function shortId(id: string): string {
-  return id.length > 12 ? `${id.slice(0, 8)}…` : id;
-}
-
-function statusLabel(st?: string): string {
-  const m: Record<string, string> = {
-    done: "完成",
-    failed: "失败",
-    cancelled: "取消",
-    running: "运行中",
-  };
-  return m[st || ""] || st || "";
+function isMarkdownName(name?: string): boolean {
+  return !!name && (/\.md$/i.test(name) || name.toLowerCase() === "summary.md");
 }
 
 function upsertTab(prev: OpenTab[], tab: OpenTab): OpenTab[] {
@@ -136,74 +127,9 @@ export function FilesIde({
     });
   }, []);
 
-  const openRunSummary = useCallback(
-    async (rid: string, status?: string) => {
-      const tabId = `run:${rid}`;
-      try {
-        const data = await api<{
-          meta?: Record<string, unknown>;
-          steps?: {
-            status?: string;
-            kind?: string;
-            label?: string;
-            step?: string;
-            detail?: string;
-            summary?: string;
-          }[];
-        }>(`/api/runs/${encodeURIComponent(rid)}`);
-        const meta = data.meta || {};
-        const steps = data.steps || [];
-        const lines = [
-          `# Run ${rid}`,
-          "",
-          `- 状态：${statusLabel(String(meta.status || status || "")) || "—"}`,
-          `- 意图：${String(meta.intent || "—")}`,
-          `- 来源：${String(meta.source || "—")}`,
-          `- 提问：${String(meta.query || "—")}`,
-          `- 开始：${String(meta.started_at || "—")}`,
-          `- 结束：${String(meta.finished_at || "—")}`,
-          `- 耗时：${meta.elapsed_s != null ? `${meta.elapsed_s}s` : "—"}`,
-          meta.error ? `- 错误：${String(meta.error)}` : "",
-          "",
-          `## 步骤（${steps.length}）`,
-          "",
-        ].filter(Boolean);
-        steps.slice(-40).forEach((s) => {
-          lines.push(
-            `- [${s.status || s.kind || "step"}] ${s.label || s.step || ""}${
-              s.detail || s.summary
-                ? ` — ${String(s.detail || s.summary).slice(0, 120)}`
-                : ""
-            }`
-          );
-        });
-        openTextTab({
-          id: tabId,
-          title: `run · ${shortId(rid)}`,
-          kind: "text",
-          nameHint: "summary.md",
-          text: lines.join("\n"),
-        });
-      } catch {
-        openTextTab({
-          id: tabId,
-          title: `run · ${shortId(rid)}`,
-          kind: "text",
-          nameHint: "meta.json",
-          text: JSON.stringify({ run_id: rid, status }, null, 2),
-        });
-      }
-    },
-    [openTextTab]
-  );
-
   const onTreeOpen = useCallback(
     async (target: TreeOpenTarget) => {
       setSelectedId(target.id);
-      if (target.kind === "run") {
-        await openRunSummary(target.rid, target.status);
-        return;
-      }
       if (openTabs.some((t) => t.id === target.id)) {
         setActiveTabId(target.id);
         return;
@@ -211,6 +137,8 @@ export function FilesIde({
       const file = target.file;
       const name = file.name;
       const title = file.title || name;
+      const nameHint =
+        file.kind === "md" && !/\.md$/i.test(name) ? `${name}.md` : name;
       if (target.kind === "cfile") {
         if (file.kind === "image" || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
           openImageTab({
@@ -234,15 +162,15 @@ export function FilesIde({
             /* keep */
           }
         }
-        openTextTab({ id: target.id, title, kind: "text", nameHint: name, text: body });
+        openTextTab({ id: target.id, title, kind: "text", nameHint, text: body });
         return;
       }
       const text = await apiText(
         `/api/runs/${encodeURIComponent(target.rid)}/files/${encodeURIComponent(name)}`
       );
-      openTextTab({ id: target.id, title, kind: "text", nameHint: name, text });
+      openTextTab({ id: target.id, title, kind: "text", nameHint, text });
     },
-    [openImageTab, openRunSummary, openTabs, openTextTab]
+    [openImageTab, openTabs, openTextTab]
   );
 
   return (
@@ -318,6 +246,10 @@ export function FilesIde({
                   alt={activeTab.title}
                   style={{ maxWidth: "100%", borderRadius: 8 }}
                 />
+              </div>
+            ) : activeTab?.kind === "text" && isMarkdownName(activeTab.nameHint) ? (
+              <div className="editor-host">
+                <MarkdownViewer text={activeTab.text} title={activeTab.title} />
               </div>
             ) : (
               <div className="editor-host">
