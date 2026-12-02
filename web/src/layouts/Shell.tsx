@@ -33,7 +33,6 @@ const NAV: { id: AppView; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "watch", label: "盯盘", icon: Eye },
   { id: "chat", label: "对话 · 控制台", icon: MessageSquare },
   { id: "daily", label: "日更 · 告警", icon: CalendarDays },
-  { id: "settings", label: "设置", icon: Settings },
 ];
 
 export function Shell({
@@ -92,7 +91,7 @@ export function Shell({
             {railCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
           </Button>
         </div>
-        <nav className="rail-nav">
+        <nav className="rail-nav" aria-label="主导航">
           {NAV.map((item) => {
             const Icon = item.icon;
             return (
@@ -111,6 +110,16 @@ export function Shell({
           })}
         </nav>
         <div className="rail-foot">
+          <button
+            type="button"
+            className={`nav-item rail-settings${view === "settings" ? " active" : ""}`}
+            onClick={() => onViewChange("settings")}
+            title="设置"
+            aria-label="设置"
+          >
+            <Settings size={18} strokeWidth={1.85} className="nav-ico" />
+            {!railCollapsed ? <span className="nav-label">设置</span> : null}
+          </button>
           {!railCollapsed
             ? statusLines.map((line) => (
                 <div key={line} className="cap muted">
