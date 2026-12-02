@@ -189,6 +189,69 @@ def action_board_snapshot(as_of: str | None = None) -> dict[str, Any]:
     )
 
 
+def attach_realtime_quotes(
+    board: dict[str, Any],
+    *,
+    timeout: float = 8.0,
+) -> dict[str, Any]:
+    """为看板行附上 realtime 现价/涨跌（与关注页同源）。局部失败不抛，写 quotes_meta.errors。"""
+    from a_share_data.realtime import fetch_realtime_quotes
+
+    rows: list[dict[str, Any]] = []
+    for key in ("sell", "add", "hold"):
+        for row in board.get(key) or []:
+            if isinstance(row, dict):
+                rows.append(row)
+    codes = sorted(
+        {
+            str(r.get("code") or "").strip()
+            for r in rows
+            if str(r.get("code") or "").strip()
+        }
+    )
+    if not codes:
+        board["quotes_meta"] = {
+            "fetched_at": None,
+            "provider": None,
+            "errors": {},
+        }
+        return board
+
+    try:
+        rt = fetch_realtime_quotes(codes, timeout=timeout)
+    except Exception as e:  # noqa: BLE001
+        for r in rows:
+            r["last"] = None
+            r["chg"] = None
+            r["chg_pct"] = None
+            r["prev_close"] = None
+            r["quote_time"] = None
+        board["quotes_meta"] = {
+            "fetched_at": None,
+            "provider": None,
+            "errors": {"_all": f"{type(e).__name__}: {e}"},
+        }
+        return board
+
+    qmap = rt.get("quotes") or {}
+    for r in rows:
+        code = str(r.get("code") or "")
+        q = qmap.get(code) or {}
+        r["last"] = q.get("last")
+        r["chg"] = q.get("chg")
+        r["chg_pct"] = q.get("chg_pct")
+        r["prev_close"] = q.get("prev_close")
+        r["quote_time"] = q.get("quote_time")
+        if not r.get("name") and q.get("name"):
+            r["name"] = q.get("name")
+    board["quotes_meta"] = {
+        "fetched_at": rt.get("fetched_at"),
+        "provider": rt.get("provider"),
+        "errors": rt.get("errors") or {},
+    }
+    return board
+
+
 def _normalize_code(code: str | None) -> str:
     return (code or "").replace("_", ".").strip().upper()
 

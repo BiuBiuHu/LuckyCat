@@ -324,9 +324,15 @@ def api_dashboard() -> dict[str, Any]:
 
 
 @app.get("/api/board")
-def api_board() -> dict[str, Any]:
+def api_board(quotes: bool = True) -> dict[str, Any]:
+    """日更买卖板。默认附带 realtime 现价/涨跌（与关注页同源）；局部行情失败不致整板 500。"""
     try:
-        return action_board_snapshot()
+        from luckycat.board_view import attach_realtime_quotes
+
+        board = action_board_snapshot()
+        if quotes:
+            attach_realtime_quotes(board)
+        return board
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
 
