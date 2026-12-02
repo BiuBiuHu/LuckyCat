@@ -361,9 +361,12 @@ textarea {
 }
 .dash-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 10px;
+}
+@media (max-width: 980px) {
+  .dash-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .dash-stats .stat {
   background: var(--panel);
@@ -371,38 +374,31 @@ textarea {
   border-radius: 14px;
   padding: 10px 12px;
   box-shadow: var(--shadow);
+  min-width: 0;
 }
-.dash-stats .label { color: var(--muted); font-size: 0.75rem; margin-bottom: 4px; }
+.dash-stats .label { color: var(--muted); font-size: 0.75rem; margin-bottom: 6px; }
 .dash-stats .value {
   font-family: "Fraunces", Georgia, serif;
   font-size: 1.15rem;
   font-weight: 650;
   letter-spacing: -0.02em;
   line-height: 1.25;
+  font-variant-numeric: tabular-nums;
 }
-.dash-stats .metric-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+.dash-stats .stat-pnl .value {
+  font-size: 1.28rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dash-stats .stat-pnl .sub {
   margin-top: 4px;
-}
-.dash-stats .metric-row + .metric-row {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
-}
-.dash-stats .metric-k {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-size: 0.72rem;
+  font-family: "DM Sans", sans-serif;
+  font-size: 0.86rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
-}
-.dash-stats .metric-row .value {
-  flex: 1 1 auto;
-  text-align: right;
-  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  opacity: 0.92;
 }
 .dash-table .pnl-stack {
   display: flex;

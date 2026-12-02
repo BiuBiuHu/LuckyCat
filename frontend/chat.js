@@ -784,15 +784,15 @@
     stats.innerHTML = `
       <div class="stat"><div class="label">总市值</div><div class="value">${money(t.market_value)}</div></div>
       <div class="stat"><div class="label">总成本</div><div class="value">${money(t.cost_value)}</div></div>
-      <div class="stat">
+      <div class="stat stat-pnl">
         <div class="label">相对成本盈亏</div>
-        <div class="metric-row"><span class="metric-k">比例</span><span class="value ${tone(t.pnl_vs_cost_pct)}">${pct(t.pnl_vs_cost_pct)}</span></div>
-        <div class="metric-row"><span class="metric-k">金额</span><span class="value ${tone(t.pnl_vs_cost)}">${money(t.pnl_vs_cost)}</span></div>
+        <div class="value ${tone(t.pnl_vs_cost)}">${money(t.pnl_vs_cost)}</div>
+        <div class="sub ${tone(t.pnl_vs_cost_pct)}">${pct(t.pnl_vs_cost_pct)}</div>
       </div>
-      <div class="stat">
+      <div class="stat stat-pnl">
         <div class="label">当日盈亏</div>
-        <div class="metric-row"><span class="metric-k">比例</span><span class="value ${tone(t.day_pnl_pct)}">${pct(t.day_pnl_pct)}</span></div>
-        <div class="metric-row"><span class="metric-k">金额</span><span class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}</span></div>
+        <div class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}</div>
+        <div class="sub ${tone(t.day_pnl_pct)}">${pct(t.day_pnl_pct)}</div>
       </div>
       <div class="stat"><div class="label">门控</div><div class="value"><span class="pill gate-${esc(data.liquidity_gate || "")}">${esc(data.liquidity_gate || "—")}</span></div></div>`;
     const disc = document.getElementById("dashDisclaimer");
