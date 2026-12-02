@@ -1262,7 +1262,15 @@ def _retry_pending(
 # ----- 状态查询（/api/watch/status 与 CLI 共用）-----
 
 
-def status(*, now: datetime | None = None) -> dict[str, Any]:
+def _alert_in_universe(item: dict[str, Any], universe: set[str]) -> bool:
+    """系统级（无 code）保留；有 code 时须属于当前持仓∪关注宇宙。"""
+    code = str(item.get("code") or "").strip()
+    if not code:
+        return True
+    return code in universe
+
+
+def status(*, now: datetime | None = None, history: bool = False) -> dict[str, Any]:
     cfg = load_config()
     now = _local(now or datetime.now(TZ))
     today = now.date().isoformat()
@@ -1282,13 +1290,40 @@ def status(*, now: datetime | None = None) -> dict[str, Any]:
         llm_ok = _llm_ready()
     except Exception:  # noqa: BLE001
         llm_ok = False
-    recent = [
-        {
+
+    raw_today = load_intraday_alerts(today)
+    try:
+        from .follow_symbols import analysis_universe_codes
+
+        universe = set(analysis_universe_codes())
+    except Exception:  # noqa: BLE001
+        universe = set()
+
+    def _slim(x: dict[str, Any]) -> dict[str, Any]:
+        return {
             k: x.get(k)
-            for k in ("id", "kind", "at", "code", "name", "action", "level", "text", "judged_by", "push")
+            for k in (
+                "id",
+                "kind",
+                "at",
+                "code",
+                "name",
+                "action",
+                "level",
+                "text",
+                "judged_by",
+                "push",
+            )
         }
-        for x in load_intraday_alerts(today)[-20:]
-    ]
+
+    if history:
+        recent = [_slim(x) for x in raw_today[-20:]]
+        filtered_out = 0
+    else:
+        kept = [x for x in raw_today if _alert_in_universe(x, universe)]
+        filtered_out = len(raw_today) - len(kept)
+        recent = [_slim(x) for x in kept[-20:]]
+
     return {
         "enabled": enabled,
         "interval_sec": interval,
@@ -1338,6 +1373,9 @@ def status(*, now: datetime | None = None) -> dict[str, Any]:
             )
         },
         "recent_alerts": recent,
+        "recent_alerts_unfiltered_count": len(raw_today),
+        "recent_alerts_filtered_out": filtered_out,
+        "alerts_history": bool(history),
         "timezone": "Asia/Shanghai",
         "disclaimer": DISCLAIMER,
     }

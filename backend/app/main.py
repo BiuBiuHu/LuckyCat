@@ -438,12 +438,16 @@ def api_alerts(as_of: str | None = None) -> dict[str, Any]:
 
 
 @app.get("/api/watch/status")
-def api_watch_status() -> dict[str, Any]:
-    """盘中盯盘：上次/下次运行、今日触发数、今日模型调用数、最近盘中提醒。"""
+def api_watch_status(history: bool = False) -> dict[str, Any]:
+    """盘中盯盘：上次/下次运行、今日触发数、今日模型调用数、最近盘中提醒。
+
+    默认 recent_alerts = 今日 ∩ 当前分析宇宙（无 code 的系统提醒保留）；
+    `history=1` 时不过滤宇宙（仍限今日文件）。
+    """
     from luckycat.intraday_watch import status
 
     try:
-        return status()
+        return status(history=history)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
 

@@ -681,6 +681,56 @@ class TestGateAndStatus(PipelineCase):
         self.assertFalse(st["enabled"])
         self.assertIsNone(st["next_run_at"])
 
+    def test_status_filters_alerts_to_universe(self):
+        day_alerts = [
+            {
+                "id": "1",
+                "kind": "intraday",
+                "at": "2026-12-02T10:00:00+0800",
+                "code": self.A,
+                "name": "浦发",
+                "action": "减仓",
+                "level": "medium",
+                "text": "in-universe",
+            },
+            {
+                "id": "2",
+                "kind": "intraday",
+                "at": "2026-12-02T10:01:00+0800",
+                "code": "999999.SH",
+                "name": "烟雾",
+                "action": "减仓",
+                "level": "medium",
+                "text": "smoke",
+            },
+            {
+                "id": "3",
+                "kind": "system",
+                "at": "2026-12-02T10:02:00+0800",
+                "code": None,
+                "name": None,
+                "action": None,
+                "level": "info",
+                "text": "heartbeat note",
+            },
+        ]
+        with patch.object(iw, "load_intraday_alerts", return_value=day_alerts), patch(
+            "luckycat.follow_symbols.analysis_universe_codes",
+            return_value=[self.A, self.B],
+        ):
+            st = iw.status(now=at(10, 5))
+            codes = {a.get("code") for a in st["recent_alerts"]}
+            self.assertIn(self.A, codes)
+            self.assertIn(None, codes)
+            self.assertNotIn("999999.SH", codes)
+            self.assertEqual(st["recent_alerts_unfiltered_count"], 3)
+            self.assertEqual(st["recent_alerts_filtered_out"], 1)
+
+            st_h = iw.status(now=at(10, 5), history=True)
+            codes_h = {a.get("code") for a in st_h["recent_alerts"]}
+            self.assertIn("999999.SH", codes_h)
+            self.assertTrue(st_h["alerts_history"])
+
     def test_loop_runs_one_tick_and_writes_heartbeat(self):
         ticks = iter([at(10, 0)])
         calls: list[dict] = []
