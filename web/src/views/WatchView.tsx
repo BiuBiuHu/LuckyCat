@@ -260,10 +260,10 @@ function RowDrawer({
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(0,0,0,0.28)",
-        zIndex: 40,
+        backgroundColor: "rgba(15, 18, 22, 0.45)",
+        zIndex: 80,
         display: "flex",
-        alignItems: "flex-end",
+        alignItems: "center",
         justifyContent: "center",
         padding: 16,
       }}
@@ -274,14 +274,18 @@ function RowDrawer({
       role="presentation"
     >
       <aside
-        className="hold-panel dash-panel watch-row-drawer"
+        className="watch-row-drawer"
         style={{
           width: "min(720px, 100%)",
           maxHeight: "70vh",
           overflow: "auto",
           padding: 16,
           margin: 0,
-          background: "var(--panel, #fff)",
+          borderRadius: 16,
+          border: "1px solid var(--line, #ddd)",
+          backgroundColor: "#fff",
+          color: "#1a1a1a",
+          boxShadow: "0 16px 48px rgba(0,0,0,0.28)",
         }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
