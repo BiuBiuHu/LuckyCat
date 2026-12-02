@@ -8,21 +8,6 @@
 > 流程纪律：[opc-skills](https://github.com/BiuBiuHu/opc-skills)（见 `docs/opc-skills-adoption.md`）。  
 > 真实 `portfolio.yaml` / `.env` 切勿提交（已 gitignore）。
 
-## 和参考仓的关系
-
-公开参考：[bambuo/LuckyCat](https://github.com/bambuo/LuckyCat)（招财猫 · 加密货币多智能体交易）。我们**不 fork** 其 .NET/交易所实现，只吸收可迁移实践：
-
-| 吸收 | 本仓落地 |
-|------|----------|
-| Paper / Live 隔离 | 首期 **仅 Paper**；Live 需单独授权与 fail-closed |
-| 执行硬闸在本地 | `liquidity-gate` + `auditor`；**无**交易所写权限 |
-| 凭据不进仓 | `.env` / 本机 Secrets；`portfolio.yaml` gitignore |
-| Artifact / 信号结构化 | Signal Card schema + Auditor PASS/REVISE |
-| 运行账本 | `internal/` · `data/paper-ledger/` |
-| 文档落盘 | `docs/` + opc feature 目录 |
-
-差异：标的是 **A 股（AkShare）**；编排是 **LangGraph + Python**；产品是 **持仓提示**，不是自主下单循环。
-
 ## 快速开始
 
 ```bash
@@ -102,7 +87,6 @@ data/                    # 纸面台账（本地）
 - 技术案：`docs/a-share-signal-agent-tech-plan.md`
 - 架构：`docs/architecture-overview.md`
 - 部署：`docs/deploy-shanghai.md`
-- 参考对照：`docs/luckycat-reference.md`
 
 ## License
 
