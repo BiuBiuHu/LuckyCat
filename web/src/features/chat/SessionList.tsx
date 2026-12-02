@@ -1,11 +1,25 @@
-import type { ConversationNode } from "@/features/files/types";
+import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  MoreHorizontal,
+  Plus,
+} from "lucide-react";
+import { api } from "@/api/client";
+import type { ChatProject, ConversationNode } from "@/features/files/types";
 
 type Props = {
   conversations: ConversationNode[];
   conversationId: string;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onChanged?: () => void;
 };
+
+const COLLAPSE_KEY = "luckycat.chat-project-collapsed";
 
 function shortId(id: string): string {
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
@@ -17,37 +31,334 @@ function fileCount(c: ConversationNode): number {
   );
 }
 
-export function SessionList({ conversations, conversationId, onSelect, onNew }: Props) {
+function sortByUpdated(a: ConversationNode, b: ConversationNode): number {
+  return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+}
+
+function readCollapsed(): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+export function SessionList({
+  conversations,
+  conversationId,
+  onSelect,
+  onNew,
+  onChanged,
+}: Props) {
+  const [projects, setProjects] = useState<ChatProject[]>([]);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const refreshProjects = useCallback(async () => {
+    try {
+      const data = await api<{ projects: ChatProject[] }>("/api/chat-projects");
+      setProjects(data.projects || []);
+    } catch {
+      /* keep */
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshProjects();
+  }, [refreshProjects, conversations]);
+
+  useEffect(() => {
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed));
+  }, [collapsed]);
+
+  const byProject = useMemo(() => {
+    const map = new Map<string, ConversationNode[]>();
+    const ungrouped: ConversationNode[] = [];
+    const known = new Set(projects.map((p) => p.project_id));
+    for (const c of conversations) {
+      const pid = c.project_id || "";
+      if (pid && known.has(pid)) {
+        const list = map.get(pid) || [];
+        list.push(c);
+        map.set(pid, list);
+      } else {
+        ungrouped.push(c);
+      }
+    }
+    for (const [k, list] of map) {
+      map.set(k, list.slice().sort(sortByUpdated));
+    }
+    ungrouped.sort(sortByUpdated);
+    return { map, ungrouped };
+  }, [conversations, projects]);
+
+  const toggleCollapse = (id: string) => {
+    setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const createProject = async () => {
+    const name = window.prompt("项目名称", "新项目");
+    if (!name || !name.trim()) return;
+    setBusy(true);
+    try {
+      await api("/api/chat-projects", {
+        method: "POST",
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      await refreshProjects();
+      onChanged?.();
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "创建失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renameProject = async (p: ChatProject) => {
+    const name = window.prompt("重命名项目", p.name);
+    if (!name || !name.trim() || name.trim() === p.name) return;
+    setBusy(true);
+    try {
+      await api(`/api/chat-projects/${encodeURIComponent(p.project_id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: name.trim() }),
+      });
+      await refreshProjects();
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "重命名失败");
+    } finally {
+      setBusy(false);
+      setMenuFor(null);
+    }
+  };
+
+  const deleteProject = async (p: ChatProject) => {
+    const ok = window.confirm(
+      `删除项目「${p.name}」？其中的会话将回到「未分组」，不会删除会话本身。`
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await api(`/api/chat-projects/${encodeURIComponent(p.project_id)}?ungroup=true`, {
+        method: "DELETE",
+      });
+      await refreshProjects();
+      onChanged?.();
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "删除失败");
+    } finally {
+      setBusy(false);
+      setMenuFor(null);
+    }
+  };
+
+  const moveConversation = async (cid: string, projectId: string | null) => {
+    setBusy(true);
+    try {
+      await api(`/api/conversations/${encodeURIComponent(cid)}/project`, {
+        method: "PATCH",
+        body: JSON.stringify({ project_id: projectId }),
+      });
+      onChanged?.();
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "移动失败");
+    } finally {
+      setBusy(false);
+      setMenuFor(null);
+    }
+  };
+
+  const onDropTo = async (projectId: string | null, e: DragEvent) => {
+    e.preventDefault();
+    setDropTarget(null);
+    const cid = e.dataTransfer.getData("text/luckycat-conversation");
+    if (!cid) return;
+    await moveConversation(cid, projectId);
+  };
+
+  const dropHandlers = (key: string, projectId: string | null) => ({
+    onDragOver: (e: DragEvent) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      setDropTarget(key);
+    },
+    onDragLeave: () => setDropTarget((cur) => (cur === key ? null : cur)),
+    onDrop: (e: DragEvent) => void onDropTo(projectId, e),
+  });
+
+  const renderSession = (c: ConversationNode) => {
+    const cid = c.conversation_id;
+    return (
+      <div
+        key={cid}
+        className={`session-item-wrap${cid === conversationId ? " active" : ""}`}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData("text/luckycat-conversation", cid);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+      >
+        <button
+          type="button"
+          className={`session-item${cid === conversationId ? " active" : ""}`}
+          onClick={() => onSelect(cid)}
+        >
+          <div className="t">{c.title || shortId(cid)}</div>
+          <div className="m">
+            {shortId(cid)} · {fileCount(c)} 文件 ·{" "}
+            {String(c.updated_at || "").replace("T", " ").slice(0, 16)}
+          </div>
+        </button>
+        <div className="session-item-actions">
+          <button
+            type="button"
+            className="ghost session-more"
+            title="移到项目"
+            disabled={busy}
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuFor(menuFor === cid ? null : `c:${cid}`);
+            }}
+          >
+            <MoreHorizontal size={14} />
+          </button>
+          {menuFor === `c:${cid}` ? (
+            <div className="session-menu" role="menu">
+              <button type="button" onClick={() => void moveConversation(cid, null)}>
+                移到未分组
+              </button>
+              {projects.map((p) => (
+                <button
+                  key={p.project_id}
+                  type="button"
+                  onClick={() => void moveConversation(cid, p.project_id)}
+                >
+                  移到「{p.name}」
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <aside className="session-pane" aria-label="会话列表">
       <div className="session-pane-head">
         <strong>会话</strong>
-        <button type="button" className="ghost" onClick={onNew} title="新开对话">
-          新对话
-        </button>
+        <div className="session-pane-actions">
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            onClick={() => void createProject()}
+            title="新建项目"
+          >
+            <FolderPlus size={14} strokeWidth={2} />
+          </button>
+          <button type="button" className="ghost" onClick={onNew} title="新开对话">
+            <Plus size={14} strokeWidth={2} />
+            <span>新对话</span>
+          </button>
+        </div>
       </div>
-      <div className="session-list">
-        {!conversations.length ? (
-          <div className="empty">暂无会话，发送一条消息开始。</div>
-        ) : (
-          conversations.map((c) => {
-            const cid = c.conversation_id;
-            return (
-              <button
-                key={cid}
-                type="button"
-                className={`session-item${cid === conversationId ? " active" : ""}`}
-                onClick={() => onSelect(cid)}
-              >
-                <div className="t">{c.title || shortId(cid)}</div>
-                <div className="m">
-                  {shortId(cid)} · {fileCount(c)} 文件 ·{" "}
-                  {String(c.updated_at || "").replace("T", " ").slice(0, 16)}
+      <div className="session-list" onClick={() => setMenuFor(null)}>
+        {!conversations.length && !projects.length ? (
+          <div className="empty">暂无会话，发送一条消息开始。也可先建项目分组。</div>
+        ) : null}
+
+        {projects.map((p) => {
+          const open = !collapsed[p.project_id];
+          const items = byProject.map.get(p.project_id) || [];
+          return (
+            <div
+              key={p.project_id}
+              className={`session-project${dropTarget === p.project_id ? " is-drop-target" : ""}`}
+              {...dropHandlers(p.project_id, p.project_id)}
+            >
+              <div className="session-project-head">
+                <button
+                  type="button"
+                  className="session-project-toggle"
+                  onClick={() => toggleCollapse(p.project_id)}
+                >
+                  {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  {open ? (
+                    <FolderOpen size={16} className="session-folder-ico" />
+                  ) : (
+                    <Folder size={16} className="session-folder-ico" />
+                  )}
+                  <span className="session-project-name">{p.name}</span>
+                  <span className="session-project-count">{items.length}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ghost session-more"
+                  disabled={busy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuFor(menuFor === p.project_id ? null : `p:${p.project_id}`);
+                  }}
+                >
+                  <MoreHorizontal size={14} />
+                </button>
+                {menuFor === `p:${p.project_id}` ? (
+                  <div className="session-menu" role="menu">
+                    <button type="button" onClick={() => void renameProject(p)}>
+                      重命名
+                    </button>
+                    <button type="button" onClick={() => void deleteProject(p)}>
+                      删除项目…
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              {open ? (
+                <div className="session-project-body">
+                  {items.length ? items.map(renderSession) : (
+                    <div className="session-drop-hint">拖入会话到此项目</div>
+                  )}
                 </div>
-              </button>
-            );
-          })
-        )}
+              ) : null}
+            </div>
+          );
+        })}
+
+        <div
+          className={`session-project session-ungrouped${
+            dropTarget === "__ungrouped__" ? " is-drop-target" : ""
+          }`}
+          {...dropHandlers("__ungrouped__", null)}
+        >
+          <div className="session-project-head">
+            <button
+              type="button"
+              className="session-project-toggle"
+              onClick={() => toggleCollapse("__ungrouped__")}
+            >
+              {!collapsed.__ungrouped__ ? (
+                <ChevronDown size={14} />
+              ) : (
+                <ChevronRight size={14} />
+              )}
+              <Folder size={16} className="session-folder-ico muted" />
+              <span className="session-project-name">未分组</span>
+              <span className="session-project-count">{byProject.ungrouped.length}</span>
+            </button>
+          </div>
+          {!collapsed.__ungrouped__ ? (
+            <div className="session-project-body">
+              {byProject.ungrouped.length
+                ? byProject.ungrouped.map(renderSession)
+                : (
+                    <div className="empty">暂无未分组会话</div>
+                  )}
+            </div>
+          ) : null}
+        </div>
       </div>
     </aside>
   );

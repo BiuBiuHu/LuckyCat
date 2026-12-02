@@ -901,6 +901,65 @@ def api_list_conversations(limit: int = 40) -> dict[str, Any]:
     }
 
 
+class ProjectCreateBody(BaseModel):
+    name: str = "新项目"
+
+
+class ProjectRenameBody(BaseModel):
+    name: str
+
+
+class ConversationProjectBody(BaseModel):
+    project_id: str | None = None
+
+
+@app.get("/api/chat-projects")
+def api_list_chat_projects() -> dict[str, Any]:
+    from luckycat.chat_projects import list_projects
+
+    return {"projects": list_projects()}
+
+
+@app.post("/api/chat-projects")
+def api_create_chat_project(body: ProjectCreateBody) -> dict[str, Any]:
+    from luckycat.chat_projects import create_project
+
+    return create_project(body.name)
+
+
+@app.patch("/api/chat-projects/{project_id}")
+def api_rename_chat_project(project_id: str, body: ProjectRenameBody) -> dict[str, Any]:
+    from luckycat.chat_projects import rename_project
+
+    try:
+        return rename_project(project_id, body.name)
+    except KeyError as e:
+        raise HTTPException(404, "项目不存在") from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.delete("/api/chat-projects/{project_id}")
+def api_delete_chat_project(project_id: str, ungroup: bool = True) -> dict[str, Any]:
+    from luckycat.chat_projects import delete_project
+
+    return delete_project(project_id, ungroup=ungroup)
+
+
+@app.patch("/api/conversations/{conversation_id}/project")
+def api_set_conversation_project(
+    conversation_id: str, body: ConversationProjectBody
+) -> dict[str, Any]:
+    from luckycat.chat_projects import set_conversation_project
+
+    try:
+        return set_conversation_project(conversation_id, body.project_id)
+    except KeyError as e:
+        raise HTTPException(404, "项目不存在") from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @app.get("/api/conversations/{conversation_id}/messages")
 def api_conversation_messages(conversation_id: str, limit: int = 200) -> dict[str, Any]:
     from luckycat.run_store import list_messages

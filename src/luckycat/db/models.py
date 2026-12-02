@@ -112,12 +112,33 @@ class RunLlmCall(Base):
     run: Mapped[Run] = relationship(back_populates="llm_calls")
 
 
+class ChatProject(Base):
+    __tablename__ = "chat_projects"
+
+    project_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    conversations: Mapped[list["Conversation"]] = relationship(back_populates="project")
+
+
 class Conversation(Base):
     __tablename__ = "conversations"
 
     conversation_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     run_ids: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default="[]")
     latest_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    project_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("chat_projects.project_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     meta: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default="{}")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -126,6 +147,7 @@ class Conversation(Base):
     messages: Mapped[list[Message]] = relationship(
         back_populates="conversation", cascade="all, delete-orphan"
     )
+    project: Mapped[ChatProject | None] = relationship(back_populates="conversations")
 
 
 class Message(Base):

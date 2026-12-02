@@ -139,6 +139,7 @@ export function ChatView({
           conversationId={conversationId}
           onSelect={selectConversation}
           onNew={handleNew}
+          onChanged={() => void refreshSessions()}
         />
       </Panel>
       <Separator className="panel-sep" title="拖拽调整会话列表与对话区宽度" />

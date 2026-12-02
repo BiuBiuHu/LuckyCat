@@ -12,7 +12,7 @@ export function useConversations(refreshKey = 0) {
     try {
       setError("");
       const data = await api<{ conversations: ConversationNode[] }>(
-        "/api/conversations?limit=40"
+        "/api/conversations?limit=80"
       );
       setConversations(data.conversations || []);
     } catch (e) {

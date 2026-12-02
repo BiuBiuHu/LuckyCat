@@ -212,6 +212,7 @@ def list_conversations_tree(*, limit: int = 40) -> list[dict[str, Any]]:
                 "title": _conversation_title(cid, meta, files),
                 "updated_at": updated,
                 "latest_run_id": meta.get("latest_run_id"),
+                "project_id": meta.get("project_id") or None,
                 "files": files,
                 "runs": runs,
             }
