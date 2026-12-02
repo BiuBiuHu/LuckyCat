@@ -197,9 +197,20 @@ def append_intraday_alert(as_of: str, item: dict[str, Any]) -> dict[str, Any]:
     payload["intraday_saved_at"] = datetime.now(TZ).strftime("%Y-%m-%dT%H:%M:%S%z")
     if write_files_enabled():
         _write_json_atomic(out, payload)
-    db_write(
-        lambda s: db_repos.upsert_alert(
-            s, as_of=as_of, payload=payload, latest_md=None
-        )
-    )
+
+    def _db_upsert(s):
+        # 保留已有 latest_md，避免盘中追加把日更 markdown 冲掉
+        existing = db_repos.load_alert_row(s, as_of)
+        prev_md = None
+        # load_alert_row 只回 payload；直接读 ORM 太重，用文件侧 latest.md 兜底
+        md_path = alerts_dir() / "latest.md"
+        if md_path.exists():
+            try:
+                prev_md = md_path.read_text(encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                prev_md = None
+        db_repos.upsert_alert(s, as_of=as_of, payload=payload, latest_md=prev_md)
+        return existing
+
+    db_write(_db_upsert)
     return {"path": str(out), "n_intraday": len(items), "replaced": replaced}
