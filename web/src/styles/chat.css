@@ -65,7 +65,8 @@
 }
 
 .session-list {
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   flex: 1 1 auto;
   padding: 8px;
   display: flex;
@@ -152,10 +153,9 @@
 
 .session-item-wrap {
   position: relative;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: stretch;
+  display: block;
   border-radius: 10px;
+  min-width: 0;
 }
 
 .session-item-wrap:hover,
@@ -173,10 +173,11 @@
   background: transparent;
   text-align: left;
   width: 100%;
-  padding: 10px;
+  padding: 10px 28px 10px 10px;
   border-radius: 10px;
   cursor: pointer;
   color: var(--ink);
+  min-width: 0;
 }
 
 .session-item:hover {
@@ -205,16 +206,26 @@
 }
 
 .session-item-actions {
-  position: relative;
+  position: absolute;
+  top: 6px;
+  right: 2px;
   display: flex;
   align-items: flex-start;
-  padding: 6px 4px 0 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.session-item-wrap:hover .session-item-actions,
+.session-item-wrap:focus-within .session-item-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .session-more {
   padding: 4px !important;
   min-width: 24px;
   justify-content: center;
+  background: rgba(255, 255, 255, 0.92) !important;
 }
 
 .session-menu {
