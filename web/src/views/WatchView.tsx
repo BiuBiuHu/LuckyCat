@@ -255,70 +255,96 @@ function RowDrawer({
   if (!row) return null;
   const push = row.push;
   return (
-    <aside
-      className="hold-panel dash-panel watch-row-drawer"
+    <div
+      className="watch-row-drawer-backdrop"
       style={{
-        marginTop: 12,
-        padding: 14,
-        minHeight: 180,
-        overflow: "visible",
-        position: "relative",
-        zIndex: 2,
+        position: "fixed",
+        inset: 0,
+        background: "rgba(0,0,0,0.28)",
+        zIndex: 40,
+        display: "flex",
+        alignItems: "flex-end",
+        justifyContent: "center",
+        padding: 16,
       }}
+      onClick={onClose}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClose();
+      }}
+      role="presentation"
     >
-      <div className="daily-card-head">
-        <h2 className="font-display m-0 text-[1.05rem] font-semibold">
-          {row.name || row.code} · 行详情
-        </h2>
-        <Button type="button" variant="outline" size="sm" onClick={onClose}>
-          关闭
-        </Button>
-      </div>
-      <div className="code" style={{ marginTop: 8 }}>
-        {row.code}
-        {row.overlay ? " · 盘中 overlay" : ""}
-        {row.judged_by ? ` · ${row.judged_by}` : ""}
-        {row.model_unchecked ? " · 未经模型复核" : ""}
-      </div>
-      <div className="stats dash-stats" style={{ marginTop: 10 }}>
-        <div className="stat">
-          <div className="label">触发价</div>
-          <div className="value">{money(row.trigger_price ?? row.last)}</div>
-          <div className="sub">{row.trigger_rule || "—"}</div>
+      <aside
+        className="hold-panel dash-panel watch-row-drawer"
+        style={{
+          width: "min(720px, 100%)",
+          maxHeight: "70vh",
+          overflow: "auto",
+          padding: 16,
+          margin: 0,
+          background: "var(--panel, #fff)",
+        }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="行详情"
+      >
+        <div className="daily-card-head">
+          <h2 className="font-display m-0 text-[1.05rem] font-semibold">
+            {row.name || row.code} · 行详情
+          </h2>
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+            关闭
+          </Button>
         </div>
-        <div className="stat">
-          <div className="label">仓位建议</div>
-          <div className="value" style={{ fontSize: "0.95rem" }}>
-            {sizingText(row.sizing)}
+        <div className="code" style={{ marginTop: 8 }}>
+          {row.code}
+          {row.overlay ? " · 盘中 overlay" : ""}
+          {row.judged_by ? ` · ${row.judged_by}` : ""}
+          {row.model_unchecked ? " · 未经模型复核" : ""}
+        </div>
+        <div className="stats dash-stats" style={{ marginTop: 10 }}>
+          <div className="stat">
+            <div className="label">触发价</div>
+            <div className="value">{money(row.trigger_price ?? row.last)}</div>
+            <div className="sub">{row.trigger_rule || "—"}</div>
+          </div>
+          <div className="stat">
+            <div className="label">仓位建议</div>
+            <div className="value" style={{ fontSize: "0.95rem" }}>
+              {sizingText(row.sizing)}
+            </div>
+          </div>
+          <div className="stat">
+            <div className="label">推送</div>
+            <div className="value" style={{ fontSize: "0.95rem" }}>
+              {push?.ok
+                ? "已推送"
+                : push?.skipped
+                  ? `跳过：${push.reason || "—"}`
+                  : push?.error
+                    ? `失败：${push.error}`
+                    : row.push_eligible === false
+                      ? "不可推"
+                      : "—"}
+            </div>
           </div>
         </div>
-        <div className="stat">
-          <div className="label">推送</div>
-          <div className="value" style={{ fontSize: "0.95rem" }}>
-            {push?.ok
-              ? "已推送"
-              : push?.skipped
-                ? `跳过：${push.reason || "—"}`
-                : push?.error
-                  ? `失败：${push.error}`
-                  : row.push_eligible === false
-                    ? "不可推"
-                    : "—"}
-          </div>
+        <div style={{ marginTop: 8 }}>
+          <div className="label">失效条件</div>
+          <ul style={{ margin: "6px 0 0", paddingLeft: "1.1rem" }}>
+            {(row.invalidation || ["—"]).map((x) => (
+              <li key={x} className="one-liner">
+                {x}
+              </li>
+            ))}
+          </ul>
         </div>
-      </div>
-      <div style={{ marginTop: 8 }}>
-        <div className="label">失效条件</div>
-        <ul style={{ margin: "6px 0 0", paddingLeft: "1.1rem" }}>
-          {(row.invalidation || ["—"]).map((x) => (
-            <li key={x} className="one-liner">
-              {x}
-            </li>
-          ))}
-        </ul>
-      </div>
-      {row.judge_note ? <div className="code" style={{ marginTop: 8 }}>{row.judge_note}</div> : null}
-    </aside>
+        {row.judge_note ? (
+          <div className="code" style={{ marginTop: 8 }}>
+            {row.judge_note}
+          </div>
+        ) : null}
+      </aside>
+    </div>
   );
 }
 
