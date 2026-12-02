@@ -871,7 +871,8 @@
       showPreviewText(
         `run · ${shortId(runId)}`,
         JSON.stringify(runMeta || { run_id: runId }, null, 2),
-        "meta.json"
+        "meta.json",
+        `run:${runId}`
       );
     }
   }
