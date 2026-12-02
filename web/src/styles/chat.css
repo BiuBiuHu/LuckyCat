@@ -217,12 +217,6 @@
   right: 2px;
   display: flex;
   align-items: flex-start;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.session-item-wrap:hover .session-item-actions,
-.session-item-wrap:focus-within .session-item-actions {
   opacity: 1;
   pointer-events: auto;
 }

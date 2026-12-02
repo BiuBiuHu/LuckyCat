@@ -72,25 +72,25 @@ export function SessionList({
   const [projects, setProjects] = useState<ChatProject[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
-  const [menuFor, setMenuFor] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const refreshProjects = useCallback(async () => {
-    setProjectsLoading(true);
+  const refreshProjects = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setProjectsLoading(true);
     try {
       const data = await api<{ projects: ChatProject[] }>("/api/chat-projects");
       setProjects(data.projects || []);
     } catch {
       /* keep list; sessions may still show */
     } finally {
-      setProjectsLoading(false);
+      if (!opts?.silent) setProjectsLoading(false);
     }
   }, []);
 
+  // 仅挂载时拉项目；勿依赖 conversations，避免折叠/会话刷新时整栏重载
   useEffect(() => {
     void refreshProjects();
-  }, [refreshProjects, conversations]);
+  }, [refreshProjects]);
 
   useEffect(() => {
     localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed));
@@ -148,12 +148,11 @@ export function SessionList({
         method: "PATCH",
         body: JSON.stringify({ name: name.trim() }),
       });
-      await refreshProjects();
+      await refreshProjects({ silent: true });
     } catch (e) {
       window.alert(e instanceof Error ? e.message : "重命名失败");
     } finally {
       setBusy(false);
-      setMenuFor(null);
     }
   };
 
@@ -167,13 +166,12 @@ export function SessionList({
       await api(`/api/chat-projects/${encodeURIComponent(p.project_id)}?ungroup=true`, {
         method: "DELETE",
       });
-      await refreshProjects();
+      await refreshProjects({ silent: true });
       onChanged?.();
     } catch (e) {
       window.alert(e instanceof Error ? e.message : "删除失败");
     } finally {
       setBusy(false);
-      setMenuFor(null);
     }
   };
 
@@ -189,7 +187,6 @@ export function SessionList({
       window.alert(e instanceof Error ? e.message : "移动失败");
     } finally {
       setBusy(false);
-      setMenuFor(null);
     }
   };
 
@@ -202,7 +199,6 @@ export function SessionList({
       await api(`/api/conversations/${encodeURIComponent(c.conversation_id)}`, {
         method: "DELETE",
       });
-      setMenuFor(null);
       onDeleted?.(c.conversation_id);
       onChanged?.();
     } catch (e) {
@@ -254,42 +250,43 @@ export function SessionList({
           </div>
         </button>
         <div className="session-item-actions">
-          <button
-            type="button"
-            className="ghost session-more"
-            title="移到项目"
-            disabled={busy}
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenuFor(menuFor === cid ? null : `c:${cid}`);
-            }}
-          >
-            <MoreHorizontal size={14} />
-          </button>
-          {menuFor === `c:${cid}` ? (
-            <div className="session-menu" role="menu">
-              <button type="button" onClick={() => void moveConversation(cid, null)}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="session-more"
+                disabled={busy}
+                title="会话菜单"
+                aria-label={`会话「${c.title || shortId(cid)}」菜单`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <MoreHorizontal size={14} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+              <DropdownMenuItem onSelect={() => void moveConversation(cid, null)}>
                 移到未分组
-              </button>
+              </DropdownMenuItem>
               {projects.map((p) => (
-                <button
+                <DropdownMenuItem
                   key={p.project_id}
-                  type="button"
-                  onClick={() => void moveConversation(cid, p.project_id)}
+                  onSelect={() => void moveConversation(cid, p.project_id)}
                 >
                   移到「{p.name}」
-                </button>
+                </DropdownMenuItem>
               ))}
-              <button
-                type="button"
-                className="session-menu-danger"
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-destructive focus:text-destructive"
                 disabled={busy}
-                onClick={() => void deleteConversation(c)}
+                onSelect={() => void deleteConversation(c)}
               >
-                删除
-              </button>
-            </div>
-          ) : null}
+                <Trash2 size={14} /> 删除
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     );
@@ -315,12 +312,16 @@ export function SessionList({
           </button>
         </div>
       </div>
-      <div className="session-list" onClick={() => setMenuFor(null)}>
+      <div className="session-list">
         {(loading || projectsLoading) && !conversations.length && !projects.length ? (
           <LoadingState compact loading loadingLabel="加载中…" onRetry={onRetry} />
         ) : null}
         {error && !conversations.length ? (
-          <LoadingState compact error={error} onRetry={onRetry || (() => void refreshProjects())} />
+          <LoadingState
+            compact
+            error={error}
+            onRetry={onRetry || (() => void refreshProjects())}
+          />
         ) : null}
         {!loading && !projectsLoading && !error && !conversations.length && !projects.length ? (
           <div className="empty">暂无会话，发送一条消息开始。也可先建项目分组。</div>
@@ -339,7 +340,10 @@ export function SessionList({
                 <button
                   type="button"
                   className="session-project-toggle"
-                  onClick={() => toggleCollapse(p.project_id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCollapse(p.project_id);
+                  }}
                 >
                   {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   {open ? (
@@ -400,7 +404,10 @@ export function SessionList({
             <button
               type="button"
               className="session-project-toggle"
-              onClick={() => toggleCollapse("__ungrouped__")}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleCollapse("__ungrouped__");
+              }}
             >
               {!collapsed.__ungrouped__ ? (
                 <ChevronDown size={14} />
