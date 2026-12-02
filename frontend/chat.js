@@ -10,6 +10,10 @@
   const btnSend = document.getElementById("btnSend");
   const fileList = document.getElementById("fileList");
   const fileCount = document.getElementById("fileCount");
+  const ideShell = document.getElementById("ideShell");
+  const ideTabBar = document.getElementById("ideTabBar");
+  const panelFiles = document.getElementById("panelFiles");
+  const panelEditor = document.getElementById("panelEditor");
   const preview = document.getElementById("preview");
   const previewTitle = document.getElementById("previewTitle");
   const previewBody = document.getElementById("previewBody");
@@ -30,10 +34,16 @@
   let treeBootstrapped = false;
   let codePreview = null;
   let pendingImages = []; // [{name, data_url, mime}]
+  /** @type {Map<string, {id:string,title:string,kind:'text'|'image',nameHint:string,text?:string,url?:string}>} */
+  const openTabs = new Map();
+  let activeTabId = "files";
+  let jsTreeReady = false;
 
-  function setPreviewOpen(open) {
-    const side = document.getElementById("sidePanel");
-    if (side) side.classList.toggle("preview-open", !!open);
+  function modeForName(nameHint) {
+    const n = String(nameHint || "").toLowerCase();
+    if (/\.json$/i.test(n) || /\.ndjson$/i.test(n)) return { name: "javascript", json: true };
+    if (/\.md$/i.test(n) || n === "summary.md") return "markdown";
+    return "text/plain";
   }
 
   function destroyCodePreview() {
@@ -50,19 +60,15 @@
       previewEditor.value = "";
       previewEditor.classList.remove("hidden");
       previewEditor.style.display = "";
+      if (previewBody && !previewBody.contains(previewEditor)) {
+        previewBody.innerHTML = "";
+        previewBody.appendChild(previewEditor);
+      }
     }
-    setPreviewOpen(false);
-  }
-
-  function modeForName(nameHint) {
-    const n = String(nameHint || "").toLowerCase();
-    if (/\.json$/i.test(n) || /\.ndjson$/i.test(n)) return { name: "javascript", json: true };
-    if (/\.md$/i.test(n) || n === "summary.md") return "markdown";
-    return "text/plain";
   }
 
   function resizeCodePreview() {
-    if (!codePreview || !previewBody) return;
+    if (!codePreview || !previewBody || activeTabId === "files") return;
     const h = previewBody.clientHeight || 0;
     const w = previewBody.clientWidth || 0;
     if (h < 40 || w < 40) return;
@@ -74,32 +80,65 @@
     }
   }
 
-  function showCodePreview(text, nameHint) {
+  function renderIdeTabs() {
+    if (!ideTabBar) return;
+    const parts = [
+      `<button type="button" class="ide-tab${activeTabId === "files" ? " active" : ""}" data-tab="files" role="tab" aria-selected="${
+        activeTabId === "files"
+      }"><span class="ide-tab-label">文件</span></button>`,
+    ];
+    openTabs.forEach((tab) => {
+      parts.push(
+        `<button type="button" class="ide-tab${activeTabId === tab.id ? " active" : ""}" data-tab="${esc(
+          tab.id
+        )}" role="tab" aria-selected="${activeTabId === tab.id}" title="${esc(tab.title)}">
+          <span class="ide-tab-label">${esc(tab.title)}</span>
+          <span class="ide-tab-close" data-close="${esc(tab.id)}" title="关闭" aria-label="关闭">×</span>
+        </button>`
+      );
+    });
+    ideTabBar.innerHTML = parts.join("");
+  }
+
+  function showEditorContent(tab) {
+    if (!tab) return;
+    if (previewTitle) previewTitle.textContent = tab.title || "预览";
+    if (tab.kind === "image") {
+      destroyCodePreview();
+      if (previewBody) previewBody.classList.add("hidden");
+      if (previewMedia) {
+        previewMedia.classList.remove("hidden");
+        previewMedia.innerHTML = `<img alt="${esc(tab.title || "图片")}" src="${esc(
+          tab.url || ""
+        )}" style="max-width:100%;border-radius:8px" />`;
+      }
+      return;
+    }
     if (previewMedia) {
       previewMedia.classList.add("hidden");
       previewMedia.innerHTML = "";
     }
-    preview.classList.remove("hidden");
-    setPreviewOpen(true);
     if (previewBody) previewBody.classList.remove("hidden");
+    const text = tab.text || "";
+    const nameHint = tab.nameHint || tab.title || "file.txt";
     if (!previewEditor || typeof CodeMirror === "undefined") {
       if (previewBody) {
         previewBody.innerHTML = `<pre class="plain-preview"></pre>`;
-        previewBody.querySelector("pre").textContent = text || "";
+        previewBody.querySelector("pre").textContent = text;
       }
       return;
     }
     const mode = modeForName(nameHint);
     if (codePreview) {
       codePreview.setOption("mode", mode);
-      codePreview.setValue(text || "");
+      codePreview.setValue(text);
       requestAnimationFrame(() => resizeCodePreview());
       return;
     }
     previewEditor.classList.remove("hidden");
-    previewEditor.value = text || "";
+    previewEditor.value = text;
     codePreview = CodeMirror.fromTextArea(previewEditor, {
-      value: text || "",
+      value: text,
       mode,
       lineNumbers: true,
       lineWrapping: true,
@@ -114,25 +153,88 @@
     });
   }
 
+  function activateTab(tabId) {
+    if (tabId !== "files" && !openTabs.has(tabId)) tabId = "files";
+    activeTabId = tabId;
+    renderIdeTabs();
+    if (panelFiles) panelFiles.classList.toggle("hidden", tabId !== "files");
+    if (panelEditor) panelEditor.classList.toggle("hidden", tabId === "files");
+    if (tabId === "files") {
+      if (previewMedia) {
+        previewMedia.classList.add("hidden");
+        previewMedia.innerHTML = "";
+      }
+      return;
+    }
+    showEditorContent(openTabs.get(tabId));
+  }
+
+  function closeTab(tabId) {
+    if (!openTabs.has(tabId)) return;
+    openTabs.delete(tabId);
+    if (selectedKey === tabId) selectedKey = "";
+    if (activeTabId === tabId) {
+      const remaining = Array.from(openTabs.keys());
+      activateTab(remaining.length ? remaining[remaining.length - 1] : "files");
+    } else {
+      renderIdeTabs();
+    }
+  }
+
+  function closeAllFileTabs() {
+    openTabs.clear();
+    destroyCodePreview();
+    activateTab("files");
+  }
+
+  function upsertFileTab(tab) {
+    openTabs.set(tab.id, tab);
+    selectedKey = tab.id;
+    activateTab(tab.id);
+  }
+
+  function showCodePreview(text, nameHint, title) {
+    const id = `buf:${nameHint || title || "preview"}`;
+    upsertFileTab({
+      id,
+      title: title || nameHint || "预览",
+      kind: "text",
+      nameHint: nameHint || "file.txt",
+      text: text || "",
+    });
+  }
+
   function showPlainPreview(text, nameHint) {
     showCodePreview(text, nameHint || "plain.txt");
   }
 
-  function showImagePreview(title, url) {
-    destroyCodePreview();
-    preview.classList.remove("hidden");
-    setPreviewOpen(true);
-    previewTitle.textContent = title || "图片";
-    if (previewBody) previewBody.classList.add("hidden");
-    if (previewMedia) {
-      previewMedia.classList.remove("hidden");
-      previewMedia.innerHTML = `<img alt="${esc(title || "图片")}" src="${esc(url)}" style="max-width:100%;border-radius:8px" />`;
-    }
+  function showImagePreview(title, url, tabId) {
+    upsertFileTab({
+      id: tabId || `img:${url}`,
+      title: title || "图片",
+      kind: "image",
+      nameHint: title || "image",
+      url,
+    });
   }
 
+  if (ideTabBar) {
+    ideTabBar.addEventListener("click", (e) => {
+      const closer = e.target.closest("[data-close]");
+      if (closer) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeTab(closer.getAttribute("data-close"));
+        return;
+      }
+      const tabBtn = e.target.closest(".ide-tab[data-tab]");
+      if (tabBtn) activateTab(tabBtn.getAttribute("data-tab"));
+    });
+  }
   window.addEventListener("resize", () => {
-    if (preview && !preview.classList.contains("hidden")) resizeCodePreview();
+    if (activeTabId !== "files") resizeCodePreview();
   });
+  activateTab("files");
 
   function renderAttachRow() {
     const row = document.getElementById("attachRow");
@@ -461,25 +563,123 @@
     return m[st] || st || "";
   }
 
-  function makeTreeRow({ key, depth, twist, icon, label, meta, active, current, onToggle, onSelect }) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "tree-row" + (active ? " active" : "") + (current ? " current-session" : "");
-    row.style.paddingLeft = `${6 + depth * 2}px`;
-    row.dataset.key = key;
-    row.innerHTML = `<span class="tree-twist">${twist || ""}</span>
-      <span class="tree-icon">${icon || ""}</span>
-      <span class="tree-label" title="${esc(label)}">${esc(label)}</span>
-      <span class="tree-meta">${esc(meta || "")}</span>`;
-    row.onclick = (ev) => {
-      if (twist && ev.target.closest(".tree-twist") && onToggle) {
-        onToggle();
-        return;
+  function fileIcon(kind, name) {
+    if (kind === "image" || /\.(png|jpe?g|gif|webp)$/i.test(name || "")) return "jstree-file";
+    if (kind === "md" || /\.md$/i.test(name || "")) return "jstree-file";
+    return "jstree-file";
+  }
+
+  function buildJsTreeData(focus) {
+    const cid = focus.conversation_id || "";
+    const roots = [];
+    (focus.files || []).forEach((f) => {
+      const id = `cf:${cid}:${f.name}`;
+      roots.push({
+        id,
+        text: f.title || f.name,
+        icon: fileIcon(f.kind, f.name),
+        li_attr: { title: f.mtime || f.kind || f.name },
+        data: { type: "cfile", cid, name: f.name, title: f.title || f.name, kind: f.kind },
+      });
+    });
+    const runs = focus.runs || [];
+    if (runs.length) {
+      const runChildren = runs.map((run) => {
+        const rid = run.run_id;
+        const kids = (run.files || []).map((f) => ({
+          id: `rf:${rid}:${f.name}`,
+          text: f.title || f.name,
+          icon: fileIcon(f.kind, f.name),
+          data: { type: "rfile", rid, name: f.name, title: f.title || f.name, kind: f.kind },
+        }));
+        return {
+          id: `run:${rid}`,
+          text: `${shortId(rid)} · ${statusLabel(run.status)}`,
+          icon: "jstree-folder",
+          state: { opened: expandedKeys.has(`run:${rid}`) },
+          children: kids,
+          data: { type: "run", rid, run },
+        };
+      });
+      roots.push({
+        id: `runs:${cid}`,
+        text: `runs（${runs.length}）`,
+        icon: "jstree-folder",
+        state: { opened: expandedKeys.has(`runs:${cid}`) || true },
+        children: runChildren,
+        data: { type: "runs" },
+      });
+    }
+    return roots;
+  }
+
+  function onJsTreeSelect(node) {
+    const d = (node && node.data) || {};
+    if (d.type === "cfile") {
+      selectedKey = node.id;
+      openConversationFile(d.cid, d.name, d.title, d.kind);
+      return;
+    }
+    if (d.type === "rfile") {
+      selectedKey = node.id;
+      openRunFile(d.rid, d.name, d.title);
+      return;
+    }
+    if (d.type === "run") {
+      selectedKey = node.id;
+      expandedKeys.add(node.id);
+      openRunSummary(d.rid, d.run);
+    }
+  }
+
+  function mountJsTree(data) {
+    if (!fileList) return;
+    const $ = window.jQuery;
+    if (!$ || !$.fn || !$.fn.jstree) {
+      fileList.innerHTML = `<div class="empty">文件树组件未加载。</div>`;
+      return;
+    }
+    if (jsTreeReady) {
+      try {
+        $(fileList).jstree(true).destroy();
+      } catch (_) {
+        /* ignore */
       }
-      if (onSelect) onSelect();
-      else if (onToggle) onToggle();
-    };
-    return row;
+      jsTreeReady = false;
+    }
+    fileList.innerHTML = "";
+    $(fileList)
+      .jstree({
+        core: {
+          data,
+          themes: { dots: false, stripes: false, responsive: true },
+          multiple: false,
+          check_callback: false,
+        },
+        plugins: ["wholerow", "types"],
+        types: {
+          default: { icon: "jstree-file" },
+        },
+      })
+      .on("ready.jstree", function () {
+        jsTreeReady = true;
+        if (selectedKey) {
+          try {
+            $(fileList).jstree(true).select_node(selectedKey, true, false);
+          } catch (_) {
+            /* ignore */
+          }
+        }
+      })
+      .on("open_node.jstree", function (_e, data) {
+        if (data && data.node) expandedKeys.add(data.node.id);
+      })
+      .on("close_node.jstree", function (_e, data) {
+        if (data && data.node) expandedKeys.delete(data.node.id);
+      })
+      .on("select_node.jstree", function (_e, data) {
+        onJsTreeSelect(data.node);
+      });
   }
 
   function renderSessionList(nodes) {
@@ -537,118 +737,21 @@
     const n =
       (focus.files || []).length +
       (focus.runs || []).reduce((acc, r) => acc + ((r.files || []).length), 0);
-    fileCount.textContent = String(n);
+    if (fileCount) fileCount.textContent = String(n);
+    if (!fileList) return;
     if (!cid || (!n && !(focus.files || []).length && !(focus.runs || []).length)) {
+      if (jsTreeReady && window.jQuery) {
+        try {
+          window.jQuery(fileList).jstree(true).destroy();
+        } catch (_) {
+          /* ignore */
+        }
+        jsTreeReady = false;
+      }
       fileList.innerHTML = `<div class="empty">本会话生成的报告与 run 产物会出现在这里。</div>`;
       return;
     }
-    fileList.innerHTML = "";
-    const wrap = document.createElement("div");
-    wrap.className = "tree-node";
-    const kids = document.createElement("div");
-    kids.className = "tree-children";
-
-    (focus.files || []).forEach((f) => {
-      const fKey = `cf:${cid}:${f.name}`;
-      kids.appendChild(
-        makeTreeRow({
-          key: fKey,
-          depth: 0,
-          twist: "",
-          icon: f.kind === "md" ? "#" : f.kind === "image" ? "图" : "{}",
-          label: f.title || f.name,
-          meta: f.mtime || f.kind || "",
-          active: selectedKey === fKey,
-          onSelect: () => {
-            selectedKey = fKey;
-            openConversationFile(cid, f.name, f.title || f.name, f.kind);
-            renderFileTree(fileTree);
-          },
-        })
-      );
-    });
-
-    const runs = focus.runs || [];
-    if (runs.length) {
-      const rKey = `runs:${cid}`;
-      const rOpen = expandedKeys.has(rKey);
-      kids.appendChild(
-        makeTreeRow({
-          key: rKey,
-          depth: 0,
-          twist: rOpen ? "▾" : "▸",
-          icon: "R",
-          label: `runs（${runs.length}）`,
-          meta: "",
-          active: selectedKey === rKey,
-          onToggle: () => {
-            if (expandedKeys.has(rKey)) expandedKeys.delete(rKey);
-            else expandedKeys.add(rKey);
-            renderFileTree(fileTree);
-          },
-        })
-      );
-      const runKids = document.createElement("div");
-      runKids.className = "tree-children" + (rOpen ? "" : " collapsed");
-      runs.forEach((run) => {
-        const rid = run.run_id;
-        const runKey = `run:${rid}`;
-        const runOpen = expandedKeys.has(runKey);
-        runKids.appendChild(
-          makeTreeRow({
-            key: runKey,
-            depth: 1,
-            twist: (run.files || []).length ? (runOpen ? "▾" : "▸") : "",
-            icon: ">",
-            label: shortId(rid),
-            meta: statusLabel(run.status),
-            active: selectedKey === runKey,
-            onToggle: () => {
-              if (expandedKeys.has(runKey)) expandedKeys.delete(runKey);
-              else expandedKeys.add(runKey);
-              renderFileTree(fileTree);
-            },
-            onSelect: () => {
-              selectedKey = runKey;
-              if ((run.files || []).length && !expandedKeys.has(runKey)) {
-                expandedKeys.add(runKey);
-              }
-              openRunSummary(rid, run);
-              renderFileTree(fileTree);
-            },
-          })
-        );
-        const fileKids = document.createElement("div");
-        fileKids.className = "tree-children" + (runOpen ? "" : " collapsed");
-        (run.files || []).forEach((f) => {
-          const fKey = `rf:${rid}:${f.name}`;
-          fileKids.appendChild(
-            makeTreeRow({
-              key: fKey,
-              depth: 2,
-              twist: "",
-              icon: "·",
-              label: f.title || f.name,
-              meta: f.kind || "",
-              active: selectedKey === fKey,
-              onSelect: () => {
-                selectedKey = fKey;
-                openRunFile(rid, f.name, f.title || f.name);
-                renderFileTree(fileTree);
-              },
-            })
-          );
-        });
-        runKids.appendChild(fileKids);
-      });
-      kids.appendChild(runKids);
-    }
-
-    if (!(focus.files || []).length && !runs.length) {
-      kids.innerHTML = `<div class="empty">暂无文件</div>`;
-    }
-    wrap.appendChild(kids);
-    fileList.appendChild(wrap);
+    mountJsTree(buildJsTreeData(focus));
   }
 
   function renderFiles(files) {
@@ -671,41 +774,50 @@
     }
   }
 
-  function showPreviewText(title, text, nameHint) {
-    preview.classList.remove("hidden");
-    previewTitle.textContent = title || "预览";
+  function showPreviewText(title, text, nameHint, tabId) {
     let body = text || "";
+    let hint = nameHint || "file.txt";
     const looksJson =
-      /\.json$/i.test(nameHint || "") ||
-      (/\.ndjson$/i.test(nameHint || "") === false && /^\s*[\[{]/.test(body));
-    if (looksJson && !/\.ndjson$/i.test(nameHint || "")) {
+      /\.json$/i.test(hint) ||
+      (/\.ndjson$/i.test(hint) === false && /^\s*[\[{]/.test(body));
+    if (looksJson && !/\.ndjson$/i.test(hint)) {
       try {
         body = JSON.stringify(JSON.parse(body), null, 2);
-        nameHint = nameHint || "data.json";
+        hint = hint || "data.json";
       } catch (_) {
         /* keep raw */
       }
     }
-    showCodePreview(body, nameHint || "file.txt");
+    upsertFileTab({
+      id: tabId || `buf:${hint}`,
+      title: title || hint || "预览",
+      kind: "text",
+      nameHint: hint,
+      text: body,
+    });
   }
 
   function showReportInSide(report) {
-    if (!preview || !report) return;
-    preview.classList.remove("hidden");
-    previewTitle.textContent = report.title || report.filename || "报告预览";
-    showCodePreview(report.markdown || "", report.filename || "report.md");
+    if (!report) return;
+    const name = report.filename || "report.md";
+    showPreviewText(report.title || name, report.markdown || "", name, `report:${name}`);
   }
 
   async function openConversationFile(cid, name, title, kind) {
+    const tabId = `cf:${cid}:${name}`;
+    if (openTabs.has(tabId)) {
+      activateTab(tabId);
+      return;
+    }
     const url = `${API_BASE}/api/conversations/${encodeURIComponent(cid)}/files/${encodeURIComponent(name)}`;
     if (kind === "image" || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
-      showImagePreview(title || name, url);
+      showImagePreview(title || name, url, tabId);
       return;
     }
     const r = await fetch(url);
     if (!r.ok) throw new Error("读取文件失败");
     const text = await r.text();
-    showPreviewText(title || name, text, name);
+    showPreviewText(title || name, text, name, tabId);
   }
 
   async function openFile(name, title) {
@@ -714,12 +826,17 @@
   }
 
   async function openRunFile(runId, name, title) {
+    const tabId = `rf:${runId}:${name}`;
+    if (openTabs.has(tabId)) {
+      activateTab(tabId);
+      return;
+    }
     const r = await fetch(
       `${API_BASE}/api/runs/${encodeURIComponent(runId)}/files/${encodeURIComponent(name)}`
     );
     if (!r.ok) throw new Error("读取 run 文件失败");
     const text = await r.text();
-    showPreviewText(title || name, text, name);
+    showPreviewText(title || name, text, name, tabId);
   }
 
   async function openRunSummary(runId, runMeta) {
@@ -749,7 +866,7 @@
           }`
         );
       });
-      showPreviewText(`run · ${shortId(runId)}`, lines.join("\n"), "summary.md");
+      showPreviewText(`run · ${shortId(runId)}`, lines.join("\n"), "summary.md", `run:${runId}`);
     } catch (_) {
       showPreviewText(
         `run · ${shortId(runId)}`,
@@ -1050,8 +1167,7 @@
     localStorage.removeItem("luckycat.conversation_id");
     selectedKey = "";
     thread.innerHTML = "";
-    preview.classList.add("hidden");
-    destroyCodePreview();
+    closeAllFileTabs();
     refreshFileTree();
   };
   const btnRefreshTree = document.getElementById("btnRefreshTree");
@@ -1079,14 +1195,8 @@
     });
   }
   document.getElementById("btnClosePreview").onclick = () => {
-    preview.classList.add("hidden");
-    destroyCodePreview();
-    setPreviewOpen(false);
-    if (previewBody) previewBody.classList.remove("hidden");
-    if (previewMedia) {
-      previewMedia.classList.add("hidden");
-      previewMedia.innerHTML = "";
-    }
+    if (activeTabId !== "files") closeTab(activeTabId);
+    else closeAllFileTabs();
   };
 
   async function restoreConversation() {
@@ -1340,20 +1450,21 @@
   function syncSidePanel(view) {
     const whyHead = document.getElementById("sideHeadWhy");
     const whyPanel = document.getElementById("whyPanel");
-    const filesHead = document.getElementById("sideHeadFiles");
-    const fileListEl = document.getElementById("fileList");
     const isChat = view === "chat";
     const isHoldings = view === "holdings";
     if (whyHead) whyHead.classList.toggle("hidden", !isHoldings);
     if (whyPanel) whyPanel.classList.toggle("hidden", !isHoldings);
-    if (filesHead) filesHead.classList.toggle("hidden", !isChat);
-    if (fileListEl) fileListEl.classList.toggle("hidden", !isChat);
+    if (ideShell) ideShell.classList.toggle("hidden", !isChat);
     if (!isHoldings && whyPanel) {
-      // 切走大盘时收起，避免盖住日更侧栏
       const empty = whyPanel.querySelector(".empty");
       if (!empty) {
         whyPanel.innerHTML = `<div class="empty">点持仓行的「为何」查看 FACT、推理与失效条件。</div>`;
       }
+    }
+    if (isChat) {
+      requestAnimationFrame(() => {
+        if (activeTabId !== "files") resizeCodePreview();
+      });
     }
   }
 

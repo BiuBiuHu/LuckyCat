@@ -7,8 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,650&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./chat.css?v=20261202-cm-full" />
+  <link rel="stylesheet" href="./chat.css?v=20261202-ide-tabs" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/jstree@3.3.17/dist/themes/default/style.min.css" />
   <script>
     window.__LUCKYCAT__ = window.__LUCKYCAT__ || { apiBase: "", wsUrl: "" };
   </script>
@@ -193,32 +194,40 @@
       <div class="why-panel" id="whyPanel">
         <div class="empty">点持仓行的「为何」查看 FACT、推理与失效条件。</div>
       </div>
-      <div class="files-head hidden" id="sideHeadFiles">
-        <h2>本对话文件 · <span id="fileCount">0</span></h2>
-        <div class="files-head-actions">
-          <button type="button" class="ghost" id="btnRefreshTree" title="刷新文件树">刷新</button>
+
+      <div class="ide-shell hidden" id="ideShell" aria-label="本对话文件">
+        <div class="ide-tabbar" id="ideTabBar" role="tablist" aria-label="文件与编辑器标签"></div>
+        <div class="ide-body">
+          <div class="ide-panel" id="panelFiles" role="tabpanel" data-panel="files">
+            <div class="files-toolbar">
+              <span>本对话文件 · <strong id="fileCount">0</strong></span>
+              <button type="button" class="ghost" id="btnRefreshTree" title="刷新文件树">刷新</button>
+            </div>
+            <div id="fileList" class="file-list jstree-host">
+              <div class="empty">本会话生成的报告与 run 产物会出现在这里。</div>
+            </div>
+          </div>
+          <div class="ide-panel hidden" id="panelEditor" role="tabpanel" data-panel="editor">
+            <div id="previewBody" class="code-preview-wrap">
+              <textarea id="previewEditor" aria-label="文件预览"></textarea>
+            </div>
+            <div id="previewMedia" class="preview-media hidden"></div>
+          </div>
         </div>
       </div>
-      <div class="file-list hidden" id="fileList">
-        <div class="empty">本会话生成的报告与 run 产物会出现在这里。</div>
-      </div>
-      <div class="preview hidden" id="preview">
-        <div class="preview-head">
-          <strong id="previewTitle">报告预览</strong>
-          <button type="button" class="ghost" id="btnClosePreview">关闭</button>
-        </div>
-        <div id="previewBody" class="code-preview-wrap">
-          <textarea id="previewEditor" aria-label="文件预览"></textarea>
-        </div>
-        <div id="previewMedia" class="preview-media hidden"></div>
-      </div>
+      <!-- 兼容旧引用：预览容器映射到 IDE 编辑面板 -->
+      <div id="preview" class="preview-legacy-anchor" hidden></div>
+      <strong id="previewTitle" class="sr-only">预览</strong>
+      <button type="button" class="ghost hidden" id="btnClosePreview" tabindex="-1">关闭</button>
     </aside>
   </div>
+  <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jstree@3.3.17/dist/jstree.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/mode/markdown/markdown.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/mode/javascript/javascript.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/addon/mode/simple.js"></script>
-  <script src="./chat.js?v=20261202-cm-full"></script>
+  <script src="./chat.js?v=20261202-ide-tabs"></script>
 </body>
 </html>
