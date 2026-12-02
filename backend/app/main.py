@@ -740,6 +740,44 @@ async def api_run_daily(body: RunDailyBody) -> dict[str, Any]:
         raise HTTPException(500, str(e)) from e
 
 
+class WechatSettingsBody(BaseModel):
+    provider: str | None = None
+    token: str | None = None
+    uids: str | None = None
+    clear_token: bool = False
+
+
+@app.get("/api/notify/wechat")
+def api_notify_wechat_get() -> dict[str, Any]:
+    """微信推送设置（安全视图：无完整 Token）。"""
+    from luckycat.notify_settings import wechat_settings_public
+
+    try:
+        return wechat_settings_public()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.put("/api/notify/wechat")
+def api_notify_wechat_put(body: WechatSettingsBody) -> dict[str, Any]:
+    """保存微信推送覆盖到 internal/notify/wechat.json；env 仍优先。"""
+    from luckycat.notify_settings import save_wechat_settings
+
+    try:
+        out = save_wechat_settings(
+            provider=body.provider,
+            token=body.token,
+            uids=body.uids,
+            clear_token=bool(body.clear_token),
+        )
+        out["saved"] = True
+        return out
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
 @app.post("/api/notify/test")
 async def api_notify_test(body: NotifyTestBody | None = None) -> dict[str, Any]:
     """手动发一条测试推送，验证 WECHAT_PUSH_* / FEISHU_WEBHOOK。"""
@@ -753,6 +791,13 @@ async def api_notify_test(body: NotifyTestBody | None = None) -> dict[str, Any]:
 
     try:
         out = await _run_in_thread(_do)
+        # 绝不把可能含 token 的原始错误全文直接放大；已有通道层 scrub
+        if isinstance(out, dict) and out.get("error"):
+            from luckycat.notify import wechat_token
+
+            tok = wechat_token()
+            if tok and tok in str(out.get("error")):
+                out = {**out, "error": str(out["error"]).replace(tok, "***")}
         return out
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e

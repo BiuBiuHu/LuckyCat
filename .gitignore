@@ -41,6 +41,8 @@ internal/runs/
 internal/conversations/
 internal/watch/*
 !internal/watch/.gitkeep
+internal/notify/*
+!internal/notify/.gitkeep
 data/paper-ledger/
 data/portfolio/
 logs/

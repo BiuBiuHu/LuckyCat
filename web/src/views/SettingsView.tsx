@@ -41,6 +41,25 @@ type WatchSettingsPayload = {
   ok?: boolean;
 };
 
+type ProviderOpt = { id: string; label: string };
+
+type WechatSettingsPayload = {
+  ok?: boolean;
+  configured?: boolean;
+  provider?: string | null;
+  provider_label?: string | null;
+  providers?: ProviderOpt[];
+  token_set?: boolean;
+  token_hint?: string | null;
+  uids?: string;
+  source?: string;
+  env_locked?: boolean;
+  env_provider_set?: boolean;
+  env_token_set?: boolean;
+  hint?: string;
+  disclaimer?: string;
+};
+
 function Badge({ ok, okText = "已配置", badText = "未配置" }: { ok: boolean; okText?: string; badText?: string }) {
   return (
     <span className={`pill ${ok ? "add" : "hold"}`} title={ok ? okText : badText}>
@@ -74,9 +93,15 @@ const EDIT_ORDER = [
 export function SettingsView() {
   const [data, setData] = useState<StatusPayload | null>(null);
   const [watchCfg, setWatchCfg] = useState<WatchSettingsPayload | null>(null);
+  const [wechat, setWechat] = useState<WechatSettingsPayload | null>(null);
+  const [wxProvider, setWxProvider] = useState("");
+  const [wxToken, setWxToken] = useState("");
+  const [wxUids, setWxUids] = useState("");
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingWx, setSavingWx] = useState(false);
+  const [testingWx, setTestingWx] = useState(false);
   const [error, setError] = useState("");
   const [statusText, setStatusText] = useState("加载中…");
 
@@ -85,12 +110,17 @@ export function SettingsView() {
     setError("");
     setStatusText("加载设置…");
     try {
-      const [s, w] = await Promise.all([
+      const [s, w, wx] = await Promise.all([
         api<StatusPayload>("/api/status"),
         api<WatchSettingsPayload>("/api/watch/settings"),
+        api<WechatSettingsPayload>("/api/notify/wechat"),
       ]);
       setData(s);
       setWatchCfg(w);
+      setWechat(wx);
+      setWxProvider(wx.provider || "");
+      setWxToken("");
+      setWxUids(wx.uids || "");
       const next: Record<string, string> = {};
       for (const key of EDIT_ORDER) {
         const f = w.fields?.[key];
@@ -145,23 +175,101 @@ export function SettingsView() {
     }
   };
 
+  const saveWechat = async () => {
+    if (savingWx) return;
+    setSavingWx(true);
+    setStatusText("保存微信推送…");
+    try {
+      const body: Record<string, unknown> = {
+        provider: wxProvider || null,
+        uids: wxUids,
+      };
+      if (wxToken.trim()) body.token = wxToken.trim();
+      const wx = await api<WechatSettingsPayload>("/api/notify/wechat", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      });
+      setWechat(wx);
+      setWxToken("");
+      setWxProvider(wx.provider || "");
+      setWxUids(wx.uids || "");
+      // refresh status badges
+      const s = await api<StatusPayload>("/api/status");
+      setData(s);
+      setStatusText(wx.configured ? "微信推送已保存" : "已保存（尚未配齐 Provider+Token）");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      setStatusText(msg);
+    } finally {
+      setSavingWx(false);
+    }
+  };
+
+  const clearWechatToken = async () => {
+    if (savingWx || wechat?.env_token_set) return;
+    setSavingWx(true);
+    try {
+      const wx = await api<WechatSettingsPayload>("/api/notify/wechat", {
+        method: "PUT",
+        body: JSON.stringify({
+          provider: wxProvider || null,
+          uids: wxUids,
+          clear_token: true,
+        }),
+      });
+      setWechat(wx);
+      setWxToken("");
+      const s = await api<StatusPayload>("/api/status");
+      setData(s);
+      setStatusText("已清除本机保存的 Token");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      setStatusText(msg);
+    } finally {
+      setSavingWx(false);
+    }
+  };
+
+  const testWechat = async () => {
+    if (testingWx) return;
+    setTestingWx(true);
+    setStatusText("发送微信测试…");
+    try {
+      const out = await api<{ ok?: boolean; skipped?: boolean; reason?: string; error?: string; provider?: string }>(
+        "/api/notify/test",
+        { method: "POST", body: JSON.stringify({ channel: "wechat" }) }
+      );
+      if (out.ok) setStatusText(`微信测试已发送${out.provider ? ` · ${out.provider}` : ""}`);
+      else if (out.skipped) setStatusText(out.reason || "已跳过（未配置）");
+      else setStatusText(out.error || out.reason || "测试失败");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      setStatusText(msg);
+    } finally {
+      setTestingWx(false);
+    }
+  };
+
   const win = data?.release_window || {};
   const c = win.trading_day_count || 0;
   const t = win.target_trading_days || 3;
   const fields = watchCfg?.fields || {};
+  const wxLocked = !!wechat?.env_locked;
+  const busyHead = loading || saving || savingWx || testingWx;
 
   return (
     <>
       <header className="stage-head">
         <div>
           <h1>设置</h1>
-          <p className="hint">
-            通知状态与盯盘安全阈值；密钥仅在服务器环境变量配置，不在此录入。
-          </p>
+          <p className="hint">通知渠道（微信可在此配置）与盯盘安全阈值。</p>
         </div>
         <div className="head-meta">
           <span className={`dot ${error ? "err" : loading ? "busy" : "live"}`} />
-          {loading || saving ? <Spinner size={14} className="head-meta-spinner" /> : null}
+          {busyHead ? <Spinner size={14} className="head-meta-spinner" /> : null}
           <span>{statusText}</span>
           <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
             {error ? "重试" : "刷新"}
@@ -175,26 +283,128 @@ export function SettingsView() {
         <LoadingState error={error} onRetry={() => void load()} />
       ) : (
         <div className="settings-grid">
+          <section className="settings-card" style={{ gridColumn: "1 / -1" }}>
+            <div className="daily-card-head" style={{ marginBottom: 8 }}>
+              <h2 className="m-0">微信推送</h2>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={testingWx || !wechat?.configured}
+                  onClick={() => void testWechat()}
+                >
+                  发送测试
+                </Button>
+                <Button type="button" size="sm" disabled={savingWx || wxLocked} onClick={() => void saveWechat()}>
+                  保存
+                </Button>
+              </div>
+            </div>
+            <p className="hint">
+              {wechat?.hint ||
+                "选择通道并填写 Token；密钥不会在页面回显。优先级：服务器环境变量 &gt; 本页保存。"}
+            </p>
+            <div className="settings-row" style={{ borderTop: 0, paddingTop: 4 }}>
+              <div>
+                <div className="settings-label">状态</div>
+                <div className="code">
+                  来源 {wechat?.source || "—"}
+                  {wechat?.token_hint ? ` · Token ${wechat.token_hint}` : ""}
+                  {wechat?.provider_label ? ` · ${wechat.provider_label}` : ""}
+                </div>
+              </div>
+              <Badge ok={!!(wechat?.configured ?? data?.wechat_configured)} />
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+                gap: 12,
+                marginTop: 8,
+              }}
+            >
+              <label className="watch-setting-field">
+                <div className="settings-label">通道 Provider</div>
+                <select
+                  className="watch-setting-input"
+                  disabled={savingWx || wxLocked || !!wechat?.env_provider_set}
+                  value={wxProvider}
+                  onChange={(e) => setWxProvider(e.target.value)}
+                >
+                  <option value="">未选择</option>
+                  {(wechat?.providers || []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="watch-setting-field">
+                <div className="settings-label">Token / SendKey / Webhook</div>
+                <input
+                  className="watch-setting-input"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={
+                    wechat?.token_set
+                      ? `已保存 ${wechat.token_hint || ""}（留空则不修改）`
+                      : "粘贴密钥，不会明文回显"
+                  }
+                  disabled={savingWx || wxLocked || !!wechat?.env_token_set}
+                  value={wxToken}
+                  onChange={(e) => setWxToken(e.target.value)}
+                />
+                {wechat?.token_set && !wechat?.env_token_set ? (
+                  <button
+                    type="button"
+                    className="code"
+                    style={{
+                      marginTop: 4,
+                      background: "transparent",
+                      border: 0,
+                      padding: 0,
+                      cursor: "pointer",
+                      textAlign: "left",
+                      color: "inherit",
+                    }}
+                    onClick={() => void clearWechatToken()}
+                  >
+                    清除已保存 Token
+                  </button>
+                ) : null}
+              </label>
+
+              <label className="watch-setting-field">
+                <div className="settings-label">WxPusher UIDs（可选）</div>
+                <input
+                  className="watch-setting-input"
+                  placeholder="UID_xxx,UID_yyy"
+                  disabled={savingWx || wxLocked}
+                  value={wxUids}
+                  onChange={(e) => setWxUids(e.target.value)}
+                />
+              </label>
+            </div>
+
+            {wxLocked ? (
+              <p className="hint" style={{ marginTop: 10 }}>
+                服务器环境变量已完整配置 Provider+Token，本页只读。改 `.env` 后重启 API / luckycat-watch。
+              </p>
+            ) : null}
+          </section>
+
           <section className="settings-card">
-            <h2>通知渠道</h2>
-            <p className="hint">飞书 / 微信推送在服务器环境变量配置；此处只显示是否已接通。</p>
+            <h2>飞书</h2>
+            <p className="hint">飞书仍通过服务器 FEISHU_WEBHOOK 配置；此处仅显示是否接通。</p>
             <div className="settings-row">
               <div>
-                <div className="settings-label">飞书</div>
+                <div className="settings-label">Webhook</div>
                 <div className="code">FEISHU_WEBHOOK_URL</div>
               </div>
               <Badge ok={!!data?.feishu_configured} />
-            </div>
-            <div className="settings-row">
-              <div>
-                <div className="settings-label">微信</div>
-                <div className="code">
-                  {data?.wechat_provider
-                    ? `provider · ${data.wechat_provider}`
-                    : "WECHAT_PUSH_PROVIDER / TOKEN"}
-                </div>
-              </div>
-              <Badge ok={!!data?.wechat_configured} />
             </div>
           </section>
 
@@ -277,9 +487,7 @@ export function SettingsView() {
                         className="watch-setting-input"
                         disabled={lockedByEnv || saving}
                         value={draft[key] ?? "1"}
-                        onChange={(e) =>
-                          setDraft((d) => ({ ...d, [key]: e.target.value }))
-                        }
+                        onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
                       >
                         <option value="1">开</option>
                         <option value="0">关</option>
@@ -290,9 +498,7 @@ export function SettingsView() {
                         inputMode="decimal"
                         disabled={lockedByEnv || saving}
                         value={draft[key] ?? ""}
-                        onChange={(e) =>
-                          setDraft((d) => ({ ...d, [key]: e.target.value }))
-                        }
+                        onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
                       />
                     )}
                     {lockedByEnv ? (
@@ -305,8 +511,9 @@ export function SettingsView() {
           </section>
 
           <p className="disclaimer" style={{ padding: "4px 2px" }}>
-            {watchCfg?.disclaimer ||
-              "研究信号 ≠ 投资建议。改环境变量后需重启 API / luckycat-watch 才会对常驻进程完全生效。"}
+            {wechat?.disclaimer ||
+              watchCfg?.disclaimer ||
+              "研究信号，非投资建议；不自动下单。"}
           </p>
         </div>
       )}

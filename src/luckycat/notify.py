@@ -126,11 +126,21 @@ def send_feishu_text(text: str, *, webhook: str | None = None) -> dict[str, Any]
 
 
 def wechat_provider() -> str:
-    return (os.environ.get("WECHAT_PUSH_PROVIDER") or "").strip().lower()
+    from .notify_settings import effective_wechat
+
+    return effective_wechat()["provider"]
 
 
 def wechat_token() -> str:
-    return (os.environ.get("WECHAT_PUSH_TOKEN") or "").strip()
+    from .notify_settings import effective_wechat
+
+    return effective_wechat()["token"]
+
+
+def wechat_uids() -> str:
+    from .notify_settings import effective_wechat
+
+    return effective_wechat()["uids"]
 
 
 def wechat_configured() -> bool:
@@ -174,11 +184,7 @@ class WeChatChannel:
                 },
             )
         elif provider in ("wxpusher",):
-            uids = [
-                u.strip()
-                for u in (os.environ.get("WECHAT_PUSH_UIDS") or "").split(",")
-                if u.strip()
-            ]
+            uids = [u.strip() for u in wechat_uids().split(",") if u.strip()]
             payload: dict[str, Any] = {
                 "appToken": token,
                 "content": text,
