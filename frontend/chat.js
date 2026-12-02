@@ -29,6 +29,7 @@
   let selectedKey = "";
   let treeBootstrapped = false;
   let mdReader = null;
+  let pendingImages = []; // [{name, data_url, mime}]
 
   function destroyMdReader() {
     if (mdReader) {
@@ -91,6 +92,47 @@
       previewMedia.innerHTML = `<pre class="plain-preview"></pre>`;
       previewMedia.querySelector("pre").textContent = text || "";
     }
+  }
+
+  function showImagePreview(title, url) {
+    destroyMdReader();
+    preview.classList.remove("hidden");
+    previewTitle.textContent = title || "图片";
+    if (previewMedia) {
+      previewMedia.classList.remove("hidden");
+      previewMedia.innerHTML = `<img alt="${esc(title || "图片")}" src="${esc(url)}" style="max-width:100%;border-radius:8px" />`;
+    }
+  }
+
+  function renderAttachRow() {
+    const row = document.getElementById("attachRow");
+    if (!row) return;
+    if (!pendingImages.length) {
+      row.hidden = true;
+      row.innerHTML = "";
+      return;
+    }
+    row.hidden = false;
+    row.innerHTML = "";
+    pendingImages.forEach((img, idx) => {
+      const wrap = document.createElement("div");
+      wrap.className = "attach-thumb";
+      wrap.innerHTML = `<img alt="" src="${img.data_url}" /><button type="button" aria-label="移除">×</button>`;
+      wrap.querySelector("button").onclick = () => {
+        pendingImages.splice(idx, 1);
+        renderAttachRow();
+      };
+      row.appendChild(wrap);
+    });
+  }
+
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("读取图片失败"));
+      reader.readAsDataURL(file);
+    });
   }
 
   const fmt = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
@@ -454,13 +496,13 @@
             key: fKey,
             depth: 1,
             twist: "",
-            icon: f.kind === "md" ? "#" : "{}",
+            icon: f.kind === "md" ? "#" : f.kind === "image" ? "图" : "{}",
             label: f.title || f.name,
             meta: f.mtime || f.kind || "",
             active: selectedKey === fKey,
             onSelect: () => {
               selectedKey = fKey;
-              openConversationFile(cid, f.name, f.title || f.name);
+              openConversationFile(cid, f.name, f.title || f.name, f.kind);
               renderFileTree(fileTree);
             },
           })
@@ -608,10 +650,13 @@
     showMdReader(report.markdown || "");
   }
 
-  async function openConversationFile(cid, name, title) {
-    const r = await fetch(
-      `${API_BASE}/api/conversations/${encodeURIComponent(cid)}/files/${encodeURIComponent(name)}`
-    );
+  async function openConversationFile(cid, name, title, kind) {
+    const url = `${API_BASE}/api/conversations/${encodeURIComponent(cid)}/files/${encodeURIComponent(name)}`;
+    if (kind === "image" || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
+      showImagePreview(title || name, url);
+      return;
+    }
+    const r = await fetch(url);
     if (!r.ok) throw new Error("读取文件失败");
     const text = await r.text();
     showPreviewText(title || name, text, name);
@@ -746,10 +791,15 @@
 
   async function sendMessage(text, opts = {}) {
     const message = (text || "").trim();
-    if (!message || busy) return;
+    const images = pendingImages.slice(0, 3);
+    if ((!message && !images.length) || busy) return;
     input.dataset.lastQuery = message;
-    if (!opts.skipUserBubble) addUser(message);
+    if (!opts.skipUserBubble) {
+      addUser(message || `（附图 ×${images.length}）`);
+    }
     input.value = "";
+    pendingImages = [];
+    renderAttachRow();
     autoGrow();
     setBusy(true);
     firstTokenMs = null;
@@ -779,6 +829,12 @@
         verify: !!opts.verify,
         async: false,
       };
+      if (images.length) {
+        body.images = images.map((img) => ({
+          data_url: img.data_url,
+          name: img.name,
+        }));
+      }
       if (conversationId) body.conversation_id = conversationId;
       window.__lcChatWait = { ui };
       const resp = await fetch(`${API_BASE}/api/chat/stream`, {
@@ -952,6 +1008,28 @@
   };
   const btnRefreshTree = document.getElementById("btnRefreshTree");
   if (btnRefreshTree) btnRefreshTree.onclick = () => refreshFileTree();
+  const imgInput = document.getElementById("imgInput");
+  if (imgInput) {
+    imgInput.addEventListener("change", async () => {
+      const files = Array.from(imgInput.files || []);
+      imgInput.value = "";
+      for (const f of files) {
+        if (pendingImages.length >= 3) break;
+        if (!/^image\/(jpeg|png|gif|webp)$/i.test(f.type)) continue;
+        if (f.size > 4 * 1024 * 1024) {
+          setStatus("err", "图片超过 4MB，请压缩后重试");
+          continue;
+        }
+        try {
+          const data_url = await fileToDataUrl(f);
+          pendingImages.push({ name: f.name || "upload.png", data_url, mime: f.type });
+        } catch (_) {
+          setStatus("err", "读取图片失败");
+        }
+      }
+      renderAttachRow();
+    });
+  }
   document.getElementById("btnClosePreview").onclick = () => {
     preview.classList.add("hidden");
     destroyMdReader();

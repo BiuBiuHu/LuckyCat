@@ -82,12 +82,18 @@ class RunSymbolBody(BaseModel):
     mode: str = "dry_run"
 
 
+class ChatImage(BaseModel):
+    data_url: str
+    name: str | None = None
+
+
 class ChatBody(BaseModel):
-    message: str
+    message: str = ""
     conversation_id: str | None = None
     mode: str | None = None
     verify: bool = False
     async_mode: bool = Field(default=False, alias="async")
+    images: list[ChatImage] | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -481,6 +487,7 @@ def _do_chat(
     conversation_id: str | None,
     mode: str,
     verify: bool,
+    images: list[dict[str, Any]] | None = None,
     step_queue: list[dict[str, Any]] | None = None,
     manage_lock: bool = True,
     lock_generation: int | None = None,
@@ -508,6 +515,7 @@ def _do_chat(
             mode=mode,
             conversation_id=conversation_id,
             verify=verify,
+            images=images,
             on_step=on_step,
             on_llm_delta=on_llm_delta,
             should_cancel=(lambda: _is_cancelled(cid)) if cid else None,
@@ -528,6 +536,7 @@ async def _job_chat(
     conversation_id: str,
     mode: str,
     verify: bool,
+    images: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     try:
         gen = pipeline_lock.acquire()
@@ -578,6 +587,7 @@ async def _job_chat(
             conversation_id=conversation_id,
             mode=mode,
             verify=verify,
+            images=images,
             step_queue=step_queue,
             manage_lock=False,
             lock_generation=gen,
@@ -606,12 +616,21 @@ async def _job_chat(
         )
 
 
+def _chat_images_payload(body: ChatBody) -> list[dict[str, Any]]:
+    return [
+        {"data_url": img.data_url, "name": img.name}
+        for img in (body.images or [])
+        if img and img.data_url
+    ]
+
+
 @app.post("/api/chat")
 async def api_chat(body: ChatBody) -> dict[str, Any]:
     import uuid
 
     message = (body.message or "").strip()
-    if not message:
+    images = _chat_images_payload(body)
+    if not message and not images:
         raise HTTPException(400, "缺少 message")
     mode = (body.mode or "").strip() or _default_chat_mode()
     conversation_id = (body.conversation_id or "").strip() or uuid.uuid4().hex[:12]
@@ -622,6 +641,7 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
                 conversation_id=conversation_id,
                 mode=mode,
                 verify=body.verify,
+                images=images,
             )
         )
         return {
@@ -664,6 +684,7 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
                 conversation_id=conversation_id,
                 mode=mode,
                 verify=body.verify,
+                images=images,
                 step_queue=step_queue,
                 manage_lock=True,
             )
@@ -686,7 +707,8 @@ async def api_chat_stream(body: ChatBody):
     from luckycat.graph import PipelineCancelled
 
     message = (body.message or "").strip()
-    if not message:
+    images = _chat_images_payload(body)
+    if not message and not images:
         raise HTTPException(400, "缺少 message")
     mode = (body.mode or "").strip() or _default_chat_mode()
     conversation_id = (body.conversation_id or "").strip() or uuid.uuid4().hex[:12]
@@ -737,6 +759,7 @@ async def api_chat_stream(body: ChatBody):
             conversation_id=conversation_id,
             mode=mode,
             verify=body.verify,
+            images=images,
             step_queue=step_queue,
             manage_lock=False,
             lock_generation=lock_gen,
@@ -900,13 +923,19 @@ def api_conversation_files(conversation_id: str) -> dict[str, Any]:
 
 @app.get("/api/conversations/{conversation_id}/files/{name}")
 def api_conversation_file(conversation_id: str, name: str):
-    from fastapi.responses import PlainTextResponse
-    from luckycat.chat_runner import read_conversation_file
+    from fastapi.responses import PlainTextResponse, Response
+    from luckycat.chat_runner import read_conversation_bytes
 
     try:
-        text, media = read_conversation_file(conversation_id, name)
+        data, media = read_conversation_bytes(conversation_id, name)
     except FileNotFoundError as e:
         raise HTTPException(404, "文件不存在") from e
+    if media.startswith("image/"):
+        return Response(content=data, media_type=media)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise HTTPException(415, "非文本文件") from e
     return PlainTextResponse(text, media_type=media)
 
 

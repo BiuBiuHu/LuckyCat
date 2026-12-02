@@ -237,6 +237,85 @@ def chat_json(
     return _extract_json(_message_text(message))
 
 
+def vision_model() -> str:
+    """识图模型：DeepSeek 官方 vision 走 deepseek-flash（不改默认文本强模型）。"""
+    return (
+        os.environ.get("LLM_MODEL_VISION")
+        or os.environ.get("LLM_MODEL_FAST")
+        or "deepseek-flash"
+    ).strip() or "deepseek-flash"
+
+
+def chat_vision(
+    *,
+    prompt: str,
+    images: list[dict[str, str]],
+    model: str | None = None,
+    temperature: float = 0.2,
+    timeout: float = 180.0,
+) -> str:
+    """多模态识图：images 为 [{data_url, name?}]，返回纯文本（不含密钥）。"""
+    cfg = llm_config()
+    if not cfg["ready"]:
+        raise RuntimeError(
+            "未配置 LLM Key：DeepSeek 请设 LLM_API_KEY_DS（或 DEEPSEEK_API_KEY）"
+        )
+    if not images:
+        raise ValueError("缺少图片")
+    content: list[dict[str, Any]] = [
+        {
+            "type": "text",
+            "text": (prompt or "请识别图片中的关键信息并条理输出。").strip(),
+        }
+    ]
+    for img in images:
+        url = (img.get("data_url") or img.get("url") or "").strip()
+        if not url.startswith("data:image/"):
+            raise ValueError("仅支持 data:image/*;base64,... 图片")
+        content.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": url, "detail": "high"},
+            }
+        )
+    payload: dict[str, Any] = {
+        "model": model or vision_model(),
+        "temperature": temperature,
+        "stream": False,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "你是 A 股研究助手的识图模块。识别截图/图表中的标的代码、名称、价格、"
+                    "仓位、信号或关键文字；不确定处标明；不要编造数字；不要输出密钥。"
+                ),
+            },
+            {"role": "user", "content": content},
+        ],
+    }
+    # 识图请求不强制 thinking，避免部分兼容层拒收
+    url = f"{cfg['base_url']}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {cfg['api_key']}",
+        "Content-Type": "application/json",
+    }
+    with httpx.Client(timeout=timeout, trust_env=False) as client:
+        resp = client.post(url, headers=headers, json=payload)
+        if resp.status_code >= 400:
+            # 兼容：去掉 detail 再试
+            for part in content:
+                if part.get("type") == "image_url":
+                    part["image_url"].pop("detail", None)
+            resp = client.post(url, headers=headers, json=payload)
+        resp.raise_for_status()
+        body = resp.json()
+    message = ((body.get("choices") or [{}])[0].get("message") or {})
+    text = _message_text(message)
+    if not text:
+        raise RuntimeError("识图模型未返回内容")
+    return text
+
+
 def chat_stream(
     *,
     system: str,

@@ -77,7 +77,15 @@ def list_conversation_files(conversation_id: str) -> list[dict[str, Any]]:
     for p in sorted(d.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
         if not p.is_file() or p.name == "meta.json":
             continue
-        kind = "md" if p.suffix == ".md" else ("json" if p.suffix == ".json" else "file")
+        suf = p.suffix.lower()
+        if suf == ".md":
+            kind = "md"
+        elif suf == ".json":
+            kind = "json"
+        elif suf in {".png", ".jpg", ".jpeg", ".gif", ".webp"}:
+            kind = "image"
+        else:
+            kind = "file"
         files.append(
             _file_entry(p, title=titles.get(p.name) or p.name, kind=kind)
         )
@@ -94,6 +102,27 @@ def read_conversation_file(conversation_id: str, name: str) -> tuple[str, str]:
     if path.suffix not in (".md", ".json", ".txt"):
         media = "application/octet-stream"
     return path.read_text(encoding="utf-8"), media
+
+
+def read_conversation_bytes(conversation_id: str, name: str) -> tuple[bytes, str]:
+    if "/" in name or "\\" in name or name.startswith("."):
+        raise FileNotFoundError(name)
+    path = paths.INTERNAL / "conversations" / conversation_id / name
+    if not path.is_file():
+        raise FileNotFoundError(name)
+    suf = path.suffix.lower()
+    media = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".webp": "image/webp",
+        ".md": "text/markdown; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".txt": "text/plain; charset=utf-8",
+        ".ndjson": "text/plain; charset=utf-8",
+    }.get(suf, "application/octet-stream")
+    return path.read_bytes(), media
 
 
 def _conversation_title(conversation_id: str, meta: dict[str, Any], files: list[dict[str, Any]]) -> str:
@@ -377,18 +406,63 @@ def _load_prev_signal(code: str) -> dict[str, Any] | None:
         return None
 
 
+_IMAGE_EXT = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+}
+
+
+def _normalize_chat_images(images: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    """校验前端上传的 data_url 图片；最多 3 张，单张 data_url ≤ 6MB 字符。"""
+    out: list[dict[str, str]] = []
+    for raw in (images or [])[:3]:
+        if not isinstance(raw, dict):
+            continue
+        data_url = str(raw.get("data_url") or raw.get("url") or "").strip()
+        if not data_url.startswith("data:image/") or ";base64," not in data_url:
+            raise ValueError("图片格式无效：需要 data:image/*;base64,...")
+        header, _, _b64 = data_url.partition(",")
+        mime = header[5:].split(";")[0].strip().lower()
+        if mime not in _IMAGE_EXT:
+            raise ValueError(f"不支持的图片类型：{mime}")
+        if len(data_url) > 6_000_000:
+            raise ValueError("单张图片过大（请压缩后重试）")
+        name = str(raw.get("name") or f"upload{_IMAGE_EXT[mime]}")
+        name = re.sub(r"[^\w.\-]+", "_", name)[:80] or f"upload{_IMAGE_EXT[mime]}"
+        out.append({"data_url": data_url, "name": name, "mime": mime})
+    return out
+
+
+def _save_chat_images(cdir: Path, images: list[dict[str, str]]) -> list[str]:
+    import base64
+
+    saved: list[str] = []
+    stamp = _now().strftime("%Y%m%d-%H%M%S")
+    for i, img in enumerate(images):
+        ext = _IMAGE_EXT.get(img.get("mime") or "", ".png")
+        fname = f"img-{stamp}-{i}{ext}"
+        _hdr, _, b64 = img["data_url"].partition(",")
+        (cdir / fname).write_bytes(base64.b64decode(b64))
+        saved.append(fname)
+    return saved
+
+
 def run_chat(
     message: str,
     *,
     mode: str = "dry_run",
     conversation_id: str | None = None,
     verify: bool = False,
+    images: list[dict[str, Any]] | None = None,
     on_step: StepCb | None = None,
     on_llm_delta: StepCb | None = None,
     should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """执行一轮对话研究，落盘报告，返回前端所需结构。"""
-    from .llm_client import llm_config
+    from .llm_client import chat_vision, llm_config, vision_model
     from .run_store import (
         RunRecorder,
         append_message,
@@ -399,8 +473,11 @@ def run_chat(
     conversation_id = conversation_id or uuid.uuid4().hex[:12]
     cdir = _conv_dir(conversation_id)
     query = (message or "").strip()
-    if not query:
+    norm_images = _normalize_chat_images(images)
+    if not query and not norm_images:
         raise ValueError("消息为空")
+    if not query and norm_images:
+        query = "请识别附图中的持仓/行情/信号信息，并给出可执行的研究结论。"
 
     symbols = _extract_codes(query)
     cfg = llm_config()
@@ -412,8 +489,12 @@ def run_chat(
         model=cfg.get("model") if mode == "llm" else None,
         query=query,
         verify=verify,
+        extra_meta={"has_images": bool(norm_images), "n_images": len(norm_images)},
     )
-    append_message(conversation_id, role="user", content=query, run_id=recorder.run_id)
+    user_log = query
+    if norm_images:
+        user_log = f"{query}\n\n[附图片 ×{len(norm_images)}]"
+    append_message(conversation_id, role="user", content=user_log, run_id=recorder.run_id)
     link_run_to_conversation(conversation_id, recorder.run_id)
 
     def _cancelled() -> bool:
@@ -499,11 +580,78 @@ def run_chat(
         step="accept",
         status="done",
         label="接收问题",
-        summary=f"识别代码 {', '.join(symbols) or '无'} · 模式 {mode}",
+        summary=f"识别代码 {', '.join(symbols) or '无'} · 模式 {mode}"
+        + (f" · 图片 {len(norm_images)}" if norm_images else ""),
         detail=f"识别代码 {', '.join(symbols) or '无'} · 模式 {mode}",
         elapsed_ms=int((time.monotonic() - t_accept) * 1000),
     )
     _guard()
+
+    vision_note = ""
+    saved_images: list[str] = []
+    if norm_images:
+        t_vis = time.monotonic()
+        emit(
+            step="vision",
+            status="running",
+            label="图片识别",
+            summary=f"{len(norm_images)} 张 · {vision_model()}",
+        )
+        try:
+            saved_images = _save_chat_images(cdir, norm_images)
+            titles = {n: f"上传图片 {n}" for n in saved_images}
+            _update_meta(cdir, conversation_id, titles)
+            if mode == "llm" and cfg.get("ready"):
+                vision_note = chat_vision(
+                    prompt=(
+                        "请识别这些图片中的文字与关键标的信息（代码、名称、价格、仓位、买卖信号等），"
+                        "用简洁中文分点输出；若像持仓/行情截图请尽量提取可操作字段。"
+                        f"\n用户补充：{query}"
+                    ),
+                    images=norm_images,
+                )
+            else:
+                vision_note = (
+                    "（当前为 dry_run 或未配置 LLM Key，已保存图片，跳过 DeepSeek 识图调用）\n"
+                    + "\n".join(f"- {n}" for n in saved_images)
+                )
+            vision_md = (
+                f"# 图片识别\n\n> 模型：{vision_model() if mode == 'llm' and cfg.get('ready') else 'skipped'}\n\n"
+                f"{vision_note}\n"
+            )
+            vname = f"vision-{_now().strftime('%Y%m%d-%H%M%S')}.md"
+            (cdir / vname).write_text(vision_md, encoding="utf-8")
+            _update_meta(cdir, conversation_id, {vname: "图片识别"})
+            query = f"{query}\n\n[图片识别]\n{vision_note}".strip()
+            state["query"] = query
+            state["symbols"] = _extract_codes(query) or symbols
+            symbols = state["symbols"]
+            recorder.update_meta(
+                query=query[:500],
+                symbols=symbols,
+                vision_files=saved_images,
+                vision_report=vname,
+            )
+            emit(
+                step="vision",
+                status="done",
+                label="图片识别",
+                summary=f"已识别 {len(saved_images)} 张",
+                detail=(vision_note or "")[:240],
+                elapsed_ms=int((time.monotonic() - t_vis) * 1000),
+            )
+        except Exception as e:  # noqa: BLE001
+            emit(
+                step="vision",
+                status="failed",
+                label="图片识别",
+                summary=str(e),
+                detail=str(e),
+                error=str(e),
+                elapsed_ms=int((time.monotonic() - t_vis) * 1000),
+            )
+            raise
+        _guard()
 
     t_intent = time.monotonic()
     emit(step="intent_router", status="running", label="意图路由")
