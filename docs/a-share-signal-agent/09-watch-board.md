@@ -5,23 +5,26 @@ cursor:
 
 # 09 · 盯盘买卖信号页（T-54）
 
-> opc-skills `implementation-loop` · 本批已授权
+完整方案见 Agent Store：`docs/a-share-signal-agent/09-watch-board.md`。
 
-## 目标
+## 分期
 
-- 一页看清 **该卖 / 可买(加仓) / 持有**。
-- 衔接已有 `/api/board` 信号卡分桶 + `/api/watch/status` 盘中循环。
-- 分析范围含 T-53 关注（持仓 ∪ 关注）；不自动下单。
+| 期 | 状态 | tip |
+|----|------|-----|
+| P0 板像盯盘 | ✅ | `0e93188` |
+| P1 买卖+现金+跑一轮 | ✅ | `d331295` |
+| P2 Settings 阈值 + PG 硬化 | ✅ | `de68e6e` / Settings `a56f6a0` |
 
-## 方案
+## P2 要点
 
-| 项 | 取值 |
-|----|------|
-| UI | 导航「盯盘」：三栏行动板 + 盯盘状态条 + 最近盘中提醒 |
-| API | 复用 `GET /api/board` · `GET /api/watch/status` · `GET /api/follow` |
-| 盯盘循环 | `load_follow_codes` 并入报价扫描（卖出仍仅持仓触发） |
+- `GET/PUT /api/watch/settings`：安全子集可改（env > 覆盖 > 默认；无密钥）
+- `watch_states` 双写：`state:{date}` / `heartbeat` / `last_run` / `settings:overrides`
+- `watch_runs` 审计表（alembic `20261202_0005`）
+- 卖侧微信详情链 → `/?view=watch`
+- **后续（本期不做）：** 持仓 WebSocket 与板行情合并；只读角色 403（现网单操作员）
 
 ## 成功标准
 
-- 登录后可见三栏买卖信号与盯盘心跳。
-- 公网部署 + 截图。
+- Settings 可改 no_chase / llm_daily_max 等并生效优先级正确
+- 有库时 state/alerts/watch_runs 落 PG；读失败回文件
+- 公网部署 + `media/watch-board-p2-*` 证据
