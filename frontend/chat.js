@@ -287,6 +287,14 @@
     });
   }
 
+  function showReportInSide(report) {
+    if (!preview || !previewBody || !report) return;
+    preview.classList.remove("hidden");
+    previewTitle.textContent = report.title || report.filename || "报告预览";
+    previewBody.className = "md-body";
+    previewBody.innerHTML = renderMarkdown(report.markdown || "");
+  }
+
   async function openFile(name, title) {
     if (!conversationId) return;
     const r = await fetch(
@@ -296,7 +304,14 @@
     const text = await r.text();
     preview.classList.remove("hidden");
     previewTitle.textContent = title || name;
-    previewBody.textContent = text;
+    const looksMd = /\.md$/i.test(name) || /^#|\n## /.test(text);
+    if (looksMd) {
+      previewBody.className = "md-body";
+      previewBody.innerHTML = renderMarkdown(text);
+    } else {
+      previewBody.className = "md-body";
+      previewBody.textContent = text;
+    }
   }
 
   function renderReportCard(slot, result) {
@@ -307,27 +322,14 @@
     card.className = "report-card";
     card.innerHTML = `
       <h3 class="title">${esc(report.title || "研究报告")}</h3>
-      <p class="sub">Markdown · ${esc(report.filename || "")} · 意图 ${esc(result.intent || "")} · 门控 ${esc((result.summary || {}).gate || "—")}</p>
+      <p class="sub">已推到右侧栏 · ${esc(report.filename || "")} · 意图 ${esc(result.intent || "")} · 门控 ${esc((result.summary || {}).gate || "—")}</p>
       <div class="report-actions">
-        <button type="button" class="btn" data-act="open">打开报告</button>
+        <button type="button" class="btn" data-act="open">右侧查看</button>
         <button type="button" class="btn" data-act="download">下载</button>
-        <button type="button" class="btn primary" data-act="verify">开始求证 →</button>
+        <button type="button" class="btn primary" data-act="verify">继续求证 →</button>
       </div>`;
     slot.appendChild(card);
-    card.querySelector('[data-act="open"]').onclick = () => {
-      preview.classList.remove("hidden");
-      previewTitle.textContent = report.title || report.filename;
-      if (previewBody.tagName === "PRE") {
-        const div = document.createElement("div");
-        div.id = "previewBody";
-        div.className = "md-body";
-        div.innerHTML = renderMarkdown(report.markdown || "");
-        previewBody.replaceWith(div);
-      } else {
-        previewBody.className = "md-body";
-        previewBody.innerHTML = renderMarkdown(report.markdown || "");
-      }
-    };
+    card.querySelector('[data-act="open"]').onclick = () => showReportInSide(report);
     card.querySelector('[data-act="download"]').onclick = () => {
       const blob = new Blob([report.markdown || ""], { type: "text/markdown;charset=utf-8" });
       const a = document.createElement("a");
@@ -367,6 +369,9 @@
       localStorage.setItem("luckycat.conversation_id", conversationId);
     }
     renderFiles(result.files || []);
+    if (result.report && result.report.markdown) {
+      showReportInSide(result.report);
+    }
     if (result.signal_updated) loadHoldings();
     thread.scrollTop = thread.scrollHeight;
   }
@@ -591,13 +596,6 @@
     preview.classList.add("hidden");
   };
   document.getElementById("btnClosePreview").onclick = () => preview.classList.add("hidden");
-  const btnCloseDeep = document.getElementById("btnCloseDeep");
-  if (btnCloseDeep) {
-    btnCloseDeep.onclick = () => {
-      document.getElementById("deepModal").classList.add("hidden");
-      cancelChat();
-    };
-  }
 
   async function restoreConversation() {
     if (!conversationId) return;
@@ -745,36 +743,20 @@
     if (ver) {
       ver.onclick = () => {
         const q = `请对 ${row.name || row.code}（${row.code}）的「${sig.action || "观望"}」信号做求证复核。`;
-        openDeepModal(q, `${row.name || row.code} · 求证深析`);
+        openDeepConsole(q, `${row.name || row.code} · 求证深析`);
       };
     }
   }
 
-  function openDeepModal(query, title) {
-    const modal = document.getElementById("deepModal");
-    const body = document.getElementById("deepModalBody");
-    const titleEl = document.getElementById("deepModalTitle");
-    if (!modal || !body) {
-      showView("chat");
-      sendMessage(query, { verify: true });
-      return;
+  function openDeepConsole(query, title) {
+    // 过程进对话控制台，可追问；报告进右侧栏，不再依赖弹层
+    showView("chat");
+    const suggest = document.getElementById("suggestBox");
+    if (suggest) {
+      suggest.textContent =
+        (title || "求证 · 深析") + " · 过程在下方，报告在右侧；可继续追问。";
     }
-    if (titleEl) titleEl.textContent = title || "求证 · 深析";
-    body.innerHTML = `
-      <div class="conclusion-slot"></div>
-      <div class="exec-host"></div>
-      <div class="body-text" style="margin:8px 0">准备执行…</div>
-      <div class="report-slot"></div>
-      <div class="disclaimer">研究信号 ≠ 投资建议；可能错误或过时；盈亏自负。</div>`;
-    modal.classList.remove("hidden");
-    sendMessage(query, {
-      verify: true,
-      skipUserBubble: true,
-      processHost: body.querySelector(".exec-host"),
-      bodyEl: body.querySelector(".body-text"),
-      conclusionEl: body.querySelector(".conclusion-slot"),
-      reportSlot: body.querySelector(".report-slot"),
-    });
+    sendMessage(query, { verify: true });
   }
 
   function renderDashboard(data) {
@@ -893,6 +875,14 @@
     syncSidePanel(view);
     if (view === "holdings") loadHoldings();
     if (view === "daily") loadDaily();
+    try {
+      const url = new URL(location.href);
+      if (view === "holdings") url.searchParams.delete("view");
+      else url.searchParams.set("view", view);
+      history.replaceState({}, "", url);
+    } catch (_) {
+      /* ignore */
+    }
   }
 
   document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
@@ -1102,7 +1092,14 @@
     })
     .finally(() => {
       connectWs();
-      showView("holdings");
+      let initial = "holdings";
+      try {
+        const v = new URL(location.href).searchParams.get("view");
+        if (v === "chat" || v === "daily" || v === "holdings") initial = v;
+      } catch (_) {
+        /* ignore */
+      }
+      showView(initial);
       if (conversationId) {
         api(`/api/conversations/${encodeURIComponent(conversationId)}/files`)
           .then((d) => renderFiles(d.files || []))
