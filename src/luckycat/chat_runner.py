@@ -261,6 +261,19 @@ def _assistant_blurb(summary: dict[str, Any], *, intent: str, code: str | None =
     return "；".join(parts)
 
 
+def _load_prev_signal(code: str) -> dict[str, Any] | None:
+    try:
+        out_dir = paths.SIGNALS / code.replace(".", "_")
+        if not out_dir.is_dir():
+            return None
+        files = sorted(out_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not files:
+            return None
+        return json.loads(files[0].read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def run_chat(
     message: str,
     *,
@@ -268,8 +281,17 @@ def run_chat(
     conversation_id: str | None = None,
     verify: bool = False,
     on_step: StepCb | None = None,
+    on_llm_delta: StepCb | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """执行一轮对话研究，落盘报告，返回前端所需结构。"""
+    from .llm_client import llm_config
+    from .run_store import (
+        RunRecorder,
+        append_message,
+        link_run_to_conversation,
+    )
+
     t0 = time.monotonic()
     conversation_id = conversation_id or uuid.uuid4().hex[:12]
     cdir = _conv_dir(conversation_id)
@@ -277,8 +299,88 @@ def run_chat(
     if not query:
         raise ValueError("消息为空")
 
-    _emit(on_step, step="accept", status="running", label="接收问题")
     symbols = _extract_codes(query)
+    cfg = llm_config()
+    recorder = RunRecorder(
+        source="chat",
+        conversation_id=conversation_id,
+        symbols=symbols,
+        mode=mode,
+        model=cfg.get("model") if mode == "llm" else None,
+        query=query,
+        verify=verify,
+    )
+    append_message(conversation_id, role="user", content=query, run_id=recorder.run_id)
+    link_run_to_conversation(conversation_id, recorder.run_id)
+
+    def _cancelled() -> bool:
+        return bool(should_cancel and should_cancel())
+
+    def _guard() -> None:
+        if _cancelled():
+            from luckycat.graph import PipelineCancelled
+
+            raise PipelineCancelled("用户取消")
+
+    def emit(**payload: Any) -> None:
+        row = recorder.emit_step(payload)
+        if on_step:
+            on_step(row)
+
+    def emit_llm(evt: dict[str, Any]) -> None:
+        row = recorder.emit_llm_delta(evt)
+        if on_llm_delta:
+            on_llm_delta(row)
+        elif on_step and evt.get("type") in ("reasoning_delta", "content_delta"):
+            on_step(
+                {
+                    "kind": "llm",
+                    "step": evt.get("step") or "llm_stream",
+                    "status": "running",
+                    "label": "模型思考",
+                    "stream_type": evt.get("type"),
+                    "text": evt.get("text") or "",
+                    "run_id": recorder.run_id,
+                    "seq": row.get("seq"),
+                }
+            )
+
+    def _finish_ok(result: dict[str, Any], *, artifacts: dict[str, Any] | None = None) -> dict[str, Any]:
+        result = {**result, "run_id": recorder.run_id}
+        append_message(
+            conversation_id,
+            role="assistant",
+            content=result.get("assistant_text") or "",
+            run_id=recorder.run_id,
+            extra={
+                "intent": result.get("intent"),
+                "report_filename": (result.get("report") or {}).get("filename"),
+                "elapsed_s": result.get("elapsed_s"),
+            },
+        )
+        recorder.finish(status="done", artifacts=artifacts or {})
+        return result
+
+    def _finish_fail(err: Exception, *, step: str | None = None) -> None:
+        emit(
+            step=step or "error",
+            status="failed",
+            label="失败",
+            summary=str(err),
+            detail=str(err),
+            error=str(err),
+        )
+        append_message(
+            conversation_id,
+            role="assistant",
+            content=f"执行失败：{err}",
+            run_id=recorder.run_id,
+            extra={"error": str(err)},
+        )
+        recorder.finish(status="failed", error=str(err))
+
+    t_accept = time.monotonic()
+    emit(step="accept", status="running", label="接收问题")
     state: dict[str, Any] = {
         "query": query,
         "mode": mode,
@@ -286,203 +388,313 @@ def run_chat(
         "signals": {},
         "audits": {},
         "errors": [],
+        "_run_recorder": recorder,
     }
     if verify:
         state["reason"] = "求证重跑"
+    emit(
+        step="accept",
+        status="done",
+        label="接收问题",
+        summary=f"识别代码 {', '.join(symbols) or '无'} · 模式 {mode}",
+        detail=f"识别代码 {', '.join(symbols) or '无'} · 模式 {mode}",
+        elapsed_ms=int((time.monotonic() - t_accept) * 1000),
+    )
+    _guard()
 
-    _emit(on_step, step="intent_router", status="running", label="意图路由")
+    t_intent = time.monotonic()
+    emit(step="intent_router", status="running", label="意图路由")
     routed = nodes.intent_router(state)
     state.update(routed)
     intent = state.get("intent") or "portfolio_review"
-    _emit(
-        on_step,
+    emit(
         step="intent_router",
         status="done",
         label="意图路由",
+        summary=f"{intent} · {state.get('reason')}",
         detail=f"{intent} · {state.get('reason')}",
+        elapsed_ms=int((time.monotonic() - t_intent) * 1000),
     )
+    recorder.update_meta(intent=intent, as_of=state.get("as_of"))
 
-    if intent == "out_of_scope":
-        elapsed = time.monotonic() - t0
-        report = (
-            f"# 无法按该请求产出信号\n\n> {DISCLAIMER}\n\n"
-            f"问题「{query}」命中拒答规则（无约束荐股/收益承诺等）。"
-            "请改为持仓复盘或给出具体代码做深研。\n"
-        )
-        report_name = f"refuse-{_now().strftime('%H%M%S')}.md"
-        (cdir / report_name).write_text(report, encoding="utf-8")
-        _emit(on_step, step="done", status="done", label="结束", detail="out_of_scope")
-        return {
-            "ok": True,
-            "conversation_id": conversation_id,
-            "intent": intent,
-            "mode": mode,
-            "elapsed_s": round(elapsed, 2),
-            "assistant_text": "该请求超出研究信号范围，已拒绝编造荐股。",
-            "report": {
-                "title": "拒答说明",
-                "filename": report_name,
-                "markdown": report,
-            },
-            "files": list_conversation_files(conversation_id),
-            "summary": {"ok": True, "intent": intent, "gate": None},
-            "verify": verify,
-        }
+    try:
+        if intent == "out_of_scope":
+            elapsed = time.monotonic() - t0
+            report = (
+                f"# 无法按该请求产出信号\n\n> {DISCLAIMER}\n\n"
+                f"问题「{query}」命中拒答规则（无约束荐股/收益承诺等）。"
+                "请改为持仓复盘或给出具体代码做深研。\n"
+            )
+            report_name = f"refuse-{_now().strftime('%H%M%S')}.md"
+            (cdir / report_name).write_text(report, encoding="utf-8")
+            emit(step="done", status="done", label="结束", detail="out_of_scope")
+            return _finish_ok(
+                {
+                    "ok": True,
+                    "conversation_id": conversation_id,
+                    "intent": intent,
+                    "mode": mode,
+                    "elapsed_s": round(elapsed, 2),
+                    "assistant_text": "该请求超出研究信号范围，已拒绝编造荐股。",
+                    "report": {
+                        "title": "拒答说明",
+                        "filename": report_name,
+                        "markdown": report,
+                    },
+                    "files": list_conversation_files(conversation_id),
+                    "summary": {"ok": True, "intent": intent, "gate": None},
+                    "verify": verify,
+                },
+                artifacts={"report": f"internal/conversations/{conversation_id}/{report_name}"},
+            )
 
-    if intent == "macro_only":
-        _emit(on_step, step="liquidity_gate", status="running", label="流动性门控")
-        from a_share_data.liquidity import evaluate_liquidity_gate
+        if intent == "macro_only":
+            emit(step="liquidity_gate", status="running", label="流动性门控")
+            from a_share_data.liquidity import evaluate_liquidity_gate
 
-        gate_res = evaluate_liquidity_gate()
-        gate = gate_res.get("liquidity_gate") or "数据不足"
-        note = gate_res.get("gate_note") or ""
-        _emit(on_step, step="liquidity_gate", status="done", label="流动性门控", detail=gate)
-        elapsed = time.monotonic() - t0
-        report = _macro_report_md(
-            query=query,
-            gate=gate,
-            note=note,
-            metrics=gate_res.get("metrics") or {},
-            elapsed_s=elapsed,
-        )
-        report_name = f"liquidity-{_now().strftime('%Y%m%d-%H%M%S')}.md"
-        (cdir / report_name).write_text(report, encoding="utf-8")
-        _write_json(cdir / "latest_summary.json", {"gate": gate, "gate_note": note, "metrics": gate_res.get("metrics")})
-        _update_meta(cdir, conversation_id, {report_name: "流动性门控说明"})
-        summary = {"ok": True, "intent": intent, "gate": gate, "gate_note": note, "mode": mode}
-        _emit(on_step, step="done", status="done", label="生成报告")
-        return {
-            "ok": True,
-            "conversation_id": conversation_id,
-            "intent": intent,
-            "mode": mode,
-            "elapsed_s": round(elapsed, 2),
-            "assistant_text": _assistant_blurb(summary, intent=intent),
-            "report": {"title": "流动性门控说明", "filename": report_name, "markdown": report},
-            "files": list_conversation_files(conversation_id),
-            "summary": summary,
-            "gate_payload": gate_res,
-            "verify": verify,
-        }
+            gate_res = evaluate_liquidity_gate()
+            gate = gate_res.get("liquidity_gate") or "数据不足"
+            note = gate_res.get("gate_note") or ""
+            emit(
+                step="liquidity_gate",
+                status="done",
+                label="流动性门控",
+                summary=f"{gate}：{note}",
+                detail=gate,
+            )
+            elapsed = time.monotonic() - t0
+            report = _macro_report_md(
+                query=query,
+                gate=gate,
+                note=note,
+                metrics=gate_res.get("metrics") or {},
+                elapsed_s=elapsed,
+            )
+            report_name = f"liquidity-{_now().strftime('%Y%m%d-%H%M%S')}.md"
+            (cdir / report_name).write_text(report, encoding="utf-8")
+            _write_json(
+                cdir / "latest_summary.json",
+                {"gate": gate, "gate_note": note, "metrics": gate_res.get("metrics")},
+            )
+            _update_meta(cdir, conversation_id, {report_name: "流动性门控说明"})
+            summary = {"ok": True, "intent": intent, "gate": gate, "gate_note": note, "mode": mode}
+            emit(step="done", status="done", label="生成报告")
+            return _finish_ok(
+                {
+                    "ok": True,
+                    "conversation_id": conversation_id,
+                    "intent": intent,
+                    "mode": mode,
+                    "elapsed_s": round(elapsed, 2),
+                    "assistant_text": _assistant_blurb(summary, intent=intent),
+                    "report": {
+                        "title": "流动性门控说明",
+                        "filename": report_name,
+                        "markdown": report,
+                    },
+                    "files": list_conversation_files(conversation_id),
+                    "summary": summary,
+                    "gate_payload": gate_res,
+                    "verify": verify,
+                },
+                artifacts={"report": f"internal/conversations/{conversation_id}/{report_name}"},
+            )
 
-    # load portfolio for symbol context
-    _emit(on_step, step="load_portfolio", status="running", label="读取持仓")
-    state.update(nodes.load_portfolio(state))
-    _emit(on_step, step="load_portfolio", status="done", label="读取持仓")
+        if intent == "deep_symbol":
+            codes = list(state.get("symbols") or [])
+            if not codes:
+                raise ValueError("未识别到股票代码，请在问题中写明 6 位代码")
+            code = codes[0]
+            from luckycat.graph import PipelineCancelled, run_symbol
 
-    if intent == "deep_symbol":
-        codes = list(state.get("symbols") or [])
-        if not codes:
-            raise ValueError("未识别到股票代码，请在问题中写明 6 位代码")
-        code = codes[0]
-        from luckycat.graph import run_symbol
+            prev_card = _load_prev_signal(code)
+            recorder.update_meta(symbols=[code])
 
-        _emit(on_step, step="pipeline", status="running", label=f"单票流水线 {code}")
-        # progressive substeps (coarse; engine is one call)
-        for step, label in (
-            ("liquidity_gate", "流动性门控"),
-            ("fetch_quotes", "拉取行情"),
-            ("analyst_bundle", "新闻/财务/技术分析"),
-            ("bull_bear_judge", "多空裁决"),
-            ("trader", "交易员信号卡"),
-            ("auditor", "审计"),
-        ):
-            _emit(on_step, step=step, status="running", label=label)
-        result = run_symbol(code, query=query, mode=mode)
-        for step, label in (
-            ("liquidity_gate", "流动性门控"),
-            ("fetch_quotes", "拉取行情"),
-            ("analyst_bundle", "新闻/财务/技术分析"),
-            ("bull_bear_judge", "多空裁决"),
-            ("trader", "交易员信号卡"),
-            ("auditor", "审计"),
-        ):
-            detail = ""
-            if step == "liquidity_gate":
-                detail = str(result.get("liquidity_gate") or "")
-            _emit(on_step, step=step, status="done", label=label, detail=detail)
+            def _forward_step(evt: dict[str, Any]) -> None:
+                if evt.get("step") == "intent_router":
+                    return
+                emit(**{k: v for k, v in evt.items() if k not in ("ts", "kind", "run_id")})
+
+            def _forward_llm(evt: dict[str, Any]) -> None:
+                # 落盘已在 nodes._llm_json → recorder；此处只推前端
+                if on_llm_delta:
+                    on_llm_delta({**evt, "run_id": recorder.run_id, "kind": "llm"})
+
+            try:
+                result = run_symbol(
+                    code,
+                    query=query,
+                    mode=mode,
+                    on_step=_forward_step,
+                    should_cancel=_cancelled,
+                    on_llm_delta=_forward_llm,
+                    run_recorder=recorder,
+                )
+            except PipelineCancelled as e:
+                emit(
+                    step="cancelled",
+                    status="failed",
+                    label="已取消",
+                    summary=str(e),
+                    detail=str(e),
+                    error=str(e),
+                )
+                recorder.finish(status="cancelled", error=str(e))
+                append_message(
+                    conversation_id,
+                    role="assistant",
+                    content="已取消。",
+                    run_id=recorder.run_id,
+                )
+                raise
+            summary = pipeline_summary(result)
+            card = (result.get("signals") or {}).get(code)
+            elapsed = time.monotonic() - t0
+            report = _symbol_report_md(
+                query=query, code=code, card=card, summary=summary, elapsed_s=elapsed
+            )
+            title = f"深析：{((card or {}).get('name') or code)}"
+            report_name = f"symbol-{code.replace('.', '_')}-{_now().strftime('%H%M%S')}.md"
+            if verify:
+                report_name = f"verify-{report_name}"
+                title = "求证 · " + title
+            (cdir / report_name).write_text(report, encoding="utf-8")
+            _write_json(cdir / "latest_summary.json", summary)
+            if card:
+                card_with_run = {**card, "run_id": recorder.run_id}
+                _write_json(cdir / f"signal-{code.replace('.', '_')}.json", card_with_run)
+                # 回链信号卡
+                try:
+                    sig_path = paths.SIGNALS / code.replace(".", "_") / f"{(card.get('as_of') or summary.get('as_of') or 'latest')}.json"
+                    if sig_path.is_file():
+                        on_disk = json.loads(sig_path.read_text(encoding="utf-8"))
+                        on_disk["run_id"] = recorder.run_id
+                        sig_path.write_text(
+                            json.dumps(on_disk, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
+            _update_meta(cdir, conversation_id, {report_name: title})
+
+            signal_updated = False
+            previous_action = (prev_card or {}).get("action")
+            new_action = (card or {}).get("action")
+            if previous_action and new_action and previous_action != new_action:
+                signal_updated = True
+
+            emit(step="done", status="done", label="生成报告", detail=report_name)
+            return _finish_ok(
+                {
+                    "ok": True,
+                    "conversation_id": conversation_id,
+                    "intent": intent,
+                    "mode": mode,
+                    "elapsed_s": round(elapsed, 2),
+                    "assistant_text": _assistant_blurb(summary, intent=intent, code=code),
+                    "report": {"title": title, "filename": report_name, "markdown": report},
+                    "files": list_conversation_files(conversation_id),
+                    "summary": summary,
+                    "card": card,
+                    "verify": verify,
+                    "signal_updated": signal_updated,
+                    "previous_action": previous_action,
+                    "new_action": new_action,
+                    "signal_update_note": (
+                        f"信号已更新：{previous_action} → {new_action}（深析回写）"
+                        if signal_updated
+                        else None
+                    ),
+                },
+                artifacts={
+                    "report": f"internal/conversations/{conversation_id}/{report_name}",
+                    "signal": f"docs/signals/{code.replace('.', '_')}/",
+                },
+            )
+
+        # portfolio_review (default)
+        from luckycat.graph import PipelineCancelled, run_portfolio
+
+        def _forward_step(evt: dict[str, Any]) -> None:
+            if evt.get("step") == "intent_router":
+                return
+            emit(**{k: v for k, v in evt.items() if k not in ("ts", "kind", "run_id")})
+
+        def _forward_llm(evt: dict[str, Any]) -> None:
+            if on_llm_delta:
+                on_llm_delta({**evt, "run_id": recorder.run_id, "kind": "llm"})
+
+        try:
+            result = run_portfolio(
+                query=query,
+                mode=mode,
+                as_of=state.get("as_of"),
+                on_step=_forward_step,
+                should_cancel=_cancelled,
+                on_llm_delta=_forward_llm,
+                run_recorder=recorder,
+            )
+        except PipelineCancelled as e:
+            emit(
+                step="cancelled",
+                status="failed",
+                label="已取消",
+                summary=str(e),
+                detail=str(e),
+                error=str(e),
+            )
+            recorder.finish(status="cancelled", error=str(e))
+            append_message(
+                conversation_id,
+                role="assistant",
+                content="已取消。",
+                run_id=recorder.run_id,
+            )
+            raise
         summary = pipeline_summary(result)
-        card = (result.get("signals") or {}).get(code)
         elapsed = time.monotonic() - t0
-        report = _symbol_report_md(
-            query=query, code=code, card=card, summary=summary, elapsed_s=elapsed
-        )
-        title = f"深析：{((card or {}).get('name') or code)}"
-        report_name = f"symbol-{code.replace('.', '_')}-{_now().strftime('%H%M%S')}.md"
+        report = _portfolio_report_md(summary, query=query, elapsed_s=elapsed)
+        title = f"持仓复盘 {_now().strftime('%Y-%m-%d')}"
+        report_name = f"portfolio-{_now().strftime('%Y%m%d-%H%M%S')}.md"
         if verify:
             report_name = f"verify-{report_name}"
             title = "求证 · " + title
         (cdir / report_name).write_text(report, encoding="utf-8")
         _write_json(cdir / "latest_summary.json", summary)
-        if card:
-            _write_json(cdir / f"signal-{code.replace('.', '_')}.json", card)
-        _update_meta(cdir, conversation_id, {report_name: title})
-        _emit(on_step, step="done", status="done", label="生成报告", detail=report_name)
-        return {
-            "ok": True,
-            "conversation_id": conversation_id,
-            "intent": intent,
-            "mode": mode,
-            "elapsed_s": round(elapsed, 2),
-            "assistant_text": _assistant_blurb(summary, intent=intent, code=code),
-            "report": {"title": title, "filename": report_name, "markdown": report},
-            "files": list_conversation_files(conversation_id),
-            "summary": summary,
-            "card": card,
-            "verify": verify,
-        }
+        board_path = result.get("board_path")
+        extra_titles = {report_name: title}
+        if board_path and Path(board_path).is_file():
+            dest = cdir / "portfolio-board.md"
+            dest.write_text(Path(board_path).read_text(encoding="utf-8"), encoding="utf-8")
+            extra_titles[dest.name] = "行动看板原文"
+        _update_meta(cdir, conversation_id, extra_titles)
+        emit(step="done", status="done", label="生成报告", detail=report_name)
+        return _finish_ok(
+            {
+                "ok": True,
+                "conversation_id": conversation_id,
+                "intent": intent,
+                "mode": mode,
+                "elapsed_s": round(elapsed, 2),
+                "assistant_text": _assistant_blurb(summary, intent=intent),
+                "report": {"title": title, "filename": report_name, "markdown": report},
+                "files": list_conversation_files(conversation_id),
+                "summary": summary,
+                "verify": verify,
+            },
+            artifacts={
+                "report": f"internal/conversations/{conversation_id}/{report_name}",
+                "board": str(board_path) if board_path else None,
+            },
+        )
+    except Exception as e:  # noqa: BLE001
+        from luckycat.graph import PipelineCancelled
 
-    # portfolio_review (default)
-    from luckycat.graph import run_portfolio
-
-    _emit(on_step, step="pipeline", status="running", label="持仓复盘流水线")
-    for step, label in (
-        ("liquidity_gate", "流动性门控"),
-        ("fetch_quotes", "拉取行情"),
-        ("per_symbol", "逐票分析师/多空/交易员/审计"),
-        ("portfolio_digest", "汇总行动看板"),
-    ):
-        _emit(on_step, step=step, status="running", label=label)
-    result = run_portfolio(query=query, mode=mode, as_of=state.get("as_of"))
-    summary = pipeline_summary(result)
-    for step, label in (
-        ("liquidity_gate", "流动性门控"),
-        ("fetch_quotes", "拉取行情"),
-        ("per_symbol", "逐票分析师/多空/交易员/审计"),
-        ("portfolio_digest", "汇总行动看板"),
-    ):
-        detail = str(summary.get("gate") or "") if step == "liquidity_gate" else ""
-        _emit(on_step, step=step, status="done", label=label, detail=detail)
-    elapsed = time.monotonic() - t0
-    report = _portfolio_report_md(summary, query=query, elapsed_s=elapsed)
-    title = f"持仓复盘 {_now().strftime('%Y-%m-%d')}"
-    report_name = f"portfolio-{_now().strftime('%Y%m%d-%H%M%S')}.md"
-    if verify:
-        report_name = f"verify-{report_name}"
-        title = "求证 · " + title
-    (cdir / report_name).write_text(report, encoding="utf-8")
-    _write_json(cdir / "latest_summary.json", summary)
-    # also keep board markdown if pipeline wrote one
-    board_path = result.get("board_path")
-    extra_titles = {report_name: title}
-    if board_path and Path(board_path).is_file():
-        dest = cdir / "portfolio-board.md"
-        dest.write_text(Path(board_path).read_text(encoding="utf-8"), encoding="utf-8")
-        extra_titles[dest.name] = "行动看板原文"
-    _update_meta(cdir, conversation_id, extra_titles)
-    _emit(on_step, step="done", status="done", label="生成报告", detail=report_name)
-    return {
-        "ok": True,
-        "conversation_id": conversation_id,
-        "intent": intent,
-        "mode": mode,
-        "elapsed_s": round(elapsed, 2),
-        "assistant_text": _assistant_blurb(summary, intent=intent),
-        "report": {"title": title, "filename": report_name, "markdown": report},
-        "files": list_conversation_files(conversation_id),
-        "summary": summary,
-        "verify": verify,
-    }
+        if isinstance(e, PipelineCancelled):
+            raise
+        if recorder.meta.get("status") == "running":
+            _finish_fail(e)
+        raise
 
 
 def _update_meta(cdir: Path, conversation_id: str, file_titles: dict[str, str]) -> None:

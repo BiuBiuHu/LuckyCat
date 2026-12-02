@@ -54,9 +54,16 @@ echo "==> remote prep $REMOTE_DIR"
 
 echo "==> pack & upload"
 TAR="$(mktemp -d)/luckycat.tgz"
+# 排除运行时数据，避免覆盖线上 signals / portfolio 看板 / internal runs
 tar -C "$ROOT" -czf "$TAR" \
   --exclude='.git' --exclude='.venv' --exclude='__pycache__' \
   --exclude='configs/portfolio.yaml' \
+  --exclude='docs/signals' \
+  --exclude='docs/portfolio' \
+  --exclude='internal' \
+  --exclude='data' \
+  --exclude='.env' \
+  --exclude='*.pyc' \
   backend frontend src configs docs docker-compose.yml requirements.txt README.md
 "${SCP[@]}" "$TAR" "${LUCKYCAT_SSH_USER}@${LUCKYCAT_SSH_HOST}:/tmp/luckycat.tgz"
 
@@ -64,15 +71,25 @@ echo "==> extract & compose up"
 "${SSH[@]}" bash -s <<EOF
 set -euo pipefail
 cd '$REMOTE_DIR'
+# 解压前备份运行数据时间戳清单（便于核对是否被覆盖）
+mkdir -p /var/tmp/luckycat-deploy-audit
+find docs/signals docs/portfolio internal -type f 2>/dev/null \
+  | head -200 > /var/tmp/luckycat-deploy-audit/before.txt || true
 tar -xzf /tmp/luckycat.tgz
+mkdir -p docs/signals docs/portfolio internal/runs internal/conversations data
 if [[ ! -f configs/portfolio.yaml ]]; then
   cp configs/portfolio.example.yaml configs/portfolio.yaml
 fi
 export LUCKYCAT_HTTP_PORT='$HTTP_PORT'
 export LUCKYCAT_PORTFOLIO_FILE=./configs/portfolio.yaml
-docker compose up -d --build
-docker compose ps
-curl -fsS "http://127.0.0.1:${HTTP_PORT}/healthz" || curl -fsS "http://127.0.0.1:${HTTP_PORT}/api/status" || true
+# 原生部署优先；有 docker 再 compose
+if [[ -f /etc/systemd/system/luckycat-api.service ]]; then
+  systemctl restart luckycat-api || true
+elif command -v docker >/dev/null 2>&1; then
+  docker compose up -d --build
+  docker compose ps
+fi
+curl -fsS "http://127.0.0.1:${HTTP_PORT}/healthz" || curl -fsS "http://127.0.0.1/api/status" || curl -fsS "http://127.0.0.1:${HTTP_PORT}/api/status" || true
 EOF
 
 echo "==> DONE（请用 ECS 公网 IP:${HTTP_PORT} 访问；本脚本不修改安全组）"

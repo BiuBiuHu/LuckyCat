@@ -266,6 +266,7 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
                 "pnl_pct_vs_cost": pos.get("pnl_pct_vs_cost"),
                 "weight_pct": pos.get("weight_pct"),
                 "max_weight_pct": pos.get("max_weight_pct"),
+                "is_etf": bool(pos.get("is_etf")),
                 "signal": sig,
             }
         )
@@ -277,7 +278,8 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
         "liquidity_gate": board.get("liquidity_gate"),
         "totals": hold.get("totals") or {},
         "rows": rows,
-        "disclaimer": DISCLAIMER,
+        "disclaimer": hold.get("disclaimer") or DISCLAIMER,
+        "day_pnl_note": hold.get("day_pnl_note"),
         "board_counts": board.get("counts") or {},
     }
 

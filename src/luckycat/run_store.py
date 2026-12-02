@@ -1,0 +1,429 @@
+"""运行过程落盘：与推给前端的步骤/LLM 事件同源写入 internal/runs/{run_id}/。"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from . import paths
+
+TZ = timezone(timedelta(hours=8))
+_lock = threading.Lock()
+
+# 禁止写入的密钥类字段名（大小写不敏感子串）
+_SECRET_KEYS = re.compile(
+    r"(api[_-]?key|authorization|bearer|password|secret|token|credential)",
+    re.I,
+)
+
+
+def _now() -> datetime:
+    return datetime.now(TZ)
+
+
+def _ts() -> str:
+    return _now().strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def runs_root() -> Path:
+    d = paths.INTERNAL / "runs"
+    d.mkdir(parents=True, exist_ok=True)
+    ignore = d / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("*\n!.gitignore\n", encoding="utf-8")
+    return d
+
+
+def retention_days() -> int:
+    raw = (os.environ.get("LUCKYCAT_RUN_RETENTION_DAYS") or "30").strip()
+    try:
+        n = int(raw)
+        return max(1, n)
+    except ValueError:
+        return 30
+
+
+def new_run_id() -> str:
+    return f"{_now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+
+
+def _scrub(obj: Any) -> Any:
+    """递归去掉疑似密钥字段，避免落盘。"""
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            if _SECRET_KEYS.search(str(k)):
+                out[k] = "[redacted]"
+            else:
+                out[k] = _scrub(v)
+        return out
+    if isinstance(obj, list):
+        return [_scrub(x) for x in obj]
+    if isinstance(obj, str) and len(obj) > 8000:
+        return obj[:8000] + "…[truncated]"
+    return obj
+
+
+def _write_json(path: Path, obj: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(_scrub(obj), ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _append_ndjson(path: Path, obj: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(_scrub(obj), ensure_ascii=False) + "\n")
+
+
+class RunRecorder:
+    """一次运行的落盘句柄；emit 的事件与前端推送同源。"""
+
+    def __init__(
+        self,
+        *,
+        source: str,
+        conversation_id: str | None = None,
+        as_of: str | None = None,
+        symbols: list[str] | None = None,
+        mode: str | None = None,
+        model: str | None = None,
+        query: str | None = None,
+        verify: bool = False,
+        extra_meta: dict[str, Any] | None = None,
+    ) -> None:
+        self.run_id = new_run_id()
+        self.dir = runs_root() / self.run_id
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / "nodes").mkdir(exist_ok=True)
+        (self.dir / "llm").mkdir(exist_ok=True)
+        self.steps_path = self.dir / "steps.ndjson"
+        self._llm_seq = 0
+        self._llm_buf: dict[int, dict[str, Any]] = {}
+        self._started = time.monotonic()
+        self.meta: dict[str, Any] = {
+            "run_id": self.run_id,
+            "source": source,
+            "conversation_id": conversation_id,
+            "as_of": as_of,
+            "symbols": list(symbols or []),
+            "mode": mode,
+            "model": model,
+            "query": (query or "")[:500],
+            "verify": verify,
+            "status": "running",
+            "started_at": _ts(),
+            "finished_at": None,
+            "elapsed_s": None,
+            "error": None,
+            "artifacts": {},
+            **(extra_meta or {}),
+        }
+        self._flush_meta()
+
+    def _flush_meta(self) -> None:
+        with _lock:
+            _write_json(self.dir / "meta.json", self.meta)
+
+    def update_meta(self, **kwargs: Any) -> None:
+        self.meta.update(kwargs)
+        self._flush_meta()
+
+    def emit_step(self, evt: dict[str, Any]) -> dict[str, Any]:
+        """写入步骤事件并返回可推送给前端的同一对象（附加 run_id）。"""
+        row = {
+            "ts": evt.get("ts") or _ts(),
+            "run_id": self.run_id,
+            "kind": "step",
+            **{k: v for k, v in evt.items() if k != "kind"},
+        }
+        with _lock:
+            _append_ndjson(self.steps_path, row)
+        return row
+
+    def emit_llm_delta(self, evt: dict[str, Any]) -> dict[str, Any]:
+        """流式增量：边推边累计到 llm/{seq}.json。"""
+        seq = int(evt.get("seq") or self._llm_seq or 1)
+        buf = self._llm_buf.setdefault(
+            seq,
+            {
+                "seq": seq,
+                "role": evt.get("role") or "assistant",
+                "step": evt.get("step"),
+                "system_prompt": evt.get("system_prompt"),
+                "user_prompt": evt.get("user_prompt"),
+                "reasoning": "",
+                "content": "",
+                "model": evt.get("model") or self.meta.get("model"),
+                "started_at": _ts(),
+                "finished_at": None,
+                "elapsed_ms": None,
+                "usage": {},
+            },
+        )
+        typ = evt.get("type") or evt.get("stream_type")
+        text = evt.get("text") or ""
+        if typ == "reasoning_delta" and text:
+            buf["reasoning"] += text
+        elif typ == "content_delta" and text:
+            buf["content"] += text
+        elif typ == "done":
+            if evt.get("raw") and not buf["content"]:
+                buf["content"] = str(evt.get("raw"))
+            if evt.get("json") is not None:
+                buf["parsed_json"] = evt.get("json")
+            buf["finished_at"] = _ts()
+            if evt.get("elapsed_ms") is not None:
+                buf["elapsed_ms"] = evt.get("elapsed_ms")
+            if evt.get("usage"):
+                buf["usage"] = evt.get("usage")
+            with _lock:
+                _write_json(self.dir / "llm" / f"{seq:03d}.json", buf)
+        elif typ == "error":
+            buf["error"] = evt.get("error") or text
+            buf["finished_at"] = _ts()
+            with _lock:
+                _write_json(self.dir / "llm" / f"{seq:03d}.json", buf)
+
+        row = {
+            "ts": _ts(),
+            "run_id": self.run_id,
+            "kind": "llm",
+            "seq": seq,
+            **{k: v for k, v in evt.items() if k not in ("system_prompt", "user_prompt")},
+        }
+        # 增量也记入 steps 流，便于回放；prompt 全文只在 llm/*.json
+        with _lock:
+            _append_ndjson(
+                self.steps_path,
+                {
+                    "ts": row["ts"],
+                    "run_id": self.run_id,
+                    "kind": "llm",
+                    "seq": seq,
+                    "type": typ,
+                    "step": evt.get("step"),
+                    "text": text,
+                },
+            )
+        return row
+
+    def begin_llm_call(
+        self,
+        *,
+        step: str | None = None,
+        system_prompt: str | None = None,
+        user_prompt: str | None = None,
+        model: str | None = None,
+    ) -> int:
+        self._llm_seq += 1
+        seq = self._llm_seq
+        self._llm_buf[seq] = {
+            "seq": seq,
+            "role": "assistant",
+            "step": step,
+            "system_prompt": (system_prompt or "")[:12000],
+            "user_prompt": (user_prompt or "")[:12000],
+            "reasoning": "",
+            "content": "",
+            "model": model or self.meta.get("model"),
+            "started_at": _ts(),
+            "finished_at": None,
+            "elapsed_ms": None,
+            "usage": {},
+        }
+        with _lock:
+            _write_json(self.dir / "llm" / f"{seq:03d}.json", self._llm_buf[seq])
+        return seq
+
+    def save_node_snapshot(self, code: str, snapshot: dict[str, Any]) -> None:
+        safe = (code or "unknown").replace(".", "_").replace("/", "_")
+        with _lock:
+            _write_json(self.dir / "nodes" / f"{safe}.json", snapshot)
+
+    def link_artifact(self, key: str, rel_path: str) -> None:
+        arts = dict(self.meta.get("artifacts") or {})
+        arts[key] = rel_path
+        self.meta["artifacts"] = arts
+        self._flush_meta()
+
+    def finish(
+        self,
+        *,
+        status: str = "done",
+        error: str | None = None,
+        artifacts: dict[str, Any] | None = None,
+    ) -> None:
+        if artifacts:
+            arts = dict(self.meta.get("artifacts") or {})
+            arts.update(artifacts)
+            self.meta["artifacts"] = arts
+        self.meta["status"] = status
+        self.meta["finished_at"] = _ts()
+        self.meta["elapsed_s"] = round(time.monotonic() - self._started, 2)
+        if error:
+            self.meta["error"] = error
+        self._flush_meta()
+        # 偶尔清理过期 runs
+        try:
+            purge_old_runs()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def purge_old_runs(*, days: int | None = None) -> dict[str, Any]:
+    """删除超过保留天数的 run 目录。默认 LUCKYCAT_RUN_RETENTION_DAYS=30。"""
+    keep = days if days is not None else retention_days()
+    root = runs_root()
+    cutoff = _now() - timedelta(days=keep)
+    removed: list[str] = []
+    for p in root.iterdir():
+        if not p.is_dir() or p.name.startswith("."):
+            continue
+        meta_path = p / "meta.json"
+        try:
+            if meta_path.exists():
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                started = meta.get("started_at") or ""
+                # 2026-12-02T11:00:00+0800
+                dt = datetime.strptime(started[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=TZ)
+            else:
+                dt = datetime.fromtimestamp(p.stat().st_mtime, TZ)
+        except Exception:  # noqa: BLE001
+            dt = datetime.fromtimestamp(p.stat().st_mtime, TZ)
+        if dt < cutoff:
+            shutil.rmtree(p, ignore_errors=True)
+            removed.append(p.name)
+    return {"retention_days": keep, "removed": removed, "removed_count": len(removed)}
+
+
+def list_runs(
+    *,
+    limit: int = 50,
+    conversation_id: str | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    root = runs_root()
+    items: list[dict[str, Any]] = []
+    for p in sorted(root.iterdir(), key=lambda x: x.name, reverse=True):
+        if not p.is_dir() or p.name.startswith("."):
+            continue
+        meta_path = p / "meta.json"
+        if not meta_path.exists():
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        if conversation_id and meta.get("conversation_id") != conversation_id:
+            continue
+        if status and meta.get("status") != status:
+            continue
+        items.append(meta)
+        if len(items) >= limit:
+            break
+    return items
+
+
+def load_run(run_id: str) -> dict[str, Any]:
+    if "/" in run_id or "\\" in run_id or ".." in run_id:
+        raise FileNotFoundError(run_id)
+    d = runs_root() / run_id
+    meta_path = d / "meta.json"
+    if not meta_path.is_file():
+        raise FileNotFoundError(run_id)
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    steps: list[dict[str, Any]] = []
+    steps_path = d / "steps.ndjson"
+    if steps_path.is_file():
+        for line in steps_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                steps.append(json.loads(line))
+            except Exception:  # noqa: BLE001
+                continue
+    nodes: dict[str, Any] = {}
+    nodes_dir = d / "nodes"
+    if nodes_dir.is_dir():
+        for p in nodes_dir.glob("*.json"):
+            try:
+                nodes[p.stem] = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                continue
+    llm: list[dict[str, Any]] = []
+    llm_dir = d / "llm"
+    if llm_dir.is_dir():
+        for p in sorted(llm_dir.glob("*.json")):
+            try:
+                llm.append(json.loads(p.read_text(encoding="utf-8")))
+            except Exception:  # noqa: BLE001
+                continue
+    return {"meta": meta, "steps": steps, "nodes": nodes, "llm": llm}
+
+
+# —— 对话消息历史 ——
+
+
+def append_message(
+    conversation_id: str,
+    *,
+    role: str,
+    content: str,
+    run_id: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> None:
+    d = paths.INTERNAL / "conversations" / conversation_id
+    d.mkdir(parents=True, exist_ok=True)
+    row = {
+        "ts": _ts(),
+        "role": role,
+        "content": content,
+        "run_id": run_id,
+        **(extra or {}),
+    }
+    _append_ndjson(d / "messages.ndjson", row)
+
+
+def list_messages(conversation_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+    path = paths.INTERNAL / "conversations" / conversation_id / "messages.ndjson"
+    if not path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rows.append(json.loads(line))
+        except Exception:  # noqa: BLE001
+            continue
+    if limit and len(rows) > limit:
+        return rows[-limit:]
+    return rows
+
+
+def link_run_to_conversation(conversation_id: str, run_id: str) -> None:
+    meta_path = paths.INTERNAL / "conversations" / conversation_id / "meta.json"
+    meta: dict[str, Any] = {}
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001
+            meta = {}
+    ids = list(meta.get("run_ids") or [])
+    if run_id not in ids:
+        ids.append(run_id)
+    meta["conversation_id"] = conversation_id
+    meta["run_ids"] = ids[-100:]
+    meta["updated_at"] = _ts()
+    meta["latest_run_id"] = run_id
+    _write_json(meta_path, meta)

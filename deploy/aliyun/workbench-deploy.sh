@@ -35,9 +35,16 @@ command -v docker
 
 echo "==> pack"
 TAR="$(mktemp /tmp/luckycat-XXXXXX.tgz)"
+# 排除运行时数据，避免覆盖线上 signals / portfolio 看板 / internal
 tar -C "$ROOT" -czf "$TAR" \
   --exclude='.git' --exclude='.venv' --exclude='__pycache__' \
   --exclude='configs/portfolio.yaml' \
+  --exclude='docs/signals' \
+  --exclude='docs/portfolio' \
+  --exclude='internal' \
+  --exclude='data' \
+  --exclude='.env' \
+  --exclude='*.pyc' \
   backend frontend src configs docs docker-compose.yml requirements.txt README.md
 
 echo "==> upload $TAR"
@@ -50,14 +57,19 @@ set -e
 mkdir -p '$REMOTE_DIR'
 cd '$REMOTE_DIR'
 tar -xzf /tmp/luckycat.tgz
+mkdir -p docs/signals docs/portfolio internal/runs internal/conversations data
 if [ ! -f configs/portfolio.yaml ]; then
   cp configs/portfolio.example.yaml configs/portfolio.yaml
 fi
 export LUCKYCAT_HTTP_PORT='$HTTP_PORT'
 export LUCKYCAT_PORTFOLIO_FILE=./configs/portfolio.yaml
-docker compose up -d --build
-docker compose ps
-curl -fsS http://127.0.0.1:${HTTP_PORT}/healthz || curl -fsS http://127.0.0.1:${HTTP_PORT}/api/status || true
+if [ -f /etc/systemd/system/luckycat-api.service ]; then
+  systemctl restart luckycat-api || true
+elif command -v docker >/dev/null 2>&1; then
+  docker compose up -d --build
+  docker compose ps
+fi
+curl -fsS http://127.0.0.1:${HTTP_PORT}/healthz || curl -fsS http://127.0.0.1/api/status || curl -fsS http://127.0.0.1:${HTTP_PORT}/api/status || true
 "
 
 rm -f "$TAR"

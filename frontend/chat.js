@@ -18,10 +18,28 @@
   let runMode = "dry_run";
   let busy = false;
   let ws = null;
-  let activeStepsEl = null;
+  let activePanel = null;
   let lastReport = null;
+  let abortCtrl = null;
+  let firstTokenMs = null;
 
   const fmt = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
+  const fmt3 = new Intl.NumberFormat("zh-CN", {
+    minimumFractionDigits: 3,
+    maximumFractionDigits: 3,
+  });
+
+  function renderMarkdown(text) {
+    const raw = String(text || "");
+    if (window.marked && typeof window.marked.parse === "function") {
+      try {
+        return window.marked.parse(raw);
+      } catch (_) {
+        /* fallthrough */
+      }
+    }
+    return `<pre class="mono">${esc(raw)}</pre>`;
+  }
 
   function api(path, opts) {
     return fetch(`${API_BASE}${path}`, opts).then(async (r) => {
@@ -59,12 +77,169 @@
     thread.scrollTop = thread.scrollHeight;
   }
 
-  function addAssistantShell() {
+  function createProcessPanel(hostEl, opts = {}) {
+    const details = document.createElement("details");
+    details.className = "exec";
+    details.open = true;
+    details.innerHTML = `
+      <summary>
+        <span>执行过程</span>
+        <span class="exec-actions">
+          <button type="button" class="btn-cancel hidden" data-act="cancel">取消</button>
+          <span class="elapsed">计时中…</span>
+        </span>
+      </summary>
+      <ol></ol>`;
+    hostEl.appendChild(details);
+    const ol = details.querySelector("ol");
+    const started = Date.now();
+    const steps = new Map();
+    let currentStep = null;
+    const timer = setInterval(() => {
+      const sec = ((Date.now() - started) / 1000).toFixed(1);
+      const span = details.querySelector(".elapsed");
+      if (span) span.textContent = `已用 ${sec}s`;
+    }, 200);
+    const cancelBtn = details.querySelector('[data-act="cancel"]');
+    if (opts.onCancel && cancelBtn) {
+      cancelBtn.classList.remove("hidden");
+      cancelBtn.onclick = () => opts.onCancel();
+    }
+    const panel = {
+      details,
+      ol,
+      started,
+      steps,
+      hideCancel() {
+        if (cancelBtn) cancelBtn.classList.add("hidden");
+      },
+      stopTimer(finalSec) {
+        clearInterval(timer);
+        const span = details.querySelector(".elapsed");
+        if (span) {
+          span.textContent = `耗时 ${
+            finalSec != null ? finalSec : ((Date.now() - started) / 1000).toFixed(1)
+          }s`;
+        }
+      },
+      upsertStep(evt) {
+        const step = evt.step || "step";
+        const label = evt.label || step;
+        let status = evt.status || "running";
+        if (status === "run") status = "running";
+        if (!["pending", "running", "done", "failed"].includes(status)) {
+          status = status === "error" ? "failed" : "running";
+        }
+        // 同一时刻只保留一个 running
+        if (status === "running" && currentStep && currentStep !== step) {
+          const prev = steps.get(currentStep);
+          if (prev && prev.status === "running") {
+            prev.status = "done";
+            prev.summary = prev.summary || "（已切换）";
+            renderLi(prev);
+          }
+        }
+        let st = steps.get(step);
+        if (!st) {
+          st = {
+            step,
+            label,
+            status,
+            summary: "",
+            detail: "",
+            elapsed_ms: null,
+            reasoning: "",
+            content: "",
+            open: status === "running",
+          };
+          steps.set(step, st);
+        }
+        st.label = label;
+        st.status = status;
+        if (evt.summary) st.summary = evt.summary;
+        else if (evt.detail) st.summary = evt.detail;
+        if (evt.elapsed_ms != null) st.elapsed_ms = evt.elapsed_ms;
+        if (status === "running") {
+          currentStep = step;
+          st.open = true;
+        }
+        if (status === "done" || status === "failed") {
+          st.open = false;
+          if (currentStep === step) currentStep = null;
+        }
+        renderLi(st);
+        if (hostEl.closest) {
+          const scroller = hostEl.closest(".thread") || hostEl.closest(".sheet") || thread;
+          if (scroller) scroller.scrollTop = scroller.scrollHeight;
+        }
+      },
+      appendStream(evt) {
+        const step =
+          evt.step && steps.has(evt.step)
+            ? evt.step
+            : currentStep || [...steps.keys()].pop();
+        if (!step) return;
+        const st = steps.get(step);
+        if (!st) return;
+        const typ = evt.type || evt.stream_type;
+        const text = evt.text || "";
+        if (typ === "reasoning_delta") st.reasoning += text;
+        else if (typ === "content_delta") st.content += text;
+        st.open = true;
+        renderLi(st);
+      },
+      replaySteps(list) {
+        (list || []).forEach((e) => {
+          if (e.kind === "llm") panel.appendStream(e);
+          else panel.upsertStep(e);
+        });
+      },
+    };
+
+    function renderLi(st) {
+      let li = ol.querySelector(`[data-step="${CSS.escape(st.step)}"]`);
+      if (!li) {
+        li = document.createElement("li");
+        li.dataset.step = st.step;
+        ol.appendChild(li);
+      }
+      li.className = st.status;
+      const mark =
+        st.status === "done" ? "✓" : st.status === "failed" ? "✕" : st.status === "running" ? "…" : "·";
+      const ms =
+        st.elapsed_ms != null ? `${(st.elapsed_ms / 1000).toFixed(1)}s` : st.status === "running" ? "进行中" : "";
+      const stream =
+        st.reasoning || st.content
+          ? `<div class="step-stream"><div class="reasoning">${esc(st.reasoning)}</div>${
+              st.content ? `<div class="content">${esc(st.content)}</div>` : ""
+            }</div>`
+          : "";
+      const body = `${
+        st.summary ? `<div class="step-summary">${esc(st.summary)}</div>` : ""
+      }${stream}`;
+      if (st.status === "done" || st.status === "failed") {
+        li.innerHTML = `
+          <div class="step-head"><span>${esc(st.label)} ${mark}</span><span class="step-meta">${esc(ms)}</span></div>
+          <details class="step-fold" ${st.open ? "open" : ""}>
+            <summary>${esc(st.summary ? st.summary.slice(0, 72) : "展开详情")}</summary>
+            ${body}
+          </details>`;
+      } else {
+        li.innerHTML = `
+          <div class="step-head"><span>${esc(st.label)} ${mark}</span><span class="step-meta">${esc(ms)}</span></div>
+          ${body}`;
+      }
+    }
+    return panel;
+  }
+
+  function addAssistantShell(opts = {}) {
     const el = document.createElement("div");
     el.className = "msg assistant";
     el.innerHTML = `
       <div class="meta-line">LuckyCat · 研究助手</div>
       <div class="bubble">
+        <div class="conclusion-slot"></div>
         <div class="exec-wrap"></div>
         <div class="body-text">正在执行…</div>
         <div class="report-slot"></div>
@@ -73,42 +248,24 @@
     thread.appendChild(el);
     thread.scrollTop = thread.scrollHeight;
     const execWrap = el.querySelector(".exec-wrap");
-    const details = document.createElement("details");
-    details.className = "exec";
-    details.open = true;
-    details.innerHTML = `<summary><span>执行过程</span><span class="elapsed">计时中…</span></summary><ol></ol>`;
-    execWrap.appendChild(details);
-    activeStepsEl = details.querySelector("ol");
-    const started = Date.now();
-    const timer = setInterval(() => {
-      const sec = ((Date.now() - started) / 1000).toFixed(1);
-      const span = details.querySelector(".elapsed");
-      if (span) span.textContent = `已用 ${sec}s`;
-    }, 200);
+    const panel = createProcessPanel(execWrap, {
+      onCancel: opts.onCancel,
+    });
+    activePanel = panel;
     return {
       el,
-      details,
+      panel,
+      details: panel.details,
       body: el.querySelector(".body-text"),
+      conclusion: el.querySelector(".conclusion-slot"),
       reportSlot: el.querySelector(".report-slot"),
-      stopTimer: (finalSec) => {
-        clearInterval(timer);
-        const span = details.querySelector(".elapsed");
-        if (span) span.textContent = `耗时 ${finalSec != null ? finalSec : ((Date.now() - started) / 1000).toFixed(1)}s`;
-      },
+      stopTimer: (s) => panel.stopTimer(s),
     };
   }
 
   function upsertStep(step, label, status, detail) {
-    if (!activeStepsEl) return;
-    let li = activeStepsEl.querySelector(`[data-step="${CSS.escape(step)}"]`);
-    if (!li) {
-      li = document.createElement("li");
-      li.dataset.step = step;
-      activeStepsEl.appendChild(li);
-    }
-    li.className = status === "done" ? "done" : "run";
-    li.textContent = `${label}${detail ? " · " + detail : ""}${status === "done" ? " ✓" : " …"}`;
-    thread.scrollTop = thread.scrollHeight;
+    if (!activePanel) return;
+    activePanel.upsertStep({ step, label, status, detail, summary: detail });
   }
 
   function renderFiles(files) {
@@ -160,7 +317,16 @@
     card.querySelector('[data-act="open"]').onclick = () => {
       preview.classList.remove("hidden");
       previewTitle.textContent = report.title || report.filename;
-      previewBody.textContent = report.markdown || "";
+      if (previewBody.tagName === "PRE") {
+        const div = document.createElement("div");
+        div.id = "previewBody";
+        div.className = "md-body";
+        div.innerHTML = renderMarkdown(report.markdown || "");
+        previewBody.replaceWith(div);
+      } else {
+        previewBody.className = "md-body";
+        previewBody.innerHTML = renderMarkdown(report.markdown || "");
+      }
     };
     card.querySelector('[data-act="download"]').onclick = () => {
       const blob = new Blob([report.markdown || ""], { type: "text/markdown;charset=utf-8" });
@@ -177,30 +343,76 @@
   }
 
   function finishAssistant(ui, result) {
+    ui.panel.hideCancel();
     ui.stopTimer(result.elapsed_s);
     ui.details.open = false;
-    ui.body.textContent = result.assistant_text || "已完成。";
+    const text = result.assistant_text || "已完成。";
+    if (ui.conclusion) {
+      ui.conclusion.innerHTML = `<div class="conclusion-first"><div class="kicker">结论</div><div>${esc(
+        text
+      )}</div></div>`;
+      ui.body.textContent = "";
+    } else {
+      ui.body.textContent = text;
+    }
+    if (result.signal_update_note) {
+      const ban = document.createElement("div");
+      ban.className = "signal-banner";
+      ban.textContent = result.signal_update_note;
+      ui.reportSlot.prepend(ban);
+    }
     renderReportCard(ui.reportSlot, result);
     if (result.conversation_id) {
       conversationId = result.conversation_id;
       localStorage.setItem("luckycat.conversation_id", conversationId);
     }
     renderFiles(result.files || []);
+    if (result.signal_updated) loadHoldings();
     thread.scrollTop = thread.scrollHeight;
+  }
+
+  async function cancelChat() {
+    if (!conversationId) return;
+    try {
+      await api("/api/chat/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversation_id: conversationId }),
+      });
+    } catch (_) {
+      /* ignore */
+    }
+    if (abortCtrl) abortCtrl.abort();
   }
 
   async function sendMessage(text, opts = {}) {
     const message = (text || "").trim();
     if (!message || busy) return;
     input.dataset.lastQuery = message;
-    addUser(message);
+    if (!opts.skipUserBubble) addUser(message);
     input.value = "";
     autoGrow();
     setBusy(true);
-    const ui = addAssistantShell();
-    activeStepsEl = ui.details.querySelector("ol");
+    firstTokenMs = null;
+    const t0 = Date.now();
+    const targetHost = opts.processHost || null;
+    let ui;
+    if (targetHost) {
+      const panel = createProcessPanel(targetHost, { onCancel: cancelChat });
+      activePanel = panel;
+      ui = {
+        panel,
+        details: panel.details,
+        body: opts.bodyEl || document.createElement("div"),
+        conclusion: opts.conclusionEl || null,
+        reportSlot: opts.reportSlot || document.createElement("div"),
+        stopTimer: (s) => panel.stopTimer(s),
+      };
+    } else {
+      ui = addAssistantShell({ onCancel: cancelChat });
+    }
 
-    // 同步请求：HTTP 等结果；期间 WS 推送 chat_step 更新执行过程
+    abortCtrl = new AbortController();
     try {
       const body = {
         message,
@@ -209,22 +421,104 @@
         async: false,
       };
       if (conversationId) body.conversation_id = conversationId;
-      window.__lcChatWait = { ui }; // 供 WS 步骤绑定当前气泡
-      const result = await api("/api/chat", {
+      window.__lcChatWait = { ui };
+      const resp = await fetch(`${API_BASE}/api/chat/stream`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
         body: JSON.stringify(body),
+        signal: abortCtrl.signal,
       });
-      finishAssistant(ui, result);
+      if (!resp.ok || !resp.body) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let result = null;
+      let failed = null;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const chunks = buf.split("\n\n");
+        buf = chunks.pop() || "";
+        for (const chunk of chunks) {
+          const lines = chunk.split("\n");
+          let ev = "message";
+          let data = "";
+          for (const line of lines) {
+            if (line.startsWith("event:")) ev = line.slice(6).trim();
+            if (line.startsWith("data:")) data += line.slice(5).trim();
+          }
+          if (!data) continue;
+          let payload;
+          try {
+            payload = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          if (payload.conversation_id) {
+            conversationId = payload.conversation_id;
+            localStorage.setItem("luckycat.conversation_id", conversationId);
+          }
+          if (ev === "step") {
+            if (firstTokenMs == null) firstTokenMs = Date.now() - t0;
+            activePanel && activePanel.upsertStep(payload);
+          } else if (ev === "llm") {
+            if (firstTokenMs == null) firstTokenMs = Date.now() - t0;
+            activePanel && activePanel.appendStream(payload);
+          } else if (ev === "result") {
+            result = payload;
+          } else if (ev === "error") {
+            failed = payload;
+            activePanel &&
+              activePanel.upsertStep({
+                step: payload.step || "error",
+                label: "失败",
+                status: "failed",
+                summary: payload.message || "错误",
+              });
+          }
+        }
+      }
+      if (failed && !result) {
+        ui.panel.hideCancel();
+        ui.stopTimer(((Date.now() - t0) / 1000).toFixed(1));
+        ui.body.textContent =
+          "执行失败" +
+          (failed.step ? `（步骤 ${failed.step}）` : "") +
+          "：" +
+          (failed.message || "");
+        setStatus("err", "出错");
+      } else if (result) {
+        if (firstTokenMs != null) {
+          result.first_token_ms = firstTokenMs;
+        }
+        result.wall_s = ((Date.now() - t0) / 1000).toFixed(1);
+        finishAssistant(ui, result);
+        setStatus(
+          "live",
+          `完成 · 首事件 ${firstTokenMs != null ? (firstTokenMs / 1000).toFixed(1) : "—"}s · 总 ${
+            result.elapsed_s ?? result.wall_s
+          }s`
+        );
+      }
     } catch (e) {
-      ui.stopTimer();
-      ui.body.textContent = "执行失败：" + (e.message || e);
-      upsertStep("error", "失败", "done", String(e.message || e));
-      setStatus("err", "出错");
+      if (e.name === "AbortError") {
+        ui.stopTimer();
+        ui.body.textContent = "已取消。";
+        upsertStep("cancelled", "已取消", "failed", "用户取消");
+      } else {
+        ui.stopTimer();
+        ui.body.textContent = "执行失败：" + (e.message || e);
+        upsertStep("error", "失败", "failed", String(e.message || e));
+        setStatus("err", "出错");
+      }
     } finally {
       setBusy(false);
       window.__lcChatWait = null;
-      activeStepsEl = null;
+      if (activePanel && activePanel === ui.panel) activePanel = null;
+      abortCtrl = null;
     }
   }
 
@@ -250,7 +544,12 @@
       if (msg.type === "chat_step" && msg.data) {
         const d = msg.data;
         if (conversationId && d.conversation_id && d.conversation_id !== conversationId) return;
-        upsertStep(d.step || "step", d.label || d.step || "步骤", d.status || "running", d.detail || "");
+        if (activePanel) activePanel.upsertStep(d);
+      }
+      if (msg.type === "chat_llm" && msg.data) {
+        const d = msg.data;
+        if (conversationId && d.conversation_id && d.conversation_id !== conversationId) return;
+        if (activePanel) activePanel.appendStream(d);
       }
       if (msg.type === "status" && msg.data) {
         if (msg.data.running) setStatus("busy", "研究执行中…");
@@ -288,6 +587,58 @@
     preview.classList.add("hidden");
   };
   document.getElementById("btnClosePreview").onclick = () => preview.classList.add("hidden");
+  const btnCloseDeep = document.getElementById("btnCloseDeep");
+  if (btnCloseDeep) {
+    btnCloseDeep.onclick = () => {
+      document.getElementById("deepModal").classList.add("hidden");
+      cancelChat();
+    };
+  }
+
+  async function restoreConversation() {
+    if (!conversationId) return;
+    try {
+      const data = await api(
+        `/api/conversations/${encodeURIComponent(conversationId)}/messages`
+      );
+      const msgs = data.messages || [];
+      if (!msgs.length) return;
+      thread.innerHTML = "";
+      for (const m of msgs) {
+        if (m.role === "user") addUser(m.content || "");
+        else {
+          const el = document.createElement("div");
+          el.className = "msg assistant";
+          el.innerHTML = `
+            <div class="meta-line">LuckyCat · 研究助手${
+              m.run_id ? ` · run ${esc(m.run_id)}` : ""
+            }</div>
+            <div class="bubble">
+              <div class="conclusion-first"><div class="kicker">结论</div><div>${esc(
+                m.content || ""
+              )}</div></div>
+              <div class="exec-wrap"></div>
+              <div class="disclaimer">研究信号 ≠ 投资建议；可能错误或过时；盈亏自负。</div>
+            </div>`;
+          thread.appendChild(el);
+          if (m.run_id) {
+            const host = el.querySelector(".exec-wrap");
+            api(`/api/runs/${encodeURIComponent(m.run_id)}`)
+              .then((run) => {
+                const panel = createProcessPanel(host);
+                panel.details.open = false;
+                panel.replaySteps(run.steps || []);
+                panel.stopTimer((run.meta || {}).elapsed_s);
+              })
+              .catch(() => {});
+          }
+        }
+      }
+      thread.scrollTop = thread.scrollHeight;
+    } catch (_) {
+      /* ignore */
+    }
+  }
 
   let dashCache = null;
 
@@ -298,8 +649,9 @@
     if (el) el.textContent = text;
   }
 
-  function money(n) {
+  function money(n, digits) {
     if (n == null || Number.isNaN(Number(n))) return "—";
+    if (digits === 3) return fmt3.format(Number(n));
     return fmt.format(Number(n));
   }
   function pct(n) {
@@ -387,11 +739,37 @@
     const ver = document.getElementById("btnVerifyRow");
     if (ver) {
       ver.onclick = () => {
-        showView("chat");
         const q = `请对 ${row.name || row.code}（${row.code}）的「${sig.action || "观望"}」信号做求证复核。`;
-        sendMessage(q, { verify: true });
+        openDeepModal(q, `${row.name || row.code} · 求证深析`);
       };
     }
+  }
+
+  function openDeepModal(query, title) {
+    const modal = document.getElementById("deepModal");
+    const body = document.getElementById("deepModalBody");
+    const titleEl = document.getElementById("deepModalTitle");
+    if (!modal || !body) {
+      showView("chat");
+      sendMessage(query, { verify: true });
+      return;
+    }
+    if (titleEl) titleEl.textContent = title || "求证 · 深析";
+    body.innerHTML = `
+      <div class="conclusion-slot"></div>
+      <div class="exec-host"></div>
+      <div class="body-text" style="margin:8px 0">准备执行…</div>
+      <div class="report-slot"></div>
+      <div class="disclaimer">研究信号 ≠ 投资建议；可能错误或过时；盈亏自负。</div>`;
+    modal.classList.remove("hidden");
+    sendMessage(query, {
+      verify: true,
+      skipUserBubble: true,
+      processHost: body.querySelector(".exec-host"),
+      bodyEl: body.querySelector(".body-text"),
+      conclusionEl: body.querySelector(".conclusion-slot"),
+      reportSlot: body.querySelector(".report-slot"),
+    });
   }
 
   function renderDashboard(data) {
@@ -401,15 +779,15 @@
     stats.innerHTML = `
       <div class="stat"><div class="label">总市值</div><div class="value">${money(t.market_value)}</div></div>
       <div class="stat"><div class="label">总成本</div><div class="value">${money(t.cost_value)}</div></div>
-      <div class="stat"><div class="label">相对成本</div><div class="value ${tone(t.pnl_vs_cost_pct)}">${pct(t.pnl_vs_cost_pct)}</div></div>
-      <div class="stat"><div class="label">当日盈亏</div><div class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}</div></div>
+      <div class="stat"><div class="label">相对成本盈亏</div><div class="value ${tone(t.pnl_vs_cost_pct)}">${pct(t.pnl_vs_cost_pct)}<div class="code">${money(t.pnl_vs_cost)}</div></div></div>
+      <div class="stat"><div class="label">当日盈亏</div><div class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}<div class="code">${pct(t.day_pnl_pct)}</div></div></div>
       <div class="stat"><div class="label">门控</div><div class="value"><span class="pill gate-${esc(data.liquidity_gate || "")}">${esc(data.liquidity_gate || "—")}</span></div></div>`;
     const disc = document.getElementById("dashDisclaimer");
     if (disc) disc.textContent = data.disclaimer || disc.textContent;
     const meta = document.getElementById("dashMeta");
     if (meta) {
       const c = data.board_counts || {};
-      meta.textContent = `持仓 as_of ${data.as_of || "—"} · 信号 ${data.signals_as_of || "—"} · 行情 ${data.fetched_at || "—"} · 卖/减 ${c.sell || 0} · 加仓 ${c.add || 0} · 持有 ${c.hold || 0}`;
+      meta.textContent = `持仓 as_of ${data.as_of || "—"} · 信号 ${data.signals_as_of || "—"} · 行情快照 ${data.fetched_at || "—"} · 卖/减 ${c.sell || 0} · 加仓 ${c.add || 0} · 持有 ${c.hold || 0} · 当日盈亏口径=(最新−昨收)×股数`;
     }
     const body = document.getElementById("holdBody");
     const rows = data.rows || [];
@@ -423,11 +801,12 @@
         const action = sig.action || "观望";
         const stop =
           sig.stop_loss != null ? String(sig.stop_loss) : "—";
+        const dig = row.is_etf ? 3 : 2;
         return `<tr data-idx="${idx}">
           <td><div class="name">${esc(row.name || "")}</div><div class="code">${esc(row.code || "")}</div></td>
-          <td>${money(row.cost)}</td>
-          <td>${money(row.last)}</td>
-          <td class="${tone(row.pnl_pct_vs_cost)}">${pct(row.pnl_pct_vs_cost)}<div class="code">${money(row.day_pnl)} · 当日 ${pct(row.day_pnl_pct)}</div></td>
+          <td>${money(row.cost, dig)}</td>
+          <td>${money(row.last, dig)}</td>
+          <td class="${tone(row.pnl_pct_vs_cost)}">相对成本 ${pct(row.pnl_pct_vs_cost)}<div class="code">当日 ${money(row.day_pnl)} · ${pct(row.day_pnl_pct)}</div></td>
           <td>${row.weight_pct != null ? money(row.weight_pct) + "%" : "—"}</td>
           <td><span class="pill ${actionClass(action)}">${esc(action)}</span>
             <div class="one-liner">${esc(sig.one_liner || "")}</div></td>
@@ -665,6 +1044,7 @@
         api(`/api/conversations/${encodeURIComponent(conversationId)}/files`)
           .then((d) => renderFiles(d.files || []))
           .catch(() => renderFiles([]));
+        restoreConversation();
       }
     });
 })();

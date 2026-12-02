@@ -70,8 +70,18 @@ def summarize_portfolio(portfolio: dict[str, Any]) -> dict[str, Any]:
                 r["weight_pct"] = round(float(r["market_value"]) / total_mv * 100, 2)
 
     pnl_vs_cost = None
+    pnl_vs_cost_amt = None
     if total_cost:
         pnl_vs_cost = round((total_mv / total_cost - 1) * 100, 2)
+        pnl_vs_cost_amt = round(total_mv - total_cost, 2)
+    # 当日盈亏%：相对昨收市值近似（昨收市值 ≈ 今市值 - 当日盈亏）
+    day_base = total_mv - total_day_pnl
+    day_pnl_pct = round(total_day_pnl / day_base * 100, 2) if day_base else None
+
+    for r in rows:
+        code = str(r.get("code") or "")
+        num = code.split(".")[0]
+        r["is_etf"] = num.startswith(("51", "56", "58", "15", "16", "18"))
 
     return {
         "as_of": portfolio.get("as_of"),
@@ -83,11 +93,14 @@ def summarize_portfolio(portfolio: dict[str, Any]) -> dict[str, Any]:
             "market_value": round(total_mv, 2),
             "cost_value": round(total_cost, 2),
             "pnl_vs_cost_pct": pnl_vs_cost,
+            "pnl_vs_cost": pnl_vs_cost_amt,
             "day_pnl": round(total_day_pnl, 2),
+            "day_pnl_pct": day_pnl_pct,
             "position_count": len(rows),
         },
         "positions": rows,
-        "disclaimer": "研究信号 ≠ 投资建议；纸面台账，非实盘。",
+        "disclaimer": "研究信号 ≠ 投资建议；纸面台账，非实盘。当日盈亏=(最新−昨收)×股数。",
+        "day_pnl_note": "当日盈亏=(最新价−昨收)×持股数；ETF 行情可能为日线收盘、盘中滞后。",
     }
 
 

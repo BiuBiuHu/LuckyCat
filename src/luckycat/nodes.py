@@ -18,6 +18,82 @@ def _today() -> str:
     return datetime.now(TZ).strftime("%Y-%m-%d")
 
 
+def _llm_json(state: PipelineState, *, system: str, user: str, step: str | None = None) -> dict[str, Any]:
+    """优先流式：把 reasoning/content 增量推给 state['_on_llm_delta']，并写入 run llm trace。"""
+    import time as _time
+
+    on_delta = state.get("_on_llm_delta")
+    recorder = state.get("_run_recorder")
+    seq = None
+    t0 = _time.monotonic()
+    if recorder is not None:
+        try:
+            from .llm_client import llm_config
+
+            seq = recorder.begin_llm_call(
+                step=step or state.get("current_code"),
+                system_prompt=system,
+                user_prompt=user,
+                model=llm_config().get("model"),
+            )
+        except Exception:  # noqa: BLE001
+            seq = None
+
+    def _fanout(ev: dict[str, Any]) -> None:
+        payload = {**ev, "seq": seq, "step": step}
+        if on_delta:
+            on_delta(payload)
+        if recorder is not None and seq is not None:
+            try:
+                if ev.get("type") == "done":
+                    payload = {
+                        **payload,
+                        "elapsed_ms": int((_time.monotonic() - t0) * 1000),
+                    }
+                recorder.emit_llm_delta(payload)
+            except Exception:  # noqa: BLE001
+                pass
+
+    if on_delta or recorder is not None:
+        from .llm_client import chat_stream
+
+        data: dict[str, Any] | None = None
+        err: str | None = None
+        for ev in chat_stream(system=system, user=user):
+            typ = ev.get("type")
+            if typ in ("reasoning_delta", "content_delta", "done", "error"):
+                _fanout(ev)
+            if typ == "done":
+                data = ev.get("json")
+                if not data and ev.get("error"):
+                    err = str(ev.get("error"))
+            elif typ == "error":
+                err = str(ev.get("error") or "llm stream error")
+        if data is not None:
+            return data
+        if err:
+            raise RuntimeError(err)
+        raise RuntimeError("LLM 流式未返回 JSON")
+    from .llm_client import chat_json
+
+    out = chat_json(system=system, user=user)
+    if recorder is not None and seq is not None:
+        try:
+            recorder.emit_llm_delta(
+                {
+                    "type": "done",
+                    "seq": seq,
+                    "step": step,
+                    "json": out,
+                    "raw": json.dumps(out, ensure_ascii=False),
+                    "elapsed_ms": int((_time.monotonic() - t0) * 1000),
+                }
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
 def load_portfolio(state: PipelineState) -> dict[str, Any]:
     path = paths.PORTFOLIO if paths.PORTFOLIO.exists() else paths.PORTFOLIO_EXAMPLE
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -312,7 +388,7 @@ def _bull_bear_judge_dry(state: PipelineState) -> dict[str, Any]:
 
 
 def _bull_bear_judge_llm(state: PipelineState) -> dict[str, Any]:
-    from .llm_client import chat_json, load_prompt
+    from .llm_client import load_prompt
 
     tech = state.get("analyst_tech") or {}
     news = state.get("analyst_news") or {}
@@ -326,14 +402,16 @@ def _bull_bear_judge_llm(state: PipelineState) -> dict[str, Any]:
         "disclaimer": DISCLAIMER,
     }
     user = json.dumps(payload, ensure_ascii=False)
-    bull = chat_json(system=load_prompt("bull"), user=user)
-    bear = chat_json(system=load_prompt("bear"), user=user)
-    judge = chat_json(
+    bull = _llm_json(state, system=load_prompt("bull"), user=user, step="bull")
+    bear = _llm_json(state, system=load_prompt("bear"), user=user, step="bear")
+    judge = _llm_json(
+        state,
         system=load_prompt("judge"),
         user=json.dumps(
             {"bull": bull, "bear": bear, "liquidity_gate": gate, "tech": tech},
             ensure_ascii=False,
         ),
+        step="judge",
     )
     lean = judge.get("lean") or "中性"
     if lean not in ("偏多", "偏空", "中性"):
@@ -470,7 +548,7 @@ def _trader_dry(state: PipelineState) -> dict[str, Any]:
 
 
 def _trader_llm(state: PipelineState) -> dict[str, Any]:
-    from .llm_client import chat_json, load_prompt
+    from .llm_client import load_prompt
 
     code = state["current_code"]
     as_of = state.get("as_of") or _today()
@@ -523,10 +601,11 @@ def _trader_llm(state: PipelineState) -> dict[str, Any]:
         },
         ensure_ascii=False,
     )
-    raw = chat_json(system=load_prompt("trader"), user=user)
+    raw = _llm_json(state, system=load_prompt("trader"), user=user, step="trader")
     card = {**base, **{k: raw[k] for k in raw if k in base or k in (
         "action", "confidence", "horizon", "entry_rules", "exit_rules",
         "add_rules", "invalid_if", "evidence", "position_context",
+        "one_liner", "price_band", "stop_loss", "sizing",
     )}}
     card["code"] = code
     card["name"] = name
@@ -622,7 +701,11 @@ def accumulate_signal(state: PipelineState) -> dict[str, Any]:
     code = state["current_code"]
     signals = dict(state.get("signals") or {})
     audits = dict(state.get("audits") or {})
-    signals[code] = state.get("signal") or {}
+    card = dict(state.get("signal") or {})
+    rec = state.get("_run_recorder")
+    if rec is not None:
+        card["run_id"] = getattr(rec, "run_id", None)
+    signals[code] = card
     audits[code] = state.get("audit") or {}
     # 落盘单票
     as_of = state.get("as_of") or _today()
@@ -631,7 +714,7 @@ def accumulate_signal(state: PipelineState) -> dict[str, Any]:
     (out_dir / f"{as_of}.json").write_text(
         json.dumps(signals[code], ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    return {"signals": signals, "audits": audits}
+    return {"signals": signals, "audits": audits, "signal": card}
 
 
 def portfolio_digest(state: PipelineState) -> dict[str, Any]:

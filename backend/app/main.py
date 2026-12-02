@@ -43,6 +43,24 @@ _state: dict[str, Any] = {
 }
 _clients: set[WebSocket] = set()
 _clients_lock = asyncio.Lock()
+# conversation_id → 取消标记（研究过程可中断）
+_cancel_flags: dict[str, bool] = {}
+_cancel_lock = threading.Lock()
+
+
+def _request_cancel(conversation_id: str) -> None:
+    with _cancel_lock:
+        _cancel_flags[conversation_id] = True
+
+
+def _clear_cancel(conversation_id: str) -> None:
+    with _cancel_lock:
+        _cancel_flags.pop(conversation_id, None)
+
+
+def _is_cancelled(conversation_id: str) -> bool:
+    with _cancel_lock:
+        return bool(_cancel_flags.get(conversation_id))
 
 
 class RunPortfolioBody(BaseModel):
@@ -78,6 +96,10 @@ class ChatBody(BaseModel):
     async_mode: bool = Field(default=False, alias="async")
 
     model_config = {"populate_by_name": True}
+
+
+class ChatCancelBody(BaseModel):
+    conversation_id: str
 
 
 def _status() -> dict[str, Any]:
@@ -451,17 +473,24 @@ def _do_chat(
 ) -> dict[str, Any]:
     from luckycat.chat_runner import run_chat
 
+    cid = conversation_id or ""
     if manage_lock:
         with _lock:
             if _state["running"]:
                 raise RuntimeError("已有流水线在运行")
             _state["running"] = True
             _state["last_error"] = None
+    if cid:
+        _clear_cancel(cid)
     try:
 
         def on_step(evt: dict[str, Any]) -> None:
             if step_queue is not None:
-                step_queue.append(evt)
+                step_queue.append({"kind": "step", **evt})
+
+        def on_llm_delta(evt: dict[str, Any]) -> None:
+            if step_queue is not None:
+                step_queue.append({"kind": "llm", **evt})
 
         return run_chat(
             message,
@@ -469,12 +498,16 @@ def _do_chat(
             conversation_id=conversation_id,
             verify=verify,
             on_step=on_step,
+            on_llm_delta=on_llm_delta,
+            should_cancel=(lambda: _is_cancelled(cid)) if cid else None,
         )
     except Exception as e:  # noqa: BLE001
         with _lock:
             _state["last_error"] = str(e)
         raise
     finally:
+        if cid:
+            _clear_cancel(cid)
         if manage_lock:
             with _lock:
                 _state["running"] = False
@@ -509,12 +542,21 @@ async def _job_chat(
             while idx < len(step_queue):
                 evt = step_queue[idx]
                 idx += 1
-                await _broadcast(
-                    {
-                        "type": "chat_step",
-                        "data": {**evt, "conversation_id": conversation_id},
-                    }
-                )
+                kind = evt.get("kind") or "step"
+                if kind == "llm":
+                    await _broadcast(
+                        {
+                            "type": "chat_llm",
+                            "data": {**evt, "conversation_id": conversation_id},
+                        }
+                    )
+                else:
+                    await _broadcast(
+                        {
+                            "type": "chat_step",
+                            "data": {**evt, "conversation_id": conversation_id},
+                        }
+                    )
             await asyncio.sleep(0.05)
             with _lock:
                 still = _state["running"]
@@ -590,9 +632,11 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
                 while idx < len(step_queue):
                     evt = step_queue[idx]
                     idx += 1
+                    kind = evt.get("kind") or "step"
+                    msg_type = "chat_llm" if kind == "llm" else "chat_step"
                     await _broadcast(
                         {
-                            "type": "chat_step",
+                            "type": msg_type,
                             "data": {
                                 **evt,
                                 "conversation_id": conversation_id,
@@ -625,6 +669,188 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
             await _broadcast({"type": "status", "data": _status()})
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
+
+
+@app.post("/api/chat/stream")
+async def api_chat_stream(body: ChatBody):
+    """SSE：步骤与 LLM 增量与落盘同源事件推送。"""
+    import uuid
+
+    from fastapi.responses import StreamingResponse
+    from luckycat.graph import PipelineCancelled
+
+    message = (body.message or "").strip()
+    if not message:
+        raise HTTPException(400, "缺少 message")
+    mode = (body.mode or "").strip() or _default_chat_mode()
+    conversation_id = (body.conversation_id or "").strip() or uuid.uuid4().hex[:12]
+    step_queue: list[dict[str, Any]] = []
+
+    def sse(event: str, data: dict[str, Any]) -> str:
+        return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    async def gen():
+        yield sse(
+            "meta",
+            {"conversation_id": conversation_id, "mode": mode, "running": True},
+        )
+        with _lock:
+            if _state["running"]:
+                yield sse("error", {"message": "已有流水线在运行", "step": "busy"})
+                yield sse("done", {"ok": False})
+                return
+            _state["running"] = True
+            _state["last_error"] = None
+
+        pump_alive = True
+
+        async def pump():
+            idx = 0
+            while pump_alive:
+                while idx < len(step_queue):
+                    evt = step_queue[idx]
+                    idx += 1
+                    kind = evt.get("kind") or "step"
+                    if kind == "llm":
+                        yield_evt = ("llm", {**evt, "conversation_id": conversation_id})
+                    else:
+                        yield_evt = ("step", {**evt, "conversation_id": conversation_id})
+                    # store for outer gen via queue
+                    await out_q.put(yield_evt)
+                await asyncio.sleep(0.04)
+                with _lock:
+                    still = _state["running"]
+                if not still and idx >= len(step_queue):
+                    break
+            await out_q.put(None)
+
+        out_q: asyncio.Queue = asyncio.Queue()
+        pump_task = asyncio.create_task(pump())
+        try:
+            task = asyncio.create_task(
+                _run_in_thread(
+                    _do_chat,
+                    message=message,
+                    conversation_id=conversation_id,
+                    mode=mode,
+                    verify=body.verify,
+                    step_queue=step_queue,
+                    manage_lock=False,
+                )
+            )
+            while True:
+                if task.done() and out_q.empty():
+                    # drain remaining
+                    await asyncio.sleep(0.08)
+                    if out_q.empty():
+                        break
+                try:
+                    item = await asyncio.wait_for(out_q.get(), timeout=0.2)
+                except asyncio.TimeoutError:
+                    if task.done():
+                        continue
+                    continue
+                if item is None:
+                    break
+                ev_name, payload = item
+                yield sse(ev_name, payload)
+                # also broadcast WS for other tabs
+                await _broadcast(
+                    {
+                        "type": "chat_llm" if ev_name == "llm" else "chat_step",
+                        "data": payload,
+                    }
+                )
+            try:
+                out = await task
+            except PipelineCancelled as e:
+                yield sse(
+                    "error",
+                    {
+                        "message": str(e),
+                        "step": "cancelled",
+                        "conversation_id": conversation_id,
+                    },
+                )
+                yield sse("done", {"ok": False, "cancelled": True})
+                return
+            except Exception as e:  # noqa: BLE001
+                yield sse(
+                    "error",
+                    {
+                        "message": str(e),
+                        "step": "error",
+                        "conversation_id": conversation_id,
+                    },
+                )
+                yield sse("done", {"ok": False})
+                return
+            await _broadcast({"type": "chat_result", "data": out})
+            yield sse("result", out)
+            yield sse("done", {"ok": True, "run_id": out.get("run_id")})
+        finally:
+            pump_alive = False
+            with _lock:
+                _state["running"] = False
+            pump_task.cancel()
+            await _broadcast({"type": "status", "data": _status()})
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/api/chat/cancel")
+def api_chat_cancel(body: ChatCancelBody) -> dict[str, Any]:
+    cid = (body.conversation_id or "").strip()
+    if not cid:
+        raise HTTPException(400, "缺少 conversation_id")
+    _request_cancel(cid)
+    return {"ok": True, "conversation_id": cid, "cancel_requested": True}
+
+
+@app.get("/api/runs")
+def api_list_runs(
+    limit: int = 50,
+    conversation_id: str | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    from luckycat.run_store import list_runs, retention_days
+
+    return {
+        "runs": list_runs(
+            limit=min(max(limit, 1), 200),
+            conversation_id=conversation_id,
+            status=status,
+        ),
+        "retention_days": retention_days(),
+    }
+
+
+@app.get("/api/runs/{run_id}")
+def api_get_run(run_id: str) -> dict[str, Any]:
+    from luckycat.run_store import load_run
+
+    try:
+        return load_run(run_id)
+    except FileNotFoundError as e:
+        raise HTTPException(404, "run 不存在") from e
+
+
+@app.get("/api/conversations/{conversation_id}/messages")
+def api_conversation_messages(conversation_id: str, limit: int = 200) -> dict[str, Any]:
+    from luckycat.run_store import list_messages
+
+    return {
+        "conversation_id": conversation_id,
+        "messages": list_messages(conversation_id, limit=min(max(limit, 1), 500)),
+    }
 
 
 @app.get("/api/conversations/{conversation_id}/files")
