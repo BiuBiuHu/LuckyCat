@@ -805,7 +805,7 @@
     const body = document.getElementById("holdBody");
     const rows = data.rows || [];
     if (!rows.length) {
-      body.innerHTML = `<tr><td colspan="8">暂无持仓。请检查 configs/portfolio.yaml。</td></tr>`;
+      body.innerHTML = `<tr><td colspan="9">暂无持仓。请检查 configs/portfolio.yaml。</td></tr>`;
       return;
     }
     body.innerHTML = rows
@@ -829,10 +829,14 @@
           <td>${money(row.last, dig)}</td>
           <td>
             <div class="pnl-stack">
-              <div class="metric-row"><span class="metric-k">成本比例</span><span class="value ${tone(row.pnl_pct_vs_cost)}">${pct(row.pnl_pct_vs_cost)}</span></div>
-              <div class="metric-row"><span class="metric-k">成本金额</span><span class="value ${tone(costAmt)}">${money(costAmt)}</span></div>
-              <div class="metric-row"><span class="metric-k">当日比例</span><span class="value ${tone(row.day_pnl_pct)}">${pct(row.day_pnl_pct)}</span></div>
-              <div class="metric-row"><span class="metric-k">当日金额</span><span class="value ${tone(row.day_pnl)}">${money(row.day_pnl)}</span></div>
+              <div class="metric-row"><span class="metric-k">比例</span><span class="value ${tone(row.pnl_pct_vs_cost)}">${pct(row.pnl_pct_vs_cost)}</span></div>
+              <div class="metric-row"><span class="metric-k">金额</span><span class="value ${tone(costAmt)}">${money(costAmt)}</span></div>
+            </div>
+          </td>
+          <td>
+            <div class="pnl-stack">
+              <div class="metric-row"><span class="metric-k">比例</span><span class="value ${tone(row.day_pnl_pct)}">${pct(row.day_pnl_pct)}</span></div>
+              <div class="metric-row"><span class="metric-k">金额</span><span class="value ${tone(row.day_pnl)}">${money(row.day_pnl)}</span></div>
             </div>
           </td>
           <td>${row.weight_pct != null ? money(row.weight_pct) + "%" : "—"}</td>
