@@ -163,6 +163,7 @@ def chat_json(
     model: str | None = None,
     temperature: float = 0.2,
     timeout: float = 180.0,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     cfg = llm_config()
     if not cfg["ready"]:
@@ -186,7 +187,9 @@ def chat_json(
     base = cfg["base_url"]
     # DeepSeek：默认最强思考；设 LLM_THINKING=disabled 可关。JSON 任务仍从 content 取最终答案。
     thinking_env = (os.environ.get("LLM_THINKING") or "").strip().lower()
-    effort = (os.environ.get("LLM_REASONING_EFFORT") or "").strip().lower()
+    effort = (
+        reasoning_effort or os.environ.get("LLM_REASONING_EFFORT") or ""
+    ).strip().lower()
     if _is_deepseek(base):
         if thinking_env in ("disabled", "0", "false", "off", "none"):
             payload["thinking"] = {"type": "disabled"}

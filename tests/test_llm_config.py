@@ -12,6 +12,10 @@ from luckycat import llm_client
 class TestLlmConfig(unittest.TestCase):
     def setUp(self):
         self._env = os.environ.copy()
+        # 运行机的 .env / Secrets 里可能有真实 Key；不清掉会让断言失败并把 Key 打进测试输出
+        for k in list(os.environ):
+            if k.startswith(("LLM_", "DEEPSEEK_", "DASHSCOPE_")):
+                os.environ.pop(k, None)
 
     def tearDown(self):
         os.environ.clear()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -93,9 +94,13 @@ def write_alerts(result: dict[str, Any]) -> dict[str, Any]:
         "board_path": result.get("board_path"),
         "disclaimer": "研究信号变化提示，非投资建议。",
     }
+    # 盘中盯盘先于日更写入同一文件，日更重写时必须带上。
+    intraday = load_intraday_alerts(as_of)
+    if intraday:
+        payload["intraday"] = intraday
 
     out = alerts_dir() / f"{as_of}.json"
-    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_json_atomic(out, payload)
 
     latest_md = alerts_dir() / "latest.md"
     md = [f"# 动作变化提示 {as_of}", "", f"> 门控：{payload['liquidity_gate']}", ""]
@@ -127,3 +132,44 @@ def load_alerts(as_of: str) -> dict[str, Any] | None:
         return json.loads(p.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
         return None
+
+
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_intraday_alerts(as_of: str) -> list[dict[str, Any]]:
+    data = load_alerts(as_of) or {}
+    items = data.get("intraday")
+    return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+
+def append_intraday_alert(as_of: str, item: dict[str, Any]) -> dict[str, Any]:
+    """盘中盯盘事件写入当日 alerts 文件的 intraday 列表；同一 id 覆盖而不是重复追加。"""
+    out = alerts_dir() / f"{as_of}.json"
+    payload = load_alerts(as_of) or {
+        "as_of": as_of,
+        "liquidity_gate": None,
+        "should_notify": False,
+        "priority_order": "卖出/减仓 > 加仓 > 其他",
+        "changes": [],
+        "lines": [],
+        "disclaimer": "研究信号变化提示，非投资建议。",
+    }
+    items = [x for x in (payload.get("intraday") or []) if isinstance(x, dict)]
+    item_id = item.get("id")
+    replaced = False
+    if item_id:
+        for i, old in enumerate(items):
+            if old.get("id") == item_id:
+                items[i] = item
+                replaced = True
+                break
+    if not replaced:
+        items.append(item)
+    payload["intraday"] = items
+    payload["intraday_saved_at"] = datetime.now(TZ).strftime("%Y-%m-%dT%H:%M:%S%z")
+    _write_json_atomic(out, payload)
+    return {"path": str(out), "n_intraday": len(items), "replaced": replaced}
