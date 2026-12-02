@@ -17,6 +17,12 @@
 .chat-head {
   flex: 0 0 auto;
   margin-bottom: 8px;
+  align-items: flex-start;
+}
+.chat-head .head-meta {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: min(100%, 280px);
 }
 
 .chat-head h1 {

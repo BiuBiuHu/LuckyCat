@@ -397,7 +397,9 @@
 }
 .shell.rail-collapsed .rail-logout {
   width: 100%;
-  padding-left: 4px;
-  padding-right: 4px;
-  font-size: 0.72rem;
+  padding: 8px 2px;
+  font-size: 0.68rem;
+  line-height: 1.2;
+  white-space: normal;
+  text-align: center;
 }
