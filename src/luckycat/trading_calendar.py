@@ -5,8 +5,8 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date, datetime, timedelta, timezone
-from functools import lru_cache
 from typing import Iterable
 
 TZ = timezone(timedelta(hours=8))
@@ -41,6 +41,8 @@ _FALLBACK_HOLIDAYS = {
     "2026-10-05",
     "2026-10-06",
     "2026-10-07",
+    # 2027：只列确定的元旦；其余假期待交易所公布后由 AkShare 日历覆盖
+    "2027-01-01",
 }
 
 
@@ -54,12 +56,17 @@ def _as_date(value: str | date | datetime | None) -> date:
     return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
 
 
-@lru_cache(maxsize=4)
-def _akshare_trade_dates(year: int) -> frozenset[str] | None:
+_CALENDAR_CACHE: dict[int, tuple[float, frozenset[str] | None]] = {}
+_FAILED_TTL_SEC = 3600.0
+
+
+def _fetch_trade_dates(year: int) -> frozenset[str] | None:
     try:
         import akshare as ak
 
-        df = ak.tool_trade_date_hist_sina()
+        # akshare 1.20.45 起 tool_trade_date_hist_sina 更名为 calendar_trade_date_hist_sina
+        fetch = getattr(ak, "calendar_trade_date_hist_sina", None)
+        df = fetch() if fetch is not None else ak.tool_trade_date_hist_sina()
         col = "trade_date" if "trade_date" in df.columns else df.columns[0]
         dates = set()
         for raw in df[col].astype(str).tolist():
@@ -71,6 +78,17 @@ def _akshare_trade_dates(year: int) -> frozenset[str] | None:
         return frozenset(dates) if dates else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def _akshare_trade_dates(year: int) -> frozenset[str] | None:
+    """某年的交易日集合。取不到（接口失败，或交易所还没公布该年日历）时只缓存一小时，
+    常驻进程之后会自己重试，不会一直停在兜底规则上。"""
+    hit = _CALENDAR_CACHE.get(year)
+    if hit and (hit[1] is not None or time.monotonic() - hit[0] < _FAILED_TTL_SEC):
+        return hit[1]
+    dates = _fetch_trade_dates(year)
+    _CALENDAR_CACHE[year] = (time.monotonic(), dates)
+    return dates
 
 
 def is_trading_day(day: str | date | datetime | None = None) -> bool:
