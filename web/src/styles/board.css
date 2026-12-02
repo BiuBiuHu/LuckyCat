@@ -98,7 +98,9 @@
 .down { color: var(--good); }
 
 .follow-quote-table th.num,
-.follow-quote-table td.num {
+.follow-quote-table td.num,
+.watch-quote-table th.num,
+.watch-quote-table td.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";

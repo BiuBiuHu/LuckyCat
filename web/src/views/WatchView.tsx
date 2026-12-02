@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { LoadingState } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { actionClass, pct } from "@/lib/format";
+import { actionClass, money, pct, signedMoney, tone } from "@/lib/format";
 
 type BoardRow = {
   code?: string;
@@ -20,10 +20,20 @@ type BoardRow = {
   action?: string;
   confidence?: string;
   pnl_pct?: number | null;
+  last?: number | null;
+  chg?: number | null;
+  chg_pct?: number | null;
+  quote_time?: string | null;
   reason?: string;
   trigger?: string;
   liquidity_gate?: string;
   followed?: boolean;
+};
+
+type QuotesMeta = {
+  fetched_at?: string | null;
+  provider?: string | null;
+  errors?: Record<string, string>;
 };
 
 type BoardData = {
@@ -34,6 +44,7 @@ type BoardData = {
   add?: BoardRow[];
   hold?: BoardRow[];
   counts?: { sell?: number; add?: number; hold?: number; signals?: number };
+  quotes_meta?: QuotesMeta;
 };
 
 type WatchAlert = {
@@ -64,29 +75,48 @@ type WatchStatus = {
   wechat_configured?: boolean;
   today?: { runs?: number };
   recent_alerts?: WatchAlert[];
+  recent_alerts_unfiltered_count?: number;
+  recent_alerts_filtered_out?: number;
+  alerts_history?: boolean;
 };
 
 type Props = {
   onAsk?: (query: string) => void;
 };
 
+/** 盯盘页可见时静默轮询 board+status（毫秒） */
+const WATCH_POLL_MS = 30_000;
+
+const ADD_EMPTY =
+  "暂无加仓/可开仓信号。触价看日更卡价位带（带内闭区间）；关注无日更卡不可开仓；涨幅过大或已满仓不加；红灯暂缓且不催单。";
+
+function isEtfLike(code?: string): boolean {
+  const num = String(code || "").split(".")[0];
+  return /^(51|56|58|15|16|18)/.test(num);
+}
+
 function SignalTable({
   rows,
   empty,
+  quotesMeta,
   onAsk,
 }: {
   rows: BoardRow[];
   empty: string;
+  quotesMeta?: QuotesMeta | null;
   onAsk?: (q: string) => void;
 }) {
   return (
     <div className="hold-panel dash-panel">
-      <Table className="min-w-[640px]">
+      <Table className="min-w-[860px] watch-quote-table">
         <TableHeader>
           <TableRow>
             <TableHead>标的</TableHead>
             <TableHead>动作</TableHead>
-            <TableHead>盈亏</TableHead>
+            <TableHead className="num">现价</TableHead>
+            <TableHead className="num">涨跌额</TableHead>
+            <TableHead className="num">涨跌幅</TableHead>
+            <TableHead className="num">盈亏</TableHead>
             <TableHead>依据</TableHead>
             <TableHead />
           </TableRow>
@@ -94,55 +124,67 @@ function SignalTable({
         <TableBody>
           {!rows.length ? (
             <TableRow>
-              <TableCell colSpan={5}>{empty}</TableCell>
+              <TableCell colSpan={8}>{empty}</TableCell>
             </TableRow>
           ) : (
-            rows.map((r) => (
-              <TableRow key={r.code || r.name}>
-                <TableCell>
-                  <div className="name">
-                    {r.name || r.code}
-                    {r.followed ? <span className="follow-tag">关注</span> : null}
-                  </div>
-                  <div className="code">{r.code}</div>
-                </TableCell>
-                <TableCell>
-                  <span className={`pill ${actionClass(r.action)}`}>{r.action || "—"}</span>
-                  {r.confidence ? (
-                    <div className="code">置信 {r.confidence}</div>
-                  ) : null}
-                </TableCell>
-                <TableCell>
-                  {r.pnl_pct != null ? (
-                    <span className={Number(r.pnl_pct) >= 0 ? "up" : "down"}>
-                      {pct(r.pnl_pct)}
-                    </span>
-                  ) : (
-                    "—"
-                  )}
-                </TableCell>
-                <TableCell>
-                  <div className="one-liner">{r.reason || "—"}</div>
-                  {r.trigger ? <div className="code">触发：{r.trigger}</div> : null}
-                </TableCell>
-                <TableCell>
-                  {onAsk && r.code ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        onAsk(
-                          `为什么对 ${r.name || r.code}（${r.code}）给出「${r.action}」？`
-                        )
-                      }
-                    >
-                      问顾问
-                    </Button>
-                  ) : null}
-                </TableCell>
-              </TableRow>
-            ))
+            rows.map((r) => {
+              const dig = isEtfLike(r.code) ? 3 : 2;
+              const t = tone(r.chg_pct ?? r.chg);
+              const qErr = r.code ? quotesMeta?.errors?.[r.code] : undefined;
+              return (
+                <TableRow key={r.code || r.name}>
+                  <TableCell>
+                    <div className="name">
+                      {r.name || r.code}
+                      {r.followed ? <span className="follow-tag">关注</span> : null}
+                    </div>
+                    <div className="code">{r.code}</div>
+                  </TableCell>
+                  <TableCell>
+                    <span className={`pill ${actionClass(r.action)}`}>{r.action || "—"}</span>
+                    {r.confidence ? (
+                      <div className="code">置信 {r.confidence}</div>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className={`num ${t}`} title={qErr || undefined}>
+                    {money(r.last, dig as 2 | 3)}
+                  </TableCell>
+                  <TableCell className={`num ${t}`}>
+                    {signedMoney(r.chg, dig as 2 | 3)}
+                  </TableCell>
+                  <TableCell className={`num ${t}`}>{pct(r.chg_pct)}</TableCell>
+                  <TableCell>
+                    {r.pnl_pct != null ? (
+                      <span className={Number(r.pnl_pct) >= 0 ? "up" : "down"}>
+                        {pct(r.pnl_pct)}
+                      </span>
+                    ) : (
+                      "—"
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <div className="one-liner">{r.reason || "—"}</div>
+                    {r.trigger ? <div className="code">触发：{r.trigger}</div> : null}
+                  </TableCell>
+                  <TableCell>
+                    {onAsk && r.code ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          onAsk(
+                            `为什么对 ${r.name || r.code}（${r.code}）给出「${r.action}」？`
+                          )
+                        }
+                      >
+                        问顾问
+                      </Button>
+                    ) : null}
+                  </TableCell>
+                </TableRow>
+              );
+            })
           )}
         </TableBody>
       </Table>
@@ -159,60 +201,106 @@ export function WatchView({ onAsk }: Props) {
   const [statusKind, setStatusKind] = useState<"live" | "busy" | "err">("busy");
   const [error, setError] = useState("");
   const [tab, setTab] = useState("sell");
+  const [quoting, setQuoting] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [tabTouched, setTabTouched] = useState(false);
+  const inFlight = useRef(false);
 
-  const load = useCallback(async () => {
-    setStatusKind("busy");
-    setStatusText("加载盯盘…");
-    setError("");
-    try {
-      const [b, w, f] = await Promise.all([
-        api<BoardData>("/api/board"),
-        api<WatchStatus>("/api/watch/status"),
-        api<{ symbols?: { code?: string }[]; universe?: string[] }>("/api/follow"),
-      ]);
-      const follows = new Set(
-        (f.symbols || []).map((s) => String(s.code || "")).filter(Boolean)
-      );
-      setFollowCount(follows.size);
-      setUniverse(f.universe || []);
-      const tag = (rows?: BoardRow[]) =>
-        (rows || []).map((r) => ({
-          ...r,
-          followed: follows.has(String(r.code || "")),
-        }));
-      setBoard({
-        ...b,
-        sell: tag(b.sell),
-        add: tag(b.add),
-        hold: tag(b.hold),
-      });
-      setWatch(w);
-      setStatusKind("live");
-      const c = b.counts || {};
-      setStatusText(
-        `卖/减 ${c.sell || 0} · 加仓 ${c.add || 0} · 持有 ${c.hold || 0} · 盯盘${
-          w.loop_alive ? "在线" : "离线"
-        }`
-      );
-      if ((c.sell || 0) > 0) setTab("sell");
-      else if ((c.add || 0) > 0) setTab("add");
-      else setTab("hold");
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
-      setStatusKind("err");
-      setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
-    }
-  }, []);
+  const load = useCallback(
+    async (opts?: { silent?: boolean; history?: boolean }) => {
+      const silent = !!opts?.silent;
+      const history = opts?.history ?? showHistory;
+      if (inFlight.current) return;
+      inFlight.current = true;
+      if (!silent) {
+        setStatusKind("busy");
+        setStatusText("加载盯盘…");
+      } else {
+        setQuoting(true);
+      }
+      setError("");
+      try {
+        const [b, w, f] = await Promise.all([
+          api<BoardData>("/api/board?quotes=1"),
+          api<WatchStatus>(
+            history ? "/api/watch/status?history=1" : "/api/watch/status"
+          ),
+          api<{ symbols?: { code?: string }[]; universe?: string[] }>("/api/follow"),
+        ]);
+        const follows = new Set(
+          (f.symbols || []).map((s) => String(s.code || "")).filter(Boolean)
+        );
+        setFollowCount(follows.size);
+        setUniverse(f.universe || []);
+        const tag = (rows?: BoardRow[]) =>
+          (rows || []).map((r) => ({
+            ...r,
+            followed: follows.has(String(r.code || "")),
+          }));
+        setBoard({
+          ...b,
+          sell: tag(b.sell),
+          add: tag(b.add),
+          hold: tag(b.hold),
+        });
+        setWatch(w);
+        setStatusKind("live");
+        const c = b.counts || {};
+        const qAt = String(b.quotes_meta?.fetched_at || "")
+          .replace("T", " ")
+          .slice(0, 19);
+        setStatusText(
+          qAt
+            ? `卖/减 ${c.sell || 0} · 加仓 ${c.add || 0} · 持有 ${c.hold || 0} · 行情 ${qAt}`
+            : `卖/减 ${c.sell || 0} · 加仓 ${c.add || 0} · 持有 ${c.hold || 0} · 盯盘${
+                w.loop_alive ? "在线" : "离线"
+              }`
+        );
+        if (!silent && !tabTouched) {
+          if ((c.sell || 0) > 0) setTab("sell");
+          else if ((c.add || 0) > 0) setTab("add");
+          else setTab("hold");
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setError(msg);
+        if (!silent) {
+          setStatusKind("err");
+          setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
+        }
+      } finally {
+        inFlight.current = false;
+        setQuoting(false);
+      }
+    },
+    [showHistory, tabTouched]
+  );
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      void load({ silent: true });
+    };
+    const id = window.setInterval(tick, WATCH_POLL_MS);
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [load]);
 
   const sell = board?.sell || [];
   const add = board?.add || [];
   const hold = board?.hold || [];
   const alerts = watch?.recent_alerts || [];
+  const quotesMeta = board?.quotes_meta;
 
   return (
     <>
@@ -220,12 +308,15 @@ export function WatchView({ onAsk }: Props) {
         <div>
           <h1>盯盘 · 买卖信号</h1>
           <p className="hint">
-            该卖 / 可加仓 / 持有一览。盘中循环只推卖出侧；买入保守，默认不催单。
+            该卖 / 可加仓·可开仓 / 持有一览。现价与关注页同源；页面可见时约 30s
+            刷新。研究信号，非投资建议。
           </p>
         </div>
         <div className="head-meta">
           <span className={`dot ${statusKind}`} />
-          {statusKind === "busy" ? <Spinner size={14} className="head-meta-spinner" /> : null}
+          {statusKind === "busy" || quoting ? (
+            <Spinner size={14} className="head-meta-spinner" />
+          ) : null}
           <span>{statusText}</span>
           <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
             {error ? "重试" : "刷新"}
@@ -245,137 +336,184 @@ export function WatchView({ onAsk }: Props) {
           onRetry={() => void load()}
         />
       ) : (
-      <>
-      <div className="stats dash-stats watch-status-stats">
-        <div className="stat">
-          <div className="label">盯盘循环</div>
-          <div className="value">
-            {watch?.loop_alive ? "在线" : "离线"}
-            {watch?.in_session ? " · 盘中" : watch?.is_trading_day ? " · 休市段" : " · 非交易日"}
+        <>
+          <div className="stats dash-stats watch-status-stats">
+            <div className="stat">
+              <div className="label">盯盘循环</div>
+              <div className="value">
+                {watch?.loop_alive ? "在线" : "离线"}
+                {watch?.in_session
+                  ? " · 盘中"
+                  : watch?.is_trading_day
+                    ? " · 休市段"
+                    : " · 非交易日"}
+              </div>
+            </div>
+            <div className="stat">
+              <div className="label">门控</div>
+              <div className="value">
+                <span
+                  className={`pill gate-${board?.liquidity_gate || watch?.liquidity_gate || ""}`}
+                >
+                  {board?.liquidity_gate || watch?.liquidity_gate || "—"}
+                </span>
+              </div>
+            </div>
+            <div className="stat">
+              <div className="label">今日触发 / 模型</div>
+              <div className="value">
+                {watch?.triggers_today ?? 0} / {watch?.llm_calls_today ?? 0}
+                <span className="sub">上限 {watch?.llm_daily_max ?? "—"}</span>
+              </div>
+            </div>
+            <div className="stat">
+              <div className="label">上次 / 下次</div>
+              <div className="value" style={{ fontSize: "0.92rem" }}>
+                {String(watch?.last_run_at || "—").replace("T", " ").slice(0, 16)}
+              </div>
+              <div className="sub">
+                下次 {String(watch?.next_run_at || "—").replace("T", " ").slice(0, 16)}
+              </div>
+            </div>
+            <div className="stat">
+              <div className="label">分析范围</div>
+              <div className="value" style={{ fontSize: "0.92rem" }}>
+                {universe.length || "—"} 码
+              </div>
+              <div className="sub">持仓∪关注 · 关注 {followCount}</div>
+            </div>
           </div>
-        </div>
-        <div className="stat">
-          <div className="label">门控</div>
-          <div className="value">
-            <span className={`pill gate-${board?.liquidity_gate || watch?.liquidity_gate || ""}`}>
-              {board?.liquidity_gate || watch?.liquidity_gate || "—"}
-            </span>
-          </div>
-        </div>
-        <div className="stat">
-          <div className="label">今日触发 / 模型</div>
-          <div className="value">
-            {watch?.triggers_today ?? 0} / {watch?.llm_calls_today ?? 0}
-            <span className="sub">上限 {watch?.llm_daily_max ?? "—"}</span>
-          </div>
-        </div>
-        <div className="stat">
-          <div className="label">上次 / 下次</div>
-          <div className="value" style={{ fontSize: "0.92rem" }}>
-            {String(watch?.last_run_at || "—").replace("T", " ").slice(0, 16)}
-          </div>
-          <div className="sub">
-            下次 {String(watch?.next_run_at || "—").replace("T", " ").slice(0, 16)}
-          </div>
-        </div>
-        <div className="stat">
-          <div className="label">分析范围</div>
-          <div className="value" style={{ fontSize: "0.92rem" }}>
-            {universe.length || "—"} 码
-          </div>
-          <div className="sub">持仓∪关注 · 关注 {followCount}</div>
-        </div>
-      </div>
 
-      <div className="dash-meta">
-        {`信号 as_of ${board?.as_of || "—"} · 间隔 ${watch?.interval_sec || "—"}s · 今日轮次 ${
-          watch?.today?.runs ?? "—"
-        }`}
-      </div>
+          <div className="dash-meta">
+            {`信号 as_of ${board?.as_of || "—"} · 间隔 ${watch?.interval_sec || "—"}s · 今日轮次 ${
+              watch?.today?.runs ?? "—"
+            }`}
+            {quotesMeta?.provider ? ` · 行情源 ${quotesMeta.provider}` : ""}
+            {" · 可见时约 30s 刷新"}
+          </div>
 
-      <Tabs value={tab} onValueChange={setTab} className="watch-tabs">
-        <TabsList>
-          <TabsTrigger value="sell">该卖 / 减仓 · {sell.length}</TabsTrigger>
-          <TabsTrigger value="add">可加仓 / 买入 · {add.length}</TabsTrigger>
-          <TabsTrigger value="hold">持有 / 观望 · {hold.length}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="sell">
-          <SignalTable
-            rows={sell}
-            empty="暂无卖出侧信号。盘中破位会进这里并尝试推送。"
-            onAsk={onAsk}
-          />
-        </TabsContent>
-        <TabsContent value="add">
-          <SignalTable
-            rows={add}
-            empty="暂无加仓/买入信号。买入更保守，默认不盘中催单。"
-            onAsk={onAsk}
-          />
-        </TabsContent>
-        <TabsContent value="hold">
-          <SignalTable rows={hold} empty="暂无持有类信号卡。" onAsk={onAsk} />
-        </TabsContent>
-      </Tabs>
+          <Tabs
+            value={tab}
+            onValueChange={(v) => {
+              setTabTouched(true);
+              setTab(v);
+            }}
+            className="watch-tabs"
+          >
+            <TabsList>
+              <TabsTrigger value="sell">该卖 / 减仓 · {sell.length}</TabsTrigger>
+              <TabsTrigger value="add">可加仓 / 可开仓 · {add.length}</TabsTrigger>
+              <TabsTrigger value="hold">持有 / 观望 · {hold.length}</TabsTrigger>
+            </TabsList>
+            <TabsContent value="sell">
+              <SignalTable
+                rows={sell}
+                empty="暂无卖出侧信号。盘中破位会进这里并尝试推送。"
+                quotesMeta={quotesMeta}
+                onAsk={onAsk}
+              />
+            </TabsContent>
+            <TabsContent value="add">
+              <SignalTable
+                rows={add}
+                empty={ADD_EMPTY}
+                quotesMeta={quotesMeta}
+                onAsk={onAsk}
+              />
+            </TabsContent>
+            <TabsContent value="hold">
+              <SignalTable
+                rows={hold}
+                empty="暂无持有类信号卡。"
+                quotesMeta={quotesMeta}
+                onAsk={onAsk}
+              />
+            </TabsContent>
+          </Tabs>
 
-      <section className="daily-card-wide watch-alerts" style={{ marginTop: 14 }}>
-        <div className="daily-card-head">
-          <h2 className="font-display m-0 text-[1.05rem] font-semibold leading-tight">
-            最近盘中提醒
-          </h2>
-          <span className="cap muted">{alerts.length} 条</span>
-        </div>
-        <div className="hold-panel dash-panel" style={{ marginTop: 8 }}>
-          <Table className="min-w-[560px]">
-            <TableHeader>
-              <TableRow>
-                <TableHead>时间</TableHead>
-                <TableHead>标的</TableHead>
-                <TableHead>动作</TableHead>
-                <TableHead>内容</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {!alerts.length ? (
-                <TableRow>
-                  <TableCell colSpan={4}>今日尚无盘中提醒。</TableCell>
-                </TableRow>
-              ) : (
-                alerts
-                  .slice()
-                  .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))
-                  .map((a) => (
-                    <TableRow key={a.id || `${a.at}-${a.code}-${a.text}`}>
-                      <TableCell className="code whitespace-nowrap">
-                        {String(a.at || "").replace("T", " ").slice(0, 16)}
-                      </TableCell>
-                      <TableCell>
-                        <div className="name">{a.name || a.code || "系统"}</div>
-                        {a.code ? <div className="code">{a.code}</div> : null}
-                      </TableCell>
-                      <TableCell>
-                        {a.action ? (
-                          <span className={`pill ${actionClass(a.action)}`}>{a.action}</span>
-                        ) : (
-                          a.kind || "—"
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="one-liner" style={{ maxWidth: "28rem" }}>
-                          {a.text}
-                        </div>
-                        <div className="code">
-                          {[a.judged_by, a.level].filter(Boolean).join(" · ")}
-                        </div>
+          <section className="daily-card-wide watch-alerts" style={{ marginTop: 14 }}>
+            <div className="daily-card-head">
+              <h2 className="font-display m-0 text-[1.05rem] font-semibold leading-tight">
+                最近盘中提醒
+              </h2>
+              <div className="flex items-center gap-3">
+                <label className="code flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showHistory}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setShowHistory(next);
+                      void load({ history: next });
+                    }}
+                  />
+                  含宇宙外
+                </label>
+                <span className="cap muted">
+                  {alerts.length} 条
+                  {!showHistory && (watch?.recent_alerts_filtered_out || 0) > 0
+                    ? ` · 已滤 ${watch?.recent_alerts_filtered_out}`
+                    : ""}
+                </span>
+              </div>
+            </div>
+            <div className="hold-panel dash-panel" style={{ marginTop: 8 }}>
+              <Table className="min-w-[560px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>时间</TableHead>
+                    <TableHead>标的</TableHead>
+                    <TableHead>动作</TableHead>
+                    <TableHead>内容</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {!alerts.length ? (
+                    <TableRow>
+                      <TableCell colSpan={4}>
+                        {showHistory
+                          ? "今日尚无盘中提醒。"
+                          : "今日尚无当前分析范围内的盘中提醒。"}
                       </TableCell>
                     </TableRow>
-                  ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
-      </section>
-      </>
+                  ) : (
+                    alerts
+                      .slice()
+                      .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))
+                      .map((a) => (
+                        <TableRow key={a.id || `${a.at}-${a.code}-${a.text}`}>
+                          <TableCell className="code whitespace-nowrap">
+                            {String(a.at || "").replace("T", " ").slice(0, 16)}
+                          </TableCell>
+                          <TableCell>
+                            <div className="name">{a.name || a.code || "系统"}</div>
+                            {a.code ? <div className="code">{a.code}</div> : null}
+                          </TableCell>
+                          <TableCell>
+                            {a.action ? (
+                              <span className={`pill ${actionClass(a.action)}`}>
+                                {a.action}
+                              </span>
+                            ) : (
+                              a.kind || "—"
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <div className="one-liner" style={{ maxWidth: "28rem" }}>
+                              {a.text}
+                            </div>
+                            <div className="code">
+                              {[a.judged_by, a.level].filter(Boolean).join(" · ")}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </section>
+        </>
       )}
     </>
   );
