@@ -1,6 +1,30 @@
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { api } from "@/api/client";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 type FollowItem = {
   code: string;
@@ -8,6 +32,13 @@ type FollowItem = {
   kind?: string;
   note?: string | null;
   updated_at?: string | null;
+};
+
+const KIND_LABEL: Record<string, string> = {
+  auto: "自动类型",
+  stock: "股票",
+  etf: "ETF",
+  fund: "基金",
 };
 
 export function FollowView() {
@@ -19,6 +50,7 @@ export function FollowView() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setError("");
@@ -61,11 +93,12 @@ export function FollowView() {
     }
   };
 
-  const remove = async (c: string) => {
-    if (!window.confirm(`取消关注 ${c}？`)) return;
+  const confirmRemove = async () => {
+    if (!pendingRemove) return;
     setBusy(true);
     try {
-      await api(`/api/follow/${encodeURIComponent(c)}`, { method: "DELETE" });
+      await api(`/api/follow/${encodeURIComponent(pendingRemove)}`, { method: "DELETE" });
+      setPendingRemove(null);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败");
@@ -86,83 +119,97 @@ export function FollowView() {
         <div className="head-meta">
           <span className="dot live" />
           <span>{status || "—"}</span>
-          <button type="button" className="ghost" onClick={() => void refresh()}>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
             刷新
-          </button>
+          </Button>
         </div>
       </header>
 
       <form className="follow-add" onSubmit={(e) => void add(e)}>
-        <input
+        <Input
           placeholder="代码，如 600519 或 513310.SH"
           value={code}
           onChange={(e) => setCode(e.target.value)}
           disabled={busy}
           required
+          className="min-w-[180px] flex-1"
         />
-        <input
+        <Input
           placeholder="名称（可选）"
           value={name}
           onChange={(e) => setName(e.target.value)}
           disabled={busy}
+          className="min-w-[140px] flex-1"
         />
-        <select value={kind} onChange={(e) => setKind(e.target.value)} disabled={busy}>
-          <option value="auto">自动类型</option>
-          <option value="stock">股票</option>
-          <option value="etf">ETF</option>
-          <option value="fund">基金</option>
-        </select>
-        <button type="submit" className="send" disabled={busy}>
-          <Plus size={16} /> 添加
-        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" disabled={busy} className="min-w-[110px]">
+              {KIND_LABEL[kind] || "类型"}
+              <ChevronDown className="opacity-60" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {Object.entries(KIND_LABEL).map(([k, label]) => (
+              <DropdownMenuItem key={k} onSelect={() => setKind(k)}>
+                {label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button type="submit" disabled={busy}>
+          <Plus /> 添加
+        </Button>
       </form>
       {error ? <div className="empty" style={{ color: "var(--bad)" }}>{error}</div> : null}
 
       <div className="hold-panel dash-panel">
-        <table className="hold-table dash-table">
-          <thead>
-            <tr>
-              <th>代码</th>
-              <th>名称</th>
-              <th>类型</th>
-              <th>更新</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table className="hold-table dash-table min-w-[640px]">
+          <TableHeader>
+            <TableRow>
+              <TableHead>代码</TableHead>
+              <TableHead>名称</TableHead>
+              <TableHead>类型</TableHead>
+              <TableHead>更新</TableHead>
+              <TableHead className="w-12" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {!items.length ? (
-              <tr>
-                <td colSpan={5}>暂无关注。添加后会出现在分析范围（与持仓合并）。</td>
-              </tr>
+              <TableRow>
+                <TableCell colSpan={5}>
+                  暂无关注。添加后会出现在分析范围（与持仓合并）。
+                </TableCell>
+              </TableRow>
             ) : (
               items.map((it) => (
-                <tr key={it.code}>
-                  <td>
+                <TableRow key={it.code}>
+                  <TableCell>
                     <div className="code">{it.code}</div>
-                  </td>
-                  <td>
+                  </TableCell>
+                  <TableCell>
                     <div className="name">{it.name || it.code}</div>
-                  </td>
-                  <td>{it.kind || "stock"}</td>
-                  <td className="code">
+                  </TableCell>
+                  <TableCell>{it.kind || "stock"}</TableCell>
+                  <TableCell className="code">
                     {String(it.updated_at || "").replace("T", " ").slice(0, 16)}
-                  </td>
-                  <td>
-                    <button
+                  </TableCell>
+                  <TableCell>
+                    <Button
                       type="button"
-                      className="ghost"
+                      variant="ghost"
+                      size="icon"
                       disabled={busy}
                       title="取消关注"
-                      onClick={() => void remove(it.code)}
+                      onClick={() => setPendingRemove(it.code)}
                     >
-                      <Trash2 size={14} />
-                    </button>
-                  </td>
-                </tr>
+                      <Trash2 />
+                    </Button>
+                  </TableCell>
+                </TableRow>
               ))
             )}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
 
       <div className="dash-meta" style={{ marginTop: 12 }}>
@@ -171,6 +218,25 @@ export function FollowView() {
       <p className="disclaimer" style={{ padding: "8px 4px" }}>
         研究信号，非投资建议；可能错误；盈亏自负；请优先纸面验证。
       </p>
+
+      <Dialog open={!!pendingRemove} onOpenChange={(o) => !o && setPendingRemove(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>取消关注</DialogTitle>
+            <DialogDescription>
+              确认取消关注 {pendingRemove}？不会改动持仓文件。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPendingRemove(null)}>
+              返回
+            </Button>
+            <Button variant="destructive" disabled={busy} onClick={() => void confirmRemove()}>
+              取消关注
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

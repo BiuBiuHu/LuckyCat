@@ -8,11 +8,20 @@ import { DailyView } from "@/views/DailyView";
 import { FollowView } from "@/views/FollowView";
 import { HoldingsView } from "@/views/HoldingsView";
 import { LoginView } from "@/views/LoginView";
+import { WatchView } from "@/views/WatchView";
 
 function readView(): AppView {
   try {
     const v = new URL(location.href).searchParams.get("view");
-    if (v === "chat" || v === "daily" || v === "holdings" || v === "follow") return v;
+    if (
+      v === "chat" ||
+      v === "daily" ||
+      v === "holdings" ||
+      v === "follow" ||
+      v === "watch"
+    ) {
+      return v;
+    }
   } catch {
     /* ignore */
   }
@@ -181,6 +190,8 @@ export default function App() {
     );
   } else if (view === "follow") {
     main = <FollowView />;
+  } else if (view === "watch") {
+    main = <WatchView onAsk={(q) => goChatWith(q, false)} />;
   } else if (view === "daily") {
     main = <DailyView runMode={runMode} />;
   }

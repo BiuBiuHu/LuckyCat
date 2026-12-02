@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 
-export type AppView = "holdings" | "follow" | "chat" | "daily";
+export type AppView = "holdings" | "follow" | "watch" | "chat" | "daily";
 
 type Props = {
   view: AppView;
@@ -16,6 +16,7 @@ type Props = {
 const NAV: { id: AppView; label: string }[] = [
   { id: "holdings", label: "持仓大盘" },
   { id: "follow", label: "关注" },
+  { id: "watch", label: "盯盘" },
   { id: "chat", label: "对话 · 控制台" },
   { id: "daily", label: "日更 · 告警" },
 ];

@@ -339,3 +339,24 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+
+/* T-54 watch + shadcn helpers */
+.follow-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  background: rgba(14, 107, 92, 0.12);
+  color: var(--accent);
+  vertical-align: middle;
+}
+.watch-tabs { margin-bottom: 4px; }
+.watch-status-stats .sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-weight: 500;
+}

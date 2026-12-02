@@ -1071,9 +1071,22 @@ def _run_locked(
     positions = load_positions()
     sectors = load_watchlist()
     signals = load_signals().get("signals") or {}
+    follow_codes: list[str] = []
+    try:
+        from .follow_symbols import load_follow_codes
+
+        follow_codes = load_follow_codes()
+    except Exception:  # noqa: BLE001
+        follow_codes = []
 
     codes = [str(p["code"]) for p in positions]
-    payload = quote_fetcher(list(dict.fromkeys(codes + [s["proxy"] for s in sectors])))
+    payload = quote_fetcher(
+        list(
+            dict.fromkeys(
+                codes + [s["proxy"] for s in sectors] + follow_codes
+            )
+        )
+    )
     quotes = payload.get("quotes") or {}
     for code, msg in (payload.get("errors") or {}).items():
         errors.append(f"报价 {code}: {msg}")
@@ -1190,6 +1203,7 @@ def _run_locked(
     state["last_summary"] = {
         "positions": len(position_rows),
         "sectors": len(sector_rows),
+        "follow": len(follow_codes),
         "new_triggers": new_triggers,
         "new_notes": new_notes,
         "llm_calls": llm_calls,
