@@ -402,8 +402,18 @@ body {
 .files-head-actions { display: flex; gap: 4px; align-items: center; }
 .file-list {
   margin-top: 12px; display: flex; flex-direction: column; gap: 2px;
-  overflow: auto; flex: 0 1 auto; max-height: 36%;
+  overflow: auto; flex: 1 1 auto; min-height: 96px; max-height: none;
   font-size: 0.82rem;
+}
+/* 打开预览时：文件树收窄，编辑器吃满剩余高度 */
+.files.preview-open .file-list {
+  flex: 0 1 28%;
+  max-height: 28%;
+  min-height: 72px;
+}
+.files.preview-open .preview {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .tree-node { display: flex; flex-direction: column; gap: 1px; }
 .tree-row {
@@ -440,10 +450,10 @@ body {
 .file-item .m { color: var(--muted); font-size: 0.75rem; margin-top: 4px; }
 .empty { color: var(--muted); font-size: 0.86rem; padding: 12px 4px; }
 .preview {
-  margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px;
-  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 220px;
+  margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px;
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
 }
-.preview.hidden { display: none; }
+.preview.hidden { display: none !important; }
 .preview-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; flex: 0 0 auto; }
 .preview-head strong {
   font-size: 0.82rem;
@@ -457,9 +467,8 @@ body {
   margin: 0;
   overflow: hidden;
   flex: 1 1 auto;
-  min-height: 180px;
-  display: flex;
-  flex-direction: column;
+  min-height: 0;
+  position: relative;
   background: #f7f8f6;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -467,7 +476,7 @@ body {
 #previewBody.hidden { display: none; }
 #previewEditor.hidden { display: none; }
 .preview-media {
-  margin-top: 8px; flex: 1 1 auto; min-height: 0; overflow: auto;
+  margin-top: 0; flex: 1 1 auto; min-height: 0; overflow: auto;
   background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px;
 }
 .preview-media.hidden { display: none; }
@@ -478,9 +487,10 @@ body {
   padding: 10px;
 }
 .files .CodeMirror {
-  flex: 1 1 auto;
-  height: 100% !important;
-  min-height: 180px;
+  position: absolute;
+  inset: 0;
+  height: auto !important;
+  width: auto !important;
   border: 0;
   border-radius: 10px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
@@ -490,7 +500,7 @@ body {
   color: var(--ink);
 }
 .files .CodeMirror-scroll {
-  min-height: 180px;
+  min-height: 0;
 }
 .files .CodeMirror-gutters {
   background: #eef1ed;

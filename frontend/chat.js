@@ -31,6 +31,11 @@
   let codePreview = null;
   let pendingImages = []; // [{name, data_url, mime}]
 
+  function setPreviewOpen(open) {
+    const side = document.getElementById("sidePanel");
+    if (side) side.classList.toggle("preview-open", !!open);
+  }
+
   function destroyCodePreview() {
     if (codePreview) {
       try {
@@ -46,6 +51,7 @@
       previewEditor.classList.remove("hidden");
       previewEditor.style.display = "";
     }
+    setPreviewOpen(false);
   }
 
   function modeForName(nameHint) {
@@ -55,12 +61,26 @@
     return "text/plain";
   }
 
+  function resizeCodePreview() {
+    if (!codePreview || !previewBody) return;
+    const h = previewBody.clientHeight || 0;
+    const w = previewBody.clientWidth || 0;
+    if (h < 40 || w < 40) return;
+    try {
+      codePreview.setSize(w, h);
+      codePreview.refresh();
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
   function showCodePreview(text, nameHint) {
     if (previewMedia) {
       previewMedia.classList.add("hidden");
       previewMedia.innerHTML = "";
     }
     preview.classList.remove("hidden");
+    setPreviewOpen(true);
     if (previewBody) previewBody.classList.remove("hidden");
     if (!previewEditor || typeof CodeMirror === "undefined") {
       if (previewBody) {
@@ -73,7 +93,7 @@
     if (codePreview) {
       codePreview.setOption("mode", mode);
       codePreview.setValue(text || "");
-      codePreview.refresh();
+      requestAnimationFrame(() => resizeCodePreview());
       return;
     }
     previewEditor.classList.remove("hidden");
@@ -86,18 +106,12 @@
       readOnly: true,
       cursorBlinkRate: -1,
       styleActiveLine: false,
-      viewportMargin: Infinity,
       theme: "default",
     });
-    codePreview.setSize("100%", "100%");
-    // fromTextArea hides textarea; keep instance
-    setTimeout(() => {
-      try {
-        codePreview.refresh();
-      } catch (_) {
-        /* ignore */
-      }
-    }, 30);
+    requestAnimationFrame(() => {
+      resizeCodePreview();
+      setTimeout(resizeCodePreview, 50);
+    });
   }
 
   function showPlainPreview(text, nameHint) {
@@ -107,6 +121,7 @@
   function showImagePreview(title, url) {
     destroyCodePreview();
     preview.classList.remove("hidden");
+    setPreviewOpen(true);
     previewTitle.textContent = title || "图片";
     if (previewBody) previewBody.classList.add("hidden");
     if (previewMedia) {
@@ -114,6 +129,10 @@
       previewMedia.innerHTML = `<img alt="${esc(title || "图片")}" src="${esc(url)}" style="max-width:100%;border-radius:8px" />`;
     }
   }
+
+  window.addEventListener("resize", () => {
+    if (preview && !preview.classList.contains("hidden")) resizeCodePreview();
+  });
 
   function renderAttachRow() {
     const row = document.getElementById("attachRow");
@@ -1062,6 +1081,7 @@
   document.getElementById("btnClosePreview").onclick = () => {
     preview.classList.add("hidden");
     destroyCodePreview();
+    setPreviewOpen(false);
     if (previewBody) previewBody.classList.remove("hidden");
     if (previewMedia) {
       previewMedia.classList.add("hidden");
