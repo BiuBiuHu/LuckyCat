@@ -791,8 +791,8 @@
       </div>
       <div class="stat">
         <div class="label">当日盈亏</div>
-        <div class="metric-row"><span class="metric-k">金额</span><span class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}</span></div>
         <div class="metric-row"><span class="metric-k">比例</span><span class="value ${tone(t.day_pnl_pct)}">${pct(t.day_pnl_pct)}</span></div>
+        <div class="metric-row"><span class="metric-k">金额</span><span class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}</span></div>
       </div>
       <div class="stat"><div class="label">门控</div><div class="value"><span class="pill gate-${esc(data.liquidity_gate || "")}">${esc(data.liquidity_gate || "—")}</span></div></div>`;
     const disc = document.getElementById("dashDisclaimer");
@@ -831,8 +831,8 @@
             <div class="pnl-stack">
               <div class="metric-row"><span class="metric-k">成本比例</span><span class="value ${tone(row.pnl_pct_vs_cost)}">${pct(row.pnl_pct_vs_cost)}</span></div>
               <div class="metric-row"><span class="metric-k">成本金额</span><span class="value ${tone(costAmt)}">${money(costAmt)}</span></div>
-              <div class="metric-row"><span class="metric-k">当日金额</span><span class="value ${tone(row.day_pnl)}">${money(row.day_pnl)}</span></div>
               <div class="metric-row"><span class="metric-k">当日比例</span><span class="value ${tone(row.day_pnl_pct)}">${pct(row.day_pnl_pct)}</span></div>
+              <div class="metric-row"><span class="metric-k">当日金额</span><span class="value ${tone(row.day_pnl)}">${money(row.day_pnl)}</span></div>
             </div>
           </td>
           <td>${row.weight_pct != null ? money(row.weight_pct) + "%" : "—"}</td>
