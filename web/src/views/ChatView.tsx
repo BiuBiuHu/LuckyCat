@@ -81,6 +81,7 @@ export function ChatView({
 
   const selectConversation = (cid: string) => {
     if (cid === conversationId) return;
+    onClearFileTabs();
     onConversationId(cid);
     localStorage.setItem("luckycat.conversation_id", cid);
   };

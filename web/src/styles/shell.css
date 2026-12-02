@@ -28,6 +28,17 @@
   height: 100%;
 }
 
+.shell-workspace-solo {
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-workspace-solo > .stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
 .shell-panel {
   min-width: 0;
   min-height: 0;

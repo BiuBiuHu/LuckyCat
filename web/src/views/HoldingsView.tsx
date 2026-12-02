@@ -1,31 +1,37 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/api/client";
+import { WhyPanel } from "@/features/holdings/WhyPanel";
 import type { DashboardData, HoldingRow } from "@/features/holdings/types";
 import { actionClass, money, pct, priceBandText, tone } from "@/lib/format";
 
 type Props = {
   runMode: string;
-  selectedIdx: number | null;
-  onSelectRow: (row: HoldingRow | null, idx: number | null) => void;
+  onAsk: (query: string) => void;
+  onVerify: (query: string) => void;
 };
 
-export function HoldingsView({ runMode, selectedIdx, onSelectRow }: Props) {
+export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [statusKind, setStatusKind] = useState<"live" | "busy" | "err">("busy");
   const [statusText, setStatusText] = useState("加载中…");
   const [busy, setBusy] = useState(false);
+  const [whyRow, setWhyRow] = useState<HoldingRow | null>(null);
 
   const load = useCallback(async () => {
     setStatusKind("busy");
     setStatusText("加载大盘…");
+    setLoadError("");
     try {
       const d = await api<DashboardData>("/api/dashboard");
       setData(d);
       setStatusKind("live");
       setStatusText(`已更新 · ${(d.rows || []).length} 只`);
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setLoadError(msg);
       setStatusKind("err");
-      setStatusText(e instanceof Error ? e.message : String(e));
+      setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
     }
   }, []);
 
@@ -40,8 +46,9 @@ export function HoldingsView({ runMode, selectedIdx, onSelectRow }: Props) {
       await api("/api/refresh", { method: "POST" });
       await load();
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
       setStatusKind("err");
-      setStatusText(e instanceof Error ? e.message : String(e));
+      setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
     }
   };
 
@@ -59,8 +66,9 @@ export function HoldingsView({ runMode, selectedIdx, onSelectRow }: Props) {
       setStatusKind("live");
       setStatusText("复盘完成");
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
       setStatusKind("err");
-      setStatusText(e instanceof Error ? e.message : String(e));
+      setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
     } finally {
       setBusy(false);
     }
@@ -75,11 +83,14 @@ export function HoldingsView({ runMode, selectedIdx, onSelectRow }: Props) {
       <header className="stage-head">
         <div>
           <h1>持仓大盘</h1>
-          <p className="hint">成本 · 现价 · 盈亏 · 仓位 · 今日买卖信号。点「为何」看判断依据。</p>
+          <p className="hint">成本 · 现价 · 盈亏 · 仓位 · 今日买卖信号。点「为何」看行内依据。</p>
         </div>
         <div className="head-meta">
           <span className={`dot ${statusKind}`} />
           <span>{statusText}</span>
+          <button type="button" className="ghost" onClick={() => void load()}>
+            重试
+          </button>
           <button type="button" className="ghost" onClick={() => void refreshQuotes()}>
             刷新行情
           </button>
@@ -147,7 +158,13 @@ export function HoldingsView({ runMode, selectedIdx, onSelectRow }: Props) {
           <tbody>
             {!rows.length ? (
               <tr>
-                <td colSpan={9}>暂无持仓。请检查 configs/portfolio.yaml。</td>
+                <td colSpan={9}>
+                  {loadError
+                    ? `大盘加载失败：${loadError}。可点「重试」。`
+                    : statusKind === "busy"
+                      ? "加载持仓中…"
+                      : "暂无持仓行（接口已通但 rows 为空）。请确认 ECS configs/portfolio.yaml 为真实仓，勿用 example 覆盖。"}
+                </td>
               </tr>
             ) : (
               rows.map((row, idx) => {
@@ -161,11 +178,12 @@ export function HoldingsView({ runMode, selectedIdx, onSelectRow }: Props) {
                       ? Number(row.last) * Number(row.shares) -
                         Number(row.cost) * Number(row.shares)
                       : null;
+                const active = whyRow?.code === row.code;
                 return (
                   <tr
                     key={row.code || idx}
                     data-idx={idx}
-                    className={selectedIdx === idx ? "row-active" : ""}
+                    className={active ? "row-active" : ""}
                   >
                     <td>
                       <div className="name">{row.name || ""}</div>
@@ -207,7 +225,7 @@ export function HoldingsView({ runMode, selectedIdx, onSelectRow }: Props) {
                       <button
                         type="button"
                         className="why-btn"
-                        onClick={() => onSelectRow(row, idx)}
+                        onClick={() => setWhyRow(active ? null : row)}
                       >
                         为何
                       </button>
@@ -219,6 +237,25 @@ export function HoldingsView({ runMode, selectedIdx, onSelectRow }: Props) {
           </tbody>
         </table>
       </div>
+
+      {whyRow ? (
+        <div className="why-drawer-backdrop" onClick={() => setWhyRow(null)}>
+          <div className="why-drawer-panel" onClick={(e) => e.stopPropagation()}>
+            <WhyPanel
+              row={whyRow}
+              onClose={() => setWhyRow(null)}
+              onAsk={(q) => {
+                setWhyRow(null);
+                onAsk(q);
+              }}
+              onVerify={(q) => {
+                setWhyRow(null);
+                onVerify(q);
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }

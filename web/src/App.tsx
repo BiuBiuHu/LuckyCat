@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/api/client";
-import { WhyPanel } from "@/features/holdings/WhyPanel";
-import type { HoldingRow } from "@/features/holdings/types";
 import { FilesIde } from "@/features/files/FilesIde";
 import type { OpenTab } from "@/features/files/types";
 import { Shell, type AppView } from "@/layouts/Shell";
@@ -29,8 +27,6 @@ export default function App() {
   const [filesRefreshKey, setFilesRefreshKey] = useState(0);
   const [clearTabsKey, setClearTabsKey] = useState(0);
   const [openRequest, setOpenRequest] = useState<OpenTab | null>(null);
-  const [whyRow, setWhyRow] = useState<HoldingRow | null>(null);
-  const [whyIdx, setWhyIdx] = useState<number | null>(null);
   const [pendingChat, setPendingChat] = useState<{
     q: string;
     verify?: boolean;
@@ -91,11 +87,8 @@ export default function App() {
   let main = (
     <HoldingsView
       runMode={runMode}
-      selectedIdx={whyIdx}
-      onSelectRow={(row, idx) => {
-        setWhyRow(row);
-        setWhyIdx(idx);
-      }}
+      onAsk={(q) => goChatWith(q, false)}
+      onVerify={(q) => goChatWith(q, true)}
     />
   );
   if (view === "chat") {
@@ -126,27 +119,12 @@ export default function App() {
         onOpenRequestHandled={onOpenRequestHandled}
         clearTabsKey={clearTabsKey}
       />
-    ) : view === "holdings" ? (
-      <WhyPanel
-        row={whyRow}
-        onAsk={(q) => goChatWith(q, false)}
-        onVerify={(q) => goChatWith(q, true)}
-      />
-    ) : (
-      <div style={{ padding: 14 }}>
-        <div className="empty">日更侧栏 · 详情见主区卡片</div>
-      </div>
-    );
+    ) : null;
 
   return (
     <Shell
       view={view}
-      onViewChange={(v) => {
-        setView(v);
-        if (v !== "holdings") {
-          /* keep why selection for return */
-        }
-      }}
+      onViewChange={setView}
       statusLines={statusLines}
       main={main}
       side={side}

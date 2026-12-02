@@ -82,8 +82,13 @@ mkdir -p docs/signals docs/portfolio internal/runs internal/conversations data
 chmod 755 '$REMOTE_DIR'
 chmod -R a+rX '$REMOTE_DIR/frontend' || true
 if [[ -f '$REMOTE_DIR/.env' ]]; then chmod 600 '$REMOTE_DIR/.env'; fi
+# 真实仓禁止用 example 覆盖；仅缺失时从 example 建占位并告警
 if [[ ! -f configs/portfolio.yaml ]]; then
+  echo "WARN: configs/portfolio.yaml missing — seeding placeholder from example (replace with real portfolio)"
   cp configs/portfolio.example.yaml configs/portfolio.yaml
+elif grep -q '贵州茅台\|宁德时代\|中线样例' configs/portfolio.yaml 2>/dev/null; then
+  echo "ERROR: configs/portfolio.yaml looks like example sample — refuse to keep running until replaced with real holdings"
+  exit 1
 fi
 export LUCKYCAT_HTTP_PORT='$HTTP_PORT'
 export LUCKYCAT_PORTFOLIO_FILE=./configs/portfolio.yaml

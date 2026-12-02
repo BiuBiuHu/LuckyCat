@@ -1,26 +1,15 @@
+import { X } from "lucide-react";
 import { actionClass, priceBandText } from "@/lib/format";
 import type { HoldingRow } from "./types";
 
 type Props = {
-  row: HoldingRow | null;
+  row: HoldingRow;
+  onClose?: () => void;
   onAsk: (query: string) => void;
   onVerify: (query: string) => void;
 };
 
-export function WhyPanel({ row, onAsk, onVerify }: Props) {
-  if (!row) {
-    return (
-      <div className="why-side">
-        <div className="files-head">
-          <h2>为什么这么判断</h2>
-        </div>
-        <div className="why-panel">
-          <div className="empty">点持仓行的「为何」查看 FACT、推理与失效条件。</div>
-        </div>
-      </div>
-    );
-  }
-
+export function WhyPanel({ row, onClose, onAsk, onVerify }: Props) {
   const sig = row.signal || {};
   const facts = (sig.evidence || []).filter((e) => e && e.type === "FACT");
   const inferences = (sig.evidence || []).filter((e) => e && e.type === "INFERENCE");
@@ -30,9 +19,14 @@ export function WhyPanel({ row, onAsk, onVerify }: Props) {
   const reasoning = [...inferences, ...other];
 
   return (
-    <div className="why-side">
-      <div className="files-head">
+    <div className="why-drawer" role="dialog" aria-label="为什么这么判断">
+      <div className="why-drawer-head">
         <h2>为什么这么判断</h2>
+        {onClose ? (
+          <button type="button" className="ghost why-drawer-close" onClick={onClose} title="关闭">
+            <X size={16} strokeWidth={2} />
+          </button>
+        ) : null}
       </div>
       <div className="why-panel">
         <div className="why-card">
