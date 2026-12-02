@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   CalendarDays,
   Eye,
-  GitPullRequest,
   LayoutDashboard,
   MessageSquare,
   PanelLeftClose,
@@ -10,6 +9,7 @@ import {
   Star,
 } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
+import { Github } from "@/components/icons/Github";
 import { Button } from "@/components/ui/button";
 
 export type AppView = "holdings" | "follow" | "watch" | "chat" | "daily";
@@ -124,8 +124,8 @@ export function Shell({
             title="GitHub · 点赞 / 提 PR"
             aria-label="在新标签打开 LuckyCat GitHub 仓库"
           >
-            <GitPullRequest size={16} strokeWidth={1.85} />
-            {!railCollapsed ? <span>GitHub</span> : null}
+            <Github size={16} />
+            {!railCollapsed ? <span>开源 · Star / PR</span> : null}
           </a>
           {onLogout ? (
             <button
