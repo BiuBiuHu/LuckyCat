@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/api/client";
+import { WhyPanel } from "@/features/holdings/WhyPanel";
+import type { HoldingRow } from "@/features/holdings/types";
 import { FilesIde } from "@/features/files/FilesIde";
 import type { OpenTab } from "@/features/files/types";
 import { Shell, type AppView } from "@/layouts/Shell";
@@ -27,6 +29,12 @@ export default function App() {
   const [filesRefreshKey, setFilesRefreshKey] = useState(0);
   const [clearTabsKey, setClearTabsKey] = useState(0);
   const [openRequest, setOpenRequest] = useState<OpenTab | null>(null);
+  const [whyRow, setWhyRow] = useState<HoldingRow | null>(null);
+  const [whyIdx, setWhyIdx] = useState<number | null>(null);
+  const [pendingChat, setPendingChat] = useState<{
+    q: string;
+    verify?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const url = new URL(location.href);
@@ -46,15 +54,24 @@ export default function App() {
       default_mode?: string;
       feishu_configured?: boolean;
       wechat_configured?: boolean;
+      release_window?: {
+        trading_day_count?: number;
+        target_trading_days?: number;
+        complete?: boolean;
+      };
     }>("/api/status")
       .then((s) => {
         setRunMode(s.default_mode || "dry_run");
+        const win = s.release_window || {};
+        const c = win.trading_day_count || 0;
+        const t = win.target_trading_days || 3;
         setStatusLines([
           `llm: ${s.llm_model || "—"}`,
           `mode: ${s.default_mode || "—"}`,
           `飞书 ${s.feishu_configured ? "已配置" : "未配置"} · 微信 ${
             s.wechat_configured ? "已配置" : "未配置"
           }`,
+          win.complete ? `观察窗口已完成 ${c}/${t}` : `观察窗口 ${c}/${t} 交易日`,
         ]);
       })
       .catch(() => setStatusLines(["API 未连通（开发时请起 FastAPI 或配代理）"]));
@@ -66,7 +83,21 @@ export default function App() {
   const onOpenFileTab = useCallback((tab: OpenTab) => setOpenRequest(tab), []);
   const onOpenRequestHandled = useCallback(() => setOpenRequest(null), []);
 
-  let main = <HoldingsView />;
+  const goChatWith = useCallback((q: string, verify = false) => {
+    setPendingChat({ q, verify });
+    setView("chat");
+  }, []);
+
+  let main = (
+    <HoldingsView
+      runMode={runMode}
+      selectedIdx={whyIdx}
+      onSelectRow={(row, idx) => {
+        setWhyRow(row);
+        setWhyIdx(idx);
+      }}
+    />
+  );
   if (view === "chat") {
     main = (
       <ChatView
@@ -78,10 +109,12 @@ export default function App() {
         onOpenFileTab={onOpenFileTab}
         onClearFileTabs={onClearFileTabs}
         onGoDaily={() => setView("daily")}
+        pendingChat={pendingChat}
+        onPendingChatHandled={() => setPendingChat(null)}
       />
     );
   } else if (view === "daily") {
-    main = <DailyView />;
+    main = <DailyView runMode={runMode} />;
   }
 
   const side =
@@ -94,20 +127,26 @@ export default function App() {
         clearTabsKey={clearTabsKey}
       />
     ) : view === "holdings" ? (
-      <div style={{ padding: 14 }}>
-        <h2 style={{ margin: "0 0 8px", fontSize: "0.95rem" }}>为什么这么判断</h2>
-        <div className="empty">点持仓行的「为何」查看 FACT、推理与失效条件。（M5）</div>
-      </div>
+      <WhyPanel
+        row={whyRow}
+        onAsk={(q) => goChatWith(q, false)}
+        onVerify={(q) => goChatWith(q, true)}
+      />
     ) : (
       <div style={{ padding: 14 }}>
-        <div className="empty">日更侧栏占位</div>
+        <div className="empty">日更侧栏 · 详情见主区卡片</div>
       </div>
     );
 
   return (
     <Shell
       view={view}
-      onViewChange={setView}
+      onViewChange={(v) => {
+        setView(v);
+        if (v !== "holdings") {
+          /* keep why selection for return */
+        }
+      }}
       statusLines={statusLines}
       main={main}
       side={side}

@@ -1,0 +1,56 @@
+export type Evidence = {
+  type?: string;
+  text?: string;
+  source?: string;
+};
+
+export type Signal = {
+  action?: string;
+  confidence?: string;
+  liquidity_gate?: string;
+  one_liner?: string;
+  price_band?: { low?: number | null; high?: number | null };
+  take_profit?: number | null;
+  stop_loss?: number | null;
+  sizing?: string;
+  evidence?: Evidence[];
+  invalid_if?: string[];
+  exit_rules?: string[];
+  add_rules?: string[];
+  entry_rules?: string[];
+  disclaimer?: string;
+};
+
+export type HoldingRow = {
+  code?: string;
+  name?: string;
+  cost?: number | null;
+  last?: number | null;
+  shares?: number | null;
+  weight_pct?: number | null;
+  max_weight_pct?: number | null;
+  pnl_vs_cost?: number | null;
+  pnl_pct_vs_cost?: number | null;
+  day_pnl?: number | null;
+  day_pnl_pct?: number | null;
+  is_etf?: boolean;
+  signal?: Signal;
+};
+
+export type DashboardData = {
+  as_of?: string;
+  signals_as_of?: string;
+  fetched_at?: string;
+  liquidity_gate?: string;
+  disclaimer?: string;
+  board_counts?: { sell?: number; add?: number; hold?: number };
+  totals?: {
+    market_value?: number | null;
+    cost_value?: number | null;
+    pnl_vs_cost?: number | null;
+    pnl_vs_cost_pct?: number | null;
+    day_pnl?: number | null;
+    day_pnl_pct?: number | null;
+  };
+  rows?: HoldingRow[];
+};

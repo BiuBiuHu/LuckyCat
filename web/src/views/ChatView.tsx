@@ -17,6 +17,8 @@ type Props = {
   onOpenFileTab: (tab: OpenTab) => void;
   onClearFileTabs: () => void;
   onGoDaily?: () => void;
+  pendingChat?: { q: string; verify?: boolean } | null;
+  onPendingChatHandled?: () => void;
 };
 
 export function ChatView({
@@ -28,6 +30,8 @@ export function ChatView({
   onOpenFileTab,
   onClearFileTabs,
   onGoDaily,
+  pendingChat = null,
+  onPendingChatHandled,
 }: Props) {
   const [draft, setDraft] = useState("");
   const { conversations, refresh: refreshSessions } = useConversations(filesRefreshKey);
@@ -60,6 +64,15 @@ export function ChatView({
   useEffect(() => {
     void refreshSessions();
   }, [conversationId, refreshSessions]);
+
+  useEffect(() => {
+    if (!pendingChat?.q || chat.busy) return;
+    const { q, verify } = pendingChat;
+    onPendingChatHandled?.();
+    void chat.sendMessage(q, { verify: !!verify });
+    // only react to new pendingChat payloads
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingChat]);
 
   const selectConversation = (cid: string) => {
     if (cid === conversationId) return;

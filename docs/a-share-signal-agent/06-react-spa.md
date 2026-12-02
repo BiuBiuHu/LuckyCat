@@ -148,7 +148,7 @@ location / { try_files $uri $uri/ /index.html; }
 | M2 | 本方案文档 | **完成** | 本文件 |
 | M3 | Vite/React 脚手架 | **完成** | `web/` 可 `npm run build`；代理 `/api`；Shell 三视图 + FilesIde（react-complex-tree + Monaco） |
 | M4 | 迁对话+文件 IDE | **完成**（`web/`） | Chat 三栏 + `/api/chat/stream` SSE + FilesIde（树 Tab / 多文件 Tab / Monaco）对齐 M1 |
-| M5 | 迁持仓 / 日更 | 待办 | 功能与现网 parity |
+| M5 | 迁持仓 / 日更 | **完成**（`web/`） | 持仓大盘+为何侧栏；日更 alerts/ledger/window/md；跑复盘/日更 |
 | M6 | nginx 切 `web/dist` | 待办 | 公网默认 SPA；`frontend/` 归档 |
 
 安全与产品红线全程不变。每完成一里程碑向 T-51 回报。
