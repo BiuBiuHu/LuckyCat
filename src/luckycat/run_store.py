@@ -14,6 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
+from .db.config import write_files_enabled
+from .db import repos as db_repos
+from .db.safe import db_read, db_write
 
 TZ = timezone(timedelta(hours=8))
 _lock = threading.Lock()
@@ -101,10 +104,11 @@ class RunRecorder:
     ) -> None:
         self.run_id = new_run_id()
         self.dir = runs_root() / self.run_id
-        self.dir.mkdir(parents=True, exist_ok=True)
-        (self.dir / "nodes").mkdir(exist_ok=True)
-        (self.dir / "llm").mkdir(exist_ok=True)
         self.steps_path = self.dir / "steps.ndjson"
+        if write_files_enabled():
+            self.dir.mkdir(parents=True, exist_ok=True)
+            (self.dir / "nodes").mkdir(exist_ok=True)
+            (self.dir / "llm").mkdir(exist_ok=True)
         self._llm_seq = 0
         self._llm_buf: dict[int, dict[str, Any]] = {}
         self._started = time.monotonic()
@@ -129,8 +133,11 @@ class RunRecorder:
         self._flush_meta()
 
     def _flush_meta(self) -> None:
-        with _lock:
-            _write_json(self.dir / "meta.json", self.meta)
+        if write_files_enabled():
+            with _lock:
+                _write_json(self.dir / "meta.json", self.meta)
+        meta = dict(self.meta)
+        db_write(lambda s: db_repos.upsert_run_meta(s, meta))
 
     def update_meta(self, **kwargs: Any) -> None:
         self.meta.update(kwargs)
@@ -144,8 +151,11 @@ class RunRecorder:
             "kind": "step",
             **{k: v for k, v in evt.items() if k != "kind"},
         }
-        with _lock:
-            _append_ndjson(self.steps_path, row)
+        if write_files_enabled():
+            with _lock:
+                _append_ndjson(self.steps_path, row)
+        run_id = self.run_id
+        db_write(lambda s: db_repos.append_run_step(s, run_id, row))
         return row
 
     def emit_llm_delta(self, evt: dict[str, Any]) -> dict[str, Any]:
@@ -184,13 +194,21 @@ class RunRecorder:
                 buf["elapsed_ms"] = evt.get("elapsed_ms")
             if evt.get("usage"):
                 buf["usage"] = evt.get("usage")
-            with _lock:
-                _write_json(self.dir / "llm" / f"{seq:03d}.json", buf)
+            if write_files_enabled():
+                with _lock:
+                    _write_json(self.dir / "llm" / f"{seq:03d}.json", buf)
+            run_id = self.run_id
+            snap = dict(buf)
+            db_write(lambda s: db_repos.upsert_run_llm(s, run_id, snap))
         elif typ == "error":
             buf["error"] = evt.get("error") or text
             buf["finished_at"] = _ts()
-            with _lock:
-                _write_json(self.dir / "llm" / f"{seq:03d}.json", buf)
+            if write_files_enabled():
+                with _lock:
+                    _write_json(self.dir / "llm" / f"{seq:03d}.json", buf)
+            run_id = self.run_id
+            snap = dict(buf)
+            db_write(lambda s: db_repos.upsert_run_llm(s, run_id, snap))
 
         row = {
             "ts": _ts(),
@@ -200,19 +218,20 @@ class RunRecorder:
             **{k: v for k, v in evt.items() if k not in ("system_prompt", "user_prompt")},
         }
         # 增量也记入 steps 流，便于回放；prompt 全文只在 llm/*.json
-        with _lock:
-            _append_ndjson(
-                self.steps_path,
-                {
-                    "ts": row["ts"],
-                    "run_id": self.run_id,
-                    "kind": "llm",
-                    "seq": seq,
-                    "type": typ,
-                    "step": evt.get("step"),
-                    "text": text,
-                },
-            )
+        step_row = {
+            "ts": row["ts"],
+            "run_id": self.run_id,
+            "kind": "llm",
+            "seq": seq,
+            "type": typ,
+            "step": evt.get("step"),
+            "text": text,
+        }
+        if write_files_enabled():
+            with _lock:
+                _append_ndjson(self.steps_path, step_row)
+        run_id = self.run_id
+        db_write(lambda s: db_repos.append_run_step(s, run_id, step_row))
         return row
 
     def begin_llm_call(
@@ -239,14 +258,22 @@ class RunRecorder:
             "elapsed_ms": None,
             "usage": {},
         }
-        with _lock:
-            _write_json(self.dir / "llm" / f"{seq:03d}.json", self._llm_buf[seq])
+        if write_files_enabled():
+            with _lock:
+                _write_json(self.dir / "llm" / f"{seq:03d}.json", self._llm_buf[seq])
+        run_id = self.run_id
+        snap = dict(self._llm_buf[seq])
+        db_write(lambda s: db_repos.upsert_run_llm(s, run_id, snap))
         return seq
 
     def save_node_snapshot(self, code: str, snapshot: dict[str, Any]) -> None:
         safe = (code or "unknown").replace(".", "_").replace("/", "_")
-        with _lock:
-            _write_json(self.dir / "nodes" / f"{safe}.json", snapshot)
+        if write_files_enabled():
+            with _lock:
+                _write_json(self.dir / "nodes" / f"{safe}.json", snapshot)
+        run_id = self.run_id
+        snap = dict(snapshot)
+        db_write(lambda s: db_repos.upsert_run_node(s, run_id, safe, snap))
 
     def link_artifact(self, key: str, rel_path: str) -> None:
         arts = dict(self.meta.get("artifacts") or {})
@@ -279,32 +306,39 @@ class RunRecorder:
 
 
 def purge_old_runs(*, days: int | None = None) -> dict[str, Any]:
-    """删除超过保留天数的 run 目录。默认 LUCKYCAT_RUN_RETENTION_DAYS=30。"""
+    """删除超过保留天数的 run（文件 + SQL）。默认 LUCKYCAT_RUN_RETENTION_DAYS=30。"""
     keep = days if days is not None else retention_days()
-    root = runs_root()
-    cutoff = _now() - timedelta(days=keep)
     removed: list[str] = []
-    for p in root.iterdir():
-        if not p.is_dir() or p.name.startswith("."):
-            continue
-        meta_path = p / "meta.json"
-        try:
-            if meta_path.exists():
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                started = meta.get("started_at") or ""
-                # 2026-12-02T11:00:00+0800
-                dt = datetime.strptime(started[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=TZ)
-            else:
+
+    def _db_purge(session: Any) -> None:
+        removed.extend(db_repos.purge_runs_older_than(session, days=keep))
+
+    db_write(_db_purge)
+
+    root = runs_root()
+    if root.exists():
+        cutoff = _now() - timedelta(days=keep)
+        for p in root.iterdir():
+            if not p.is_dir() or p.name.startswith("."):
+                continue
+            meta_path = p / "meta.json"
+            try:
+                if meta_path.exists():
+                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    started = meta.get("started_at") or ""
+                    dt = datetime.strptime(started[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=TZ)
+                else:
+                    dt = datetime.fromtimestamp(p.stat().st_mtime, TZ)
+            except Exception:  # noqa: BLE001
                 dt = datetime.fromtimestamp(p.stat().st_mtime, TZ)
-        except Exception:  # noqa: BLE001
-            dt = datetime.fromtimestamp(p.stat().st_mtime, TZ)
-        if dt < cutoff:
-            shutil.rmtree(p, ignore_errors=True)
-            removed.append(p.name)
+            if dt < cutoff:
+                shutil.rmtree(p, ignore_errors=True)
+                if p.name not in removed:
+                    removed.append(p.name)
     return {"retention_days": keep, "removed": removed, "removed_count": len(removed)}
 
 
-def list_runs(
+def _list_runs_files(
     *,
     limit: int = 50,
     conversation_id: str | None = None,
@@ -312,6 +346,8 @@ def list_runs(
 ) -> list[dict[str, Any]]:
     root = runs_root()
     items: list[dict[str, Any]] = []
+    if not root.exists():
+        return items
     for p in sorted(root.iterdir(), key=lambda x: x.name, reverse=True):
         if not p.is_dir() or p.name.startswith("."):
             continue
@@ -332,7 +368,24 @@ def list_runs(
     return items
 
 
-def load_run(run_id: str) -> dict[str, Any]:
+def list_runs(
+    *,
+    limit: int = 50,
+    conversation_id: str | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    db_items = db_read(
+        lambda s: db_repos.list_run_metas(
+            s, limit=limit, conversation_id=conversation_id, status=status
+        ),
+        default=None,
+    )
+    if db_items is not None and len(db_items) > 0:
+        return db_items
+    return _list_runs_files(limit=limit, conversation_id=conversation_id, status=status)
+
+
+def _load_run_files(run_id: str) -> dict[str, Any]:
     if "/" in run_id or "\\" in run_id or ".." in run_id:
         raise FileNotFoundError(run_id)
     d = runs_root() / run_id
@@ -370,6 +423,15 @@ def load_run(run_id: str) -> dict[str, Any]:
     return {"meta": meta, "steps": steps, "nodes": nodes, "llm": llm}
 
 
+def load_run(run_id: str) -> dict[str, Any]:
+    if "/" in run_id or "\\" in run_id or ".." in run_id:
+        raise FileNotFoundError(run_id)
+    bundle = db_read(lambda s: db_repos.load_run_bundle(s, run_id), default=None)
+    if bundle is not None:
+        return bundle
+    return _load_run_files(run_id)
+
+
 # —— 对话消息历史 ——
 
 
@@ -381,19 +443,33 @@ def append_message(
     run_id: str | None = None,
     extra: dict[str, Any] | None = None,
 ) -> None:
-    d = paths.INTERNAL / "conversations" / conversation_id
-    d.mkdir(parents=True, exist_ok=True)
+    ts = _ts()
     row = {
-        "ts": _ts(),
+        "ts": ts,
         "role": role,
         "content": content,
         "run_id": run_id,
         **(extra or {}),
     }
-    _append_ndjson(d / "messages.ndjson", row)
+    if write_files_enabled():
+        d = paths.INTERNAL / "conversations" / conversation_id
+        d.mkdir(parents=True, exist_ok=True)
+        _append_ndjson(d / "messages.ndjson", row)
+    extra_payload = dict(extra or {})
+    db_write(
+        lambda s: db_repos.append_message_row(
+            s,
+            conversation_id,
+            role=role,
+            content=content,
+            run_id=run_id,
+            ts=ts,
+            extra=extra_payload,
+        )
+    )
 
 
-def list_messages(conversation_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+def _list_messages_files(conversation_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
     path = paths.INTERNAL / "conversations" / conversation_id / "messages.ndjson"
     if not path.is_file():
         return []
@@ -411,19 +487,32 @@ def list_messages(conversation_id: str, *, limit: int = 200) -> list[dict[str, A
     return rows
 
 
+def list_messages(conversation_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+    db_rows = db_read(
+        lambda s: db_repos.list_message_rows(s, conversation_id, limit=limit),
+        default=None,
+    )
+    if db_rows is not None and len(db_rows) > 0:
+        return db_rows
+    return _list_messages_files(conversation_id, limit=limit)
+
+
 def link_run_to_conversation(conversation_id: str, run_id: str) -> None:
-    meta_path = paths.INTERNAL / "conversations" / conversation_id / "meta.json"
-    meta: dict[str, Any] = {}
-    if meta_path.exists():
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8")) or {}
-        except Exception:  # noqa: BLE001
-            meta = {}
-    ids = list(meta.get("run_ids") or [])
-    if run_id not in ids:
-        ids.append(run_id)
-    meta["conversation_id"] = conversation_id
-    meta["run_ids"] = ids[-100:]
-    meta["updated_at"] = _ts()
-    meta["latest_run_id"] = run_id
-    _write_json(meta_path, meta)
+    ts = _ts()
+    if write_files_enabled():
+        meta_path = paths.INTERNAL / "conversations" / conversation_id / "meta.json"
+        meta: dict[str, Any] = {}
+        if meta_path.exists():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8")) or {}
+            except Exception:  # noqa: BLE001
+                meta = {}
+        ids = list(meta.get("run_ids") or [])
+        if run_id not in ids:
+            ids.append(run_id)
+        meta["conversation_id"] = conversation_id
+        meta["run_ids"] = ids[-100:]
+        meta["updated_at"] = ts
+        meta["latest_run_id"] = run_id
+        _write_json(meta_path, meta)
+    db_write(lambda s: db_repos.link_run_conversation(s, conversation_id, run_id, ts=ts))

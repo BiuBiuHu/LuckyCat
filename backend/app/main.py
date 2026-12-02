@@ -200,6 +200,17 @@ def api_status() -> dict[str, Any]:
         st["feishu_configured"] = False
         st["wechat_configured"] = False
         st["release_window_error"] = str(e)
+    try:
+        from luckycat.db.config import database_url, db_enabled, dual_write_enabled
+        from luckycat.db.engine import db_ping
+
+        st["db_enabled"] = db_enabled()
+        st["db_configured"] = bool(database_url())
+        st["db_dual_write"] = dual_write_enabled()
+        st["db"] = db_ping()
+    except Exception as e:  # noqa: BLE001
+        st["db_enabled"] = False
+        st["db_error"] = str(e)
     return st
 
 

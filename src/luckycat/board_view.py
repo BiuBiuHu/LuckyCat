@@ -17,13 +17,23 @@ def _today() -> str:
     return datetime.now(TZ).strftime("%Y-%m-%d")
 
 
-def list_board_dates() -> list[str]:
+def _list_board_dates_files() -> list[str]:
     if not paths.PORTFOLIO_BOARDS.exists():
         return []
-    dates = sorted(
+    return sorted(
         p.stem for p in paths.PORTFOLIO_BOARDS.glob("*.md") if p.stem[:4].isdigit()
     )
-    return dates
+
+
+def list_board_dates() -> list[str]:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    db_dates = db_read(lambda s: db_repos.list_digest_as_ofs(s), default=None)
+    file_dates = _list_board_dates_files()
+    if db_dates:
+        return sorted(set(db_dates) | set(file_dates))
+    return file_dates
 
 
 def list_signal_files(as_of: str | None = None) -> list[Path]:
@@ -45,10 +55,14 @@ def list_signal_files(as_of: str | None = None) -> list[Path]:
 
 
 def latest_as_of() -> str:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    db_latest = db_read(lambda s: db_repos.latest_signal_as_of(s), default=None)
     dates = list_board_dates()
-    if dates:
-        return dates[-1]
-    # fallback: newest signal date
+    candidates = [x for x in (db_latest, dates[-1] if dates else None) if x]
+    if candidates:
+        return max(candidates)
     newest: str | None = None
     for p in list_signal_files():
         if newest is None or p.stem > newest:
@@ -56,8 +70,7 @@ def latest_as_of() -> str:
     return newest or _today()
 
 
-def load_signals(as_of: str | None = None) -> dict[str, Any]:
-    as_of = as_of or latest_as_of()
+def _load_signals_files(as_of: str) -> dict[str, Any]:
     cards: dict[str, Any] = {}
     for p in list_signal_files(as_of):
         try:
@@ -67,6 +80,17 @@ def load_signals(as_of: str | None = None) -> dict[str, Any]:
         code = card.get("code") or p.parent.name.replace("_", ".")
         cards[code] = card
     return {"as_of": as_of, "signals": cards}
+
+
+def load_signals(as_of: str | None = None) -> dict[str, Any]:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    as_of = as_of or latest_as_of()
+    packed = db_read(lambda s: db_repos.load_signals_as_of(s, as_of), default=None)
+    if packed is not None and packed.get("signals"):
+        return packed
+    return _load_signals_files(as_of)
 
 
 def _bucket_action(action: str | None, gate: str | None) -> str:
@@ -285,9 +309,13 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
 
 
 def previous_as_of(as_of: str) -> str | None:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
     dates = list_board_dates()
-    # also include signal-only dates
     sig_dates = set()
+    db_sig_dates = db_read(lambda s: db_repos.list_signal_as_ofs(s), default=None) or []
+    sig_dates.update(db_sig_dates)
     if paths.SIGNALS.exists():
         for d in paths.SIGNALS.iterdir():
             if d.is_dir():

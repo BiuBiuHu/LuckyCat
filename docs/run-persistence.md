@@ -42,7 +42,12 @@ internal/conversations/{conversation_id}/
 
 - 默认保留 **30 天**
 - 环境变量：`LUCKYCAT_RUN_RETENTION_DAYS`（整数，最小 1）
-- 每次 run 结束时惰性清理过期目录（`run_store.purge_old_runs`）
+- 每次 run 结束时惰性清理过期目录与 Postgres 行（`run_store.purge_old_runs` / `scripts/purge_old_runs_sql.py`）
+
+## Postgres
+
+见 `docs/a-share-signal-agent/05-postgres-persist.md`（仓库内同步说明）与 Project store 同名文档。  
+连接串：`LUCKYCAT_DATABASE_URL` 或 `DATABASE_URL`；过渡期默认双写文件，读优先库。
 
 ## 部署注意
 

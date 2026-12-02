@@ -94,20 +94,30 @@ def write_alerts(result: dict[str, Any]) -> dict[str, Any]:
         "disclaimer": "研究信号变化提示，非投资建议。",
     }
 
-    out = alerts_dir() / f"{as_of}.json"
-    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    from .db.config import write_files_enabled
+    from .db import repos as db_repos
+    from .db.safe import db_write
 
+    out = alerts_dir() / f"{as_of}.json"
     latest_md = alerts_dir() / "latest.md"
-    md = [f"# 动作变化提示 {as_of}", "", f"> 门控：{payload['liquidity_gate']}", ""]
+    md_lines = [f"# 动作变化提示 {as_of}", "", f"> 门控：{payload['liquidity_gate']}", ""]
     if changes:
-        md.append("## 需关注（相对昨日）")
+        md_lines.append("## 需关注（相对昨日）")
         for c in changes:
-            md.append(f"- {c['text']}")
+            md_lines.append(f"- {c['text']}")
     else:
-        md.append("## 今日无卖出/加仓类动作变化")
+        md_lines.append("## 今日无卖出/加仓类动作变化")
         for line in lines[:8]:
-            md.append(f"- {line}")
-    latest_md.write_text("\n".join(md) + "\n", encoding="utf-8")
+            md_lines.append(f"- {line}")
+    md_text = "\n".join(md_lines) + "\n"
+
+    if write_files_enabled():
+        out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        latest_md.write_text(md_text, encoding="utf-8")
+
+    db_write(
+        lambda s: db_repos.upsert_alert(s, as_of=as_of, payload=payload, latest_md=md_text)
+    )
 
     return {
         "as_of": as_of,
@@ -119,7 +129,7 @@ def write_alerts(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_alerts(as_of: str) -> dict[str, Any] | None:
+def _load_alerts_files(as_of: str) -> dict[str, Any] | None:
     p = alerts_dir() / f"{as_of}.json"
     if not p.exists():
         return None
@@ -127,3 +137,13 @@ def load_alerts(as_of: str) -> dict[str, Any] | None:
         return json.loads(p.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
         return None
+
+
+def load_alerts(as_of: str) -> dict[str, Any] | None:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    row = db_read(lambda s: db_repos.load_alert_row(s, as_of), default=None)
+    if row is not None:
+        return row
+    return _load_alerts_files(as_of)

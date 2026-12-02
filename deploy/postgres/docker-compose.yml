@@ -1,0 +1,26 @@
+# 本地 / ECS 可选：独立 Postgres 容器
+# 用法：
+#   cd deploy/postgres
+#   export POSTGRES_PASSWORD='…'   # 勿提交
+#   docker compose up -d
+services:
+  luckycat-db:
+    image: postgres:16-alpine
+    container_name: luckycat-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: luckycat
+      POSTGRES_USER: luckycat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - luckycat_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U luckycat -d luckycat"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  luckycat_pgdata:
