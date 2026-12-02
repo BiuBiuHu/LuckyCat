@@ -806,7 +806,7 @@
           <td><div class="name">${esc(row.name || "")}</div><div class="code">${esc(row.code || "")}</div></td>
           <td>${money(row.cost, dig)}</td>
           <td>${money(row.last, dig)}</td>
-          <td class="${tone(row.pnl_pct_vs_cost)}">相对成本 ${pct(row.pnl_pct_vs_cost)}<div class="code">当日 ${money(row.day_pnl)} · ${pct(row.day_pnl_pct)}</div></td>
+          <td class="${tone(row.pnl_pct_vs_cost)}"><div>成本 ${pct(row.pnl_pct_vs_cost)}</div><div class="code">当日 ${money(row.day_pnl)}（${pct(row.day_pnl_pct)}）</div></td>
           <td>${row.weight_pct != null ? money(row.weight_pct) + "%" : "—"}</td>
           <td><span class="pill ${actionClass(action)}">${esc(action)}</span>
             <div class="one-liner">${esc(sig.one_liner || "")}</div></td>
@@ -833,10 +833,18 @@
     const filesHead = document.getElementById("sideHeadFiles");
     const fileListEl = document.getElementById("fileList");
     const isChat = view === "chat";
-    if (whyHead) whyHead.classList.toggle("hidden", isChat);
-    if (whyPanel) whyPanel.classList.toggle("hidden", isChat);
+    const isHoldings = view === "holdings";
+    if (whyHead) whyHead.classList.toggle("hidden", !isHoldings);
+    if (whyPanel) whyPanel.classList.toggle("hidden", !isHoldings);
     if (filesHead) filesHead.classList.toggle("hidden", !isChat);
     if (fileListEl) fileListEl.classList.toggle("hidden", !isChat);
+    if (!isHoldings && whyPanel) {
+      // 切走大盘时收起，避免盖住日更侧栏
+      const empty = whyPanel.querySelector(".empty");
+      if (!empty) {
+        whyPanel.innerHTML = `<div class="empty">点持仓行的「为何」查看 FACT、推理与失效条件。</div>`;
+      }
+    }
   }
 
   function showView(view) {
@@ -879,11 +887,17 @@
           alertPill.textContent = notify ? `${n} 条需关注` : "无卖/加仓变化";
           alertPill.className = "pill " + (notify ? "warn" : "ok");
           const lines = (a.lines || []).join("\n") || "—";
-          alertBox.textContent =
-            `as_of ${a.as_of || alerts.as_of}\n门控 ${a.liquidity_gate || "—"}\n` +
-            `推送标记 ${notify ? "是" : "否"}\n\n${lines}`;
+          const md =
+            `as_of ${a.as_of || alerts.as_of}\n\n门控 **${a.liquidity_gate || "—"}** · 推送 ${
+              notify ? "是" : "否"
+            }\n\n${lines}`;
+          alertBox.className = "mono md-body";
+          alertBox.innerHTML = renderMarkdown(md);
         }
-        alertMd.textContent = alerts.latest_md || "";
+        if (alertMd) {
+          alertMd.className = "daily-md md-body";
+          alertMd.innerHTML = renderMarkdown(alerts.latest_md || "");
+        }
 
         const L = ledger.ledger;
         if (!L) {
@@ -895,11 +909,20 @@
           ledgerPill.textContent = `${rows.length} 行`;
           ledgerPill.className = "pill ok";
           const summary = rows
-            .map((r) => `${r.name || r.code}: ${r.action || "—"} · 浮盈亏 ${r.pnl_pct ?? "—"}%`)
+            .map((r) => {
+              const pnl =
+                r.pnl_pct != null && !Number.isNaN(Number(r.pnl_pct))
+                  ? Number(r.pnl_pct).toFixed(2)
+                  : "—";
+              return `- ${r.name || r.code}: ${r.action || "—"} · 浮盈亏 ${pnl}%`;
+            })
             .join("\n");
-          ledgerBox.textContent =
-            `as_of ${L.as_of || ledger.as_of}\n门控 ${L.liquidity_gate || "—"}\n模式 ${L.mode || "—"}\n\n` +
-            (summary || "（空）");
+          ledgerBox.className = "mono md-body";
+          ledgerBox.innerHTML = renderMarkdown(
+            `as_of ${L.as_of || ledger.as_of}\n\n门控 **${L.liquidity_gate || "—"}** · 模式 ${
+              L.mode || "—"
+            }\n\n${summary || "（空）"}`
+          );
         }
 
         const st = (windowRes && windowRes.state) || {};
@@ -910,7 +933,11 @@
           windowPill.className = "pill " + (st.complete ? "ok" : "warn");
         }
         if (windowBox) {
-          windowBox.textContent = windowRes.readme || JSON.stringify(st.days || [], null, 2) || "尚无观察记录";
+          windowBox.className = "mono md-body";
+          windowBox.innerHTML = renderMarkdown(
+            windowRes.readme ||
+              (st.days ? "```\n" + JSON.stringify(st.days, null, 2) + "\n```" : "尚无观察记录")
+          );
         }
       })
       .catch((e) => {

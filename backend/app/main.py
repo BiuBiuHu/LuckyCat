@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -736,6 +737,7 @@ async def api_chat_stream(body: ChatBody):
             step_queue=step_queue,
             manage_lock=False,
         )
+        last_ping = time.monotonic()
         try:
             while True:
                 if task.done() and out_q.empty():
@@ -745,11 +747,16 @@ async def api_chat_stream(body: ChatBody):
                 try:
                     item = await asyncio.wait_for(out_q.get(), timeout=0.2)
                 except asyncio.TimeoutError:
+                    # 保活注释，避免 Cloudflare/Nginx 空闲断流（约 100s）
+                    if time.monotonic() - last_ping >= 15:
+                        yield ": keepalive\n\n"
+                        last_ping = time.monotonic()
                     continue
                 if item is None:
                     break
                 ev_name, payload = item
                 yield sse(ev_name, payload)
+                last_ping = time.monotonic()
                 await _broadcast(
                     {
                         "type": "chat_llm" if ev_name == "llm" else "chat_step",

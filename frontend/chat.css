@@ -336,8 +336,14 @@ textarea {
   .shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; height: auto; min-height: 100vh; }
   .rail { flex-direction: row; flex-wrap: wrap; align-items: center; }
   .rail-nav { flex-direction: row; flex-wrap: wrap; }
-  .rail-foot { margin-top: 0; width: 100%; }
-  .files { border-left: 0; border-top: 1px solid var(--line); max-height: 40vh; }
+  .rail-foot { margin-top: 0; width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+  .files { border-left: 0; border-top: 1px solid var(--line); max-height: 42vh; }
+  .hold-panel, .dash-panel { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .hold-table, .dash-table { min-width: 640px; }
+  .why-btn { white-space: nowrap; padding: 6px 8px; }
+  .dash-table .one-liner { max-width: 8rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .stage-head { flex-direction: column; align-items: stretch; }
+  .head-meta .send { width: 100%; }
 }
 
 /* P1 持仓大盘 */
