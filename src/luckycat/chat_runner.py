@@ -713,6 +713,23 @@ def run_chat(
     routed = nodes.intent_router(state)
     state.update(routed)
     intent = state.get("intent") or "chat"
+    if intent in ("deep_research", "deep"):
+        intent = "deep_symbol"
+        state["intent"] = intent
+    if intent == "watch":
+        intent = "portfolio_review"
+        state["intent"] = intent
+    # 禁止静默落到持仓复盘
+    if intent not in (
+        "chat",
+        "portfolio_review",
+        "deep_symbol",
+        "macro_only",
+        "out_of_scope",
+    ):
+        intent = "chat"
+        state["intent"] = intent
+        state["reason"] = (state.get("reason") or "") + " · 未知意图改闲聊"
     emit(
         step="intent_router",
         status="done",

@@ -104,127 +104,136 @@ def load_portfolio(state: PipelineState) -> dict[str, Any]:
     }
 
 
-def intent_router(state: PipelineState) -> dict[str, Any]:
-    """规则意图路由。默认 chat（闲聊/身份），仅明确分析意图进 LangGraph。"""
+_INTENT_ALLOWED = frozenset(
+    {
+        "chat",
+        "portfolio_review",
+        "deep_symbol",
+        "deep_research",
+        "watch",
+        "macro_only",
+        "out_of_scope",
+    }
+)
+
+_INTENT_SYSTEM = """你是 LuckyCat 的意图分类器。根据用户一句话，决定调用哪块能力。
+只输出一个 JSON 对象，字段：
+- intent: 枚举之一
+  - chat：闲聊/身份/能力/用法/感谢问候，不需要跑持仓分析流水线
+  - portfolio_review：持仓复盘、该卖/加仓、买卖信号总览
+  - deep_research 或 deep_symbol：单票/单基深研（通常含 6 位代码）
+  - watch：盯盘、盘中跟踪
+  - macro_only：宏观/流动性/门控/大盘环境（不针对单票持仓）
+  - out_of_scope：无约束荐股、收益承诺、违法违规
+- reason: 简短中文理由
+- symbols: 字符串数组，能抽出的 6 位代码（可带 .SH/.SZ）；没有则 []
+
+硬约束：不确定时选 chat，绝不要为了「有用」而选 portfolio_review。
+闲聊示例：「你是谁」「你好」「你能做什么」→ chat。"""
+
+
+def _normalize_intent(raw: str | None) -> str:
+    s = str(raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+    aliases = {
+        "smalltalk": "chat",
+        "chitchat": "chat",
+        "greeting": "chat",
+        "identity": "chat",
+        "portfolio": "portfolio_review",
+        "review": "portfolio_review",
+        "deep": "deep_symbol",
+        "deep_research": "deep_symbol",
+        "symbol": "deep_symbol",
+        "intraday": "watch",
+        "macro": "macro_only",
+        "liquidity": "macro_only",
+        "refuse": "out_of_scope",
+    }
+    s = aliases.get(s, s)
+    if s not in _INTENT_ALLOWED and s != "deep_symbol":
+        return "chat"
+    if s == "deep_research":
+        return "deep_symbol"
+    if s == "watch":
+        # 盯盘与复盘共用分析图输入，chat_runner 按 portfolio_review 跑板
+        return "watch"
+    return s
+
+
+def _extract_symbol_codes(text: str) -> list[str]:
     import re
 
+    out: list[str] = []
+    for c in re.findall(r"\b(\d{6})\b", text or ""):
+        suf = ".SH" if c.startswith(("5", "6", "9")) else ".SZ"
+        code = f"{c}{suf}"
+        if code not in out:
+            out.append(code)
+    return out
+
+
+def intent_router(state: PipelineState) -> dict[str, Any]:
+    """LLM 结构化意图路由。默认 chat；禁止默认 fallback 到 portfolio_review。"""
     q = (state.get("query") or "").strip()
     symbols = list(state.get("symbols") or [])
     if state.get("intent"):
+        intent = _normalize_intent(str(state.get("intent")))
+        if intent == "watch":
+            intent = "portfolio_review"
         return {
-            "intent": state["intent"],
-            "symbols": symbols,
+            "intent": intent,
+            "symbols": symbols or _extract_symbol_codes(q),
             "reason": state.get("reason") or "调用方指定意图",
         }
 
-    q_compact = re.sub(r"\s+", "", q)
-    code_hits = re.findall(r"\b(\d{6})\b", q)
-    if not symbols and code_hits:
-        symbols = [
-            f"{c}.SH" if c.startswith(("5", "6", "9")) else f"{c}.SZ" for c in code_hits
-        ]
+    if not symbols:
+        symbols = _extract_symbol_codes(q)
 
-    # 拒答优先
-    if any(k in q for k in ("稳赚", "必涨", "保证收益", "随便荐", "内幕")):
+    # 模型决定能力；无 Key / 失败时安全落到 chat（不进图）
+    try:
+        from .llm_client import chat_json, llm_ready
+
+        if llm_ready():
+            out = chat_json(
+                system=_INTENT_SYSTEM,
+                user=f"用户消息：{q or '（空）'}",
+                temperature=0.0,
+                timeout=45.0,
+                reasoning_effort="low",
+            )
+            intent = _normalize_intent(str(out.get("intent") or "chat"))
+            reason = str(out.get("reason") or "模型意图分类").strip() or "模型意图分类"
+            raw_syms = out.get("symbols") if isinstance(out.get("symbols"), list) else []
+            model_syms: list[str] = []
+            for s in raw_syms:
+                model_syms.extend(_extract_symbol_codes(str(s)))
+            if not model_syms and isinstance(out.get("symbols"), list):
+                for s in raw_syms:
+                    t = str(s or "").strip().upper()
+                    if t and t not in model_syms:
+                        model_syms.append(t)
+            merged = list(dict.fromkeys([*symbols, *model_syms]))
+            # watch → 分析图（与复盘同路径），但 reason 保留盯盘
+            if intent == "watch":
+                return {
+                    "intent": "portfolio_review",
+                    "symbols": merged,
+                    "reason": reason or "盯盘/盘中跟踪",
+                }
+            if intent == "deep_research":
+                intent = "deep_symbol"
+            return {"intent": intent, "symbols": merged, "reason": reason}
+    except Exception as e:  # noqa: BLE001
         return {
-            "intent": "out_of_scope",
+            "intent": "chat",
             "symbols": symbols,
-            "reason": "非法/无约束荐股话术",
+            "reason": f"意图分类失败，默认闲聊（{type(e).__name__}）",
         }
 
-    # 闲聊 / 身份 / 能力 — 不进图
-    chat_keys = (
-        "你是谁",
-        "你是什么",
-        "你叫什么",
-        "自我介绍",
-        "介绍一下你",
-        "你能做什么",
-        "你会什么",
-        "有什么功能",
-        "怎么用",
-        "帮助",
-        "hello",
-        "hi",
-        "hey",
-        "你好",
-        "您好",
-        "在吗",
-        "谢谢",
-        "感谢",
-        "晚安",
-        "早上好",
-        "下午好",
-    )
-    q_lower = q_compact.lower()
-    hit_chat = any(
-        (k.lower() in q_lower) if all(ord(ch) < 128 for ch in k) else (k in q_compact)
-        for k in chat_keys
-    )
-    if hit_chat:
-        # 「你好，帮我复盘」等仍走分析
-        if not any(
-            k in q
-            for k in ("持仓", "该卖", "加仓", "复盘", "深研", "盯盘", "卖出", "买入", "门控")
-        ):
-            return {
-                "intent": "chat",
-                "symbols": symbols,
-                "reason": "闲聊/身份/能力说明",
-            }
-
-    # 持仓复盘 / 买卖动作
-    if any(
-        k in q
-        for k in (
-            "持仓",
-            "该卖",
-            "加仓",
-            "复盘",
-            "portfolio",
-            "减仓",
-            "卖出",
-            "买入",
-            "盯盘",
-            "今日信号",
-            "买卖信号",
-        )
-    ):
-        return {
-            "intent": "portfolio_review",
-            "symbols": symbols,
-            "reason": "命中持仓复盘/买卖关键词",
-        }
-
-    # 宏观 / 流动性
-    if any(k in q for k in ("MLF", "流动性", "大盘", "宏观", "OMO", "门控")) and not symbols:
-        return {
-            "intent": "macro_only",
-            "symbols": symbols,
-            "reason": "宏观/流动性问询",
-        }
-
-    # 单票深研：必须有 6 位代码，且带深研语境词（避免误伤闲聊）
-    deep_keys = ("深研", "怎么样", "怎么看", "该不该", "分析一下", "研报", "估值", "能不能买")
-    if symbols and any(k in q for k in deep_keys):
-        return {
-            "intent": "deep_symbol",
-            "symbols": symbols,
-            "reason": "单票深研",
-        }
-    # 仅代码、无其它语境：仍按深研（短码查询）
-    if symbols and len(q_compact) <= 16:
-        return {
-            "intent": "deep_symbol",
-            "symbols": symbols,
-            "reason": "代码查询深研",
-        }
-
-    # 默认：轻量闲聊，避免「每句话都进图」
     return {
         "intent": "chat",
         "symbols": symbols,
-        "reason": "默认闲聊（未命中分析意图）",
+        "reason": "无 LLM，默认闲聊（不进分析图）",
     }
 
 
