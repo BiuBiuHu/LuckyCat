@@ -14,6 +14,7 @@ def test_normalize_maps_aliases() -> None:
 def test_caller_override_still_works() -> None:
     out = intent_router({"query": "x", "intent": "portfolio_review", "symbols": []})
     assert out["intent"] == "portfolio_review"
+    assert out["decision"] is True
 
 
 def test_llm_who_are_you_is_chat(monkeypatch) -> None:  # noqa: ANN001

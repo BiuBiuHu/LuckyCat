@@ -813,6 +813,12 @@ def _do_chat(
             if step_queue is not None:
                 step_queue.append({"kind": "llm", **evt})
 
+        def on_card(card: dict[str, Any]) -> None:
+            if step_queue is not None:
+                step_queue.append(
+                    {"kind": "card", "code": card.get("code"), "card": card}
+                )
+
         return run_chat(
             message,
             mode=mode,
@@ -821,6 +827,7 @@ def _do_chat(
             images=images,
             on_step=on_step,
             on_llm_delta=on_llm_delta,
+            on_card=on_card,
             should_cancel=(lambda: _is_cancelled(cid)) if cid else None,
         )
     except Exception as e:  # noqa: BLE001
@@ -864,19 +871,17 @@ async def _job_chat(
                 idx += 1
                 kind = evt.get("kind") or "step"
                 if kind == "llm":
-                    await _broadcast(
-                        {
-                            "type": "chat_llm",
-                            "data": {**evt, "conversation_id": conversation_id},
-                        }
-                    )
+                    msg_type = "chat_llm"
+                elif kind == "card":
+                    msg_type = "chat_card"
                 else:
-                    await _broadcast(
-                        {
-                            "type": "chat_step",
-                            "data": {**evt, "conversation_id": conversation_id},
-                        }
-                    )
+                    msg_type = "chat_step"
+                await _broadcast(
+                    {
+                        "type": msg_type,
+                        "data": {**evt, "conversation_id": conversation_id},
+                    }
+                )
             await asyncio.sleep(0.05)
             still = pipeline_lock.snapshot()["running"]
             if not still and idx >= len(step_queue):
@@ -963,7 +968,7 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
                     evt = step_queue[idx]
                     idx += 1
                     kind = evt.get("kind") or "step"
-                    msg_type = "chat_llm" if kind == "llm" else "chat_step"
+                    msg_type = {"llm": "chat_llm", "card": "chat_card"}.get(kind, "chat_step")
                     await _broadcast(
                         {
                             "type": msg_type,
@@ -1043,6 +1048,8 @@ async def api_chat_stream(body: ChatBody):
                     kind = evt.get("kind") or "step"
                     if kind == "llm":
                         yield_evt = ("llm", {**evt, "conversation_id": conversation_id})
+                    elif kind == "card":
+                        yield_evt = ("card", {**evt, "conversation_id": conversation_id})
                     else:
                         yield_evt = ("step", {**evt, "conversation_id": conversation_id})
                     # store for outer gen via queue
@@ -1089,7 +1096,7 @@ async def api_chat_stream(body: ChatBody):
                 last_ping = time.monotonic()
                 await _broadcast(
                     {
-                        "type": "chat_llm" if ev_name == "llm" else "chat_step",
+                        "type": {"llm": "chat_llm", "card": "chat_card"}.get(ev_name, "chat_step"),
                         "data": payload,
                     }
                 )

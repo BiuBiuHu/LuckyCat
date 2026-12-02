@@ -514,6 +514,7 @@ def run_chat(
     images: list[dict[str, Any]] | None = None,
     on_step: StepCb | None = None,
     on_llm_delta: StepCb | None = None,
+    on_card: StepCb | None = None,
     should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """执行一轮对话研究，落盘报告，返回前端所需结构。"""
@@ -628,6 +629,7 @@ def run_chat(
         "audits": {},
         "errors": [],
         "_run_recorder": recorder,
+        "_llm_profile": "deep" if verify else "interactive",
     }
     if verify:
         state["reason"] = "求证重跑"
@@ -864,10 +866,10 @@ def run_chat(
             if not codes:
                 raise ValueError("未识别到股票代码，请在问题中写明 6 位代码")
             code = codes[0]
-            from luckycat.graph import PipelineCancelled, run_symbol
+            from luckycat.graph import PipelineCancelled, run_analysis
 
             prev_card = _load_prev_signal(code)
-            recorder.update_meta(symbols=[code])
+            recorder.update_meta(symbols=codes)
 
             def _forward_step(evt: dict[str, Any]) -> None:
                 if evt.get("step") == "intent_router":
@@ -880,13 +882,19 @@ def run_chat(
                     on_llm_delta({**evt, "run_id": recorder.run_id, "kind": "llm"})
 
             try:
-                result = run_symbol(
-                    code,
+                result = run_analysis(
                     query=query,
                     mode=mode,
+                    profile=state.get("_llm_profile") or "interactive",
+                    intent="deep_symbol",
+                    decision=True,
+                    scope="named",
+                    symbols=codes,
+                    policy="by_intent",
                     on_step=_forward_step,
                     should_cancel=_cancelled,
                     on_llm_delta=_forward_llm,
+                    on_card=on_card,
                     run_recorder=recorder,
                 )
             except PipelineCancelled as e:
@@ -982,7 +990,7 @@ def run_chat(
             )
 
         # portfolio_review (default)
-        from luckycat.graph import PipelineCancelled, run_portfolio
+        from luckycat.graph import PipelineCancelled, run_analysis
 
         def _forward_step(evt: dict[str, Any]) -> None:
             if evt.get("step") == "intent_router":
@@ -994,13 +1002,20 @@ def run_chat(
                 on_llm_delta({**evt, "run_id": recorder.run_id, "kind": "llm"})
 
         try:
-            result = run_portfolio(
+            result = run_analysis(
                 query=query,
                 mode=mode,
+                profile=state.get("_llm_profile") or "interactive",
+                intent="portfolio_review",
+                decision=state.get("decision") if isinstance(state.get("decision"), bool) else True,
+                scope=state.get("scope") or "holdings",
+                symbols=list(state.get("symbols") or []),
+                policy="by_intent",
                 as_of=state.get("as_of"),
                 on_step=_forward_step,
                 should_cancel=_cancelled,
                 on_llm_delta=_forward_llm,
+                on_card=on_card,
                 run_recorder=recorder,
             )
         except PipelineCancelled as e:

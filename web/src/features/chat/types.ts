@@ -11,6 +11,30 @@ export type ProcessStep = {
   reasoning: string;
   content: string;
   open: boolean;
+  lane: string;
+  role: string;
+};
+
+export type LanePlan = {
+  code: string;
+  name: string;
+  depth: "full" | "lite";
+  held: boolean;
+  reason?: string;
+};
+
+export type SignalCard = {
+  code: string;
+  name?: string;
+  action?: string;
+  confidence?: string;
+  one_liner?: string | null;
+  depth?: "full" | "lite";
+  generated_at?: string;
+  in_portfolio?: boolean;
+  fallback?: string[];
+  stop_loss?: number | null;
+  take_profit?: number | null;
 };
 
 export type ChatReport = {
@@ -46,6 +70,8 @@ export type AssistantMessage = {
   runId?: string;
   live: boolean;
   steps: ProcessStep[];
+  lanes: LanePlan[];
+  cards: Record<string, SignalCard>;
   stepsOpen: boolean;
   elapsedLabel: string;
   bodyText: string;
