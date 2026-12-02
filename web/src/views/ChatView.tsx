@@ -202,6 +202,7 @@ export function ChatView({
             pendingImages={chat.pendingImages}
             onPendingImages={chat.setPendingImages}
             onSend={(text) => void chat.sendMessage(text)}
+            onCancel={() => void chat.cancelChat()}
             onDaily={() => void runDaily()}
           />
         </div>

@@ -8,6 +8,7 @@ type Props = {
   pendingImages: PendingImage[];
   onPendingImages: (imgs: PendingImage[]) => void;
   onSend: (text: string) => void;
+  onCancel?: () => void;
   onDaily?: () => void;
   onStatus?: (kind: "err", text: string) => void;
 };
@@ -42,6 +43,7 @@ export function Composer({
   pendingImages,
   onPendingImages,
   onSend,
+  onCancel,
   onDaily,
   onStatus,
 }: Props) {
@@ -136,6 +138,7 @@ export function Composer({
       className="composer"
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy) return;
         onSend(value);
         onChange("");
         requestAnimationFrame(autoGrow);
@@ -222,15 +225,28 @@ export function Composer({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
+              if (busy) return;
               onSend(value);
               onChange("");
               requestAnimationFrame(autoGrow);
             }
           }}
         />
-        <button className="send" type="submit" disabled={busy} aria-label="发送">
-          ↑
-        </button>
+        {busy ? (
+          <button
+            className="send send-stop"
+            type="button"
+            aria-label="停止"
+            title="停止生成"
+            onClick={() => onCancel?.()}
+          >
+            <span className="send-stop-icon" aria-hidden />
+          </button>
+        ) : (
+          <button className="send" type="submit" aria-label="发送">
+            ↑
+          </button>
+        )}
       </div>
       <p className="composer-foot">研究信号由模型生成，不构成投资建议；请谨慎参考。可粘贴图片。</p>
     </form>

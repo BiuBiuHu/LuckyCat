@@ -132,6 +132,9 @@ export function useChatThread({
   }, [conversationId, restore]);
 
   const cancelChat = useCallback(async () => {
+    abortRef.current?.abort();
+    setStatusKind("live");
+    setStatusText("已取消");
     if (conversationId) {
       try {
         await api("/api/chat/cancel", {
@@ -142,7 +145,6 @@ export function useChatThread({
         /* ignore */
       }
     }
-    abortRef.current?.abort();
   }, [conversationId]);
 
   const sendMessage = useCallback(
@@ -291,18 +293,39 @@ export function useChatThread({
         clearTimer();
         const wall = ((Date.now() - t0) / 1000).toFixed(1);
         if (box.failed && !box.result) {
-          patchAssistant(assistantId, {
-            live: false,
-            showCancel: false,
-            stepsOpen: false,
-            elapsedLabel: `耗时 ${wall}s`,
-            bodyText: "",
-            errorText: `执行失败${box.failed.step ? `（步骤 ${box.failed.step}）` : ""}：${
-              box.failed.message || ""
-            }`,
-          });
-          setStatusKind("err");
-          setStatusText("出错");
+          const cancelled =
+            box.failed.step === "cancelled" ||
+            /取消|cancel/i.test(box.failed.message || "");
+          if (cancelled) {
+            patchAssistant(assistantId, {
+              live: false,
+              showCancel: false,
+              stepsOpen: false,
+              elapsedLabel: `耗时 ${wall}s`,
+              bodyText: "已取消。",
+              steps: upsertStep([], {
+                step: "cancelled",
+                label: "已取消",
+                status: "failed",
+                summary: "用户取消",
+              }),
+            });
+            setStatusKind("live");
+            setStatusText("已取消");
+          } else {
+            patchAssistant(assistantId, {
+              live: false,
+              showCancel: false,
+              stepsOpen: false,
+              elapsedLabel: `耗时 ${wall}s`,
+              bodyText: "",
+              errorText: `执行失败${box.failed.step ? `（步骤 ${box.failed.step}）` : ""}：${
+                box.failed.message || ""
+              }`,
+            });
+            setStatusKind("err");
+            setStatusText("出错");
+          }
         } else if (box.result) {
           const result = box.result;
           if (firstTokenMs != null) result.first_token_ms = firstTokenMs;

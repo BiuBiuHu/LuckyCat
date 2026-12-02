@@ -750,6 +750,19 @@
   cursor: wait;
 }
 
+.composer-capsule .send-stop {
+  background: var(--lc-ink, #1a1a1a);
+}
+
+.composer-capsule .send-stop-icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  margin: 0 auto;
+  border-radius: 2px;
+  background: #fff;
+}
+
 .composer-foot {
   margin: 8px 0 2px;
   text-align: center;
