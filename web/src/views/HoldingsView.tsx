@@ -161,10 +161,19 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
         <div className="stat">
           <div className="label">现金（纸面）</div>
           {cashEditing ? (
-            <div className="value" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <div
+              className="value"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 6,
+                alignItems: "center",
+                maxWidth: "100%",
+              }}
+            >
               <input
                 className="code"
-                style={{ width: "7.5rem" }}
+                style={{ width: "7.5rem", flex: "0 0 auto" }}
                 inputMode="decimal"
                 value={cashDraft}
                 onChange={(e) => setCashDraft(e.target.value)}

@@ -255,7 +255,17 @@ function RowDrawer({
   if (!row) return null;
   const push = row.push;
   return (
-    <aside className="hold-panel dash-panel" style={{ marginTop: 12, padding: 14 }}>
+    <aside
+      className="hold-panel dash-panel watch-row-drawer"
+      style={{
+        marginTop: 12,
+        padding: 14,
+        minHeight: 180,
+        overflow: "visible",
+        position: "relative",
+        zIndex: 2,
+      }}
+    >
       <div className="daily-card-head">
         <h2 className="font-display m-0 text-[1.05rem] font-semibold">
           {row.name || row.code} · 行详情

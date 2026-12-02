@@ -125,6 +125,8 @@ def build_action_board(
         evidence0 = ""
         if card.get("evidence"):
             evidence0 = (card["evidence"][0] or {}).get("text") or ""
+        from .sizing import coerce_sizing
+
         row = {
             "code": code,
             "name": card.get("name") or code,
@@ -137,6 +139,11 @@ def build_action_board(
                 (card.get("exit_rules") or card.get("add_rules") or ["—"])[:1]
             ),
             "liquidity_gate": g,
+            "sizing": coerce_sizing(card.get("sizing")),
+            "source": "daily_board",
+            "badge": "可开仓"
+            if card.get("action") == "买入" and not ctx.get("shares")
+            else None,
         }
         bucket = _bucket_action(card.get("action"), g)
         if bucket == "sell":
