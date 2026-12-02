@@ -6,9 +6,19 @@ import {
   FolderOpen,
   FolderPlus,
   MoreHorizontal,
+  Pencil,
   Plus,
+  Trash2,
 } from "lucide-react";
 import { api } from "@/api/client";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { ChatProject, ConversationNode } from "@/features/files/types";
 
 type Props = {
@@ -294,27 +304,34 @@ export function SessionList({
                   <span className="session-project-name">{p.name}</span>
                   <span className="session-project-count">{items.length}</span>
                 </button>
-                <button
-                  type="button"
-                  className="ghost session-more"
-                  disabled={busy}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMenuFor(menuFor === p.project_id ? null : `p:${p.project_id}`);
-                  }}
-                >
-                  <MoreHorizontal size={14} />
-                </button>
-                {menuFor === `p:${p.project_id}` ? (
-                  <div className="session-menu" role="menu">
-                    <button type="button" onClick={() => void renameProject(p)}>
-                      重命名
-                    </button>
-                    <button type="button" onClick={() => void deleteProject(p)}>
-                      删除项目…
-                    </button>
-                  </div>
-                ) : null}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="session-more"
+                      disabled={busy}
+                      title="项目菜单"
+                      aria-label={`项目「${p.name}」菜单`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <MoreHorizontal size={14} />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+                    <DropdownMenuItem onSelect={() => void renameProject(p)}>
+                      <Pencil size={14} /> 重命名
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      onSelect={() => void deleteProject(p)}
+                    >
+                      <Trash2 size={14} /> 删除项目…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
               {open ? (
                 <div className="session-project-body">

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { PanelRightOpen } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { api } from "@/api/client";
+import { Button } from "@/components/ui/button";
 import { Composer } from "@/features/chat/Composer";
 import { SessionList } from "@/features/chat/SessionList";
 import { Thread } from "@/features/chat/Thread";
@@ -20,6 +22,8 @@ type Props = {
   onGoDaily?: () => void;
   pendingChat?: { q: string; verify?: boolean } | null;
   onPendingChatHandled?: () => void;
+  filesPanelOpen?: boolean;
+  onOpenFilesPanel?: () => void;
 };
 
 export function ChatView({
@@ -33,11 +37,13 @@ export function ChatView({
   onGoDaily,
   pendingChat = null,
   onPendingChatHandled,
+  filesPanelOpen = true,
+  onOpenFilesPanel,
 }: Props) {
   const [draft, setDraft] = useState("");
   const { conversations, refresh: refreshSessions } = useConversations(filesRefreshKey);
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: "luckycat-chat-sessions-thread",
+    id: "luckycat-chat-sessions-thread-v2",
     storage: localStorage,
   });
 
@@ -127,13 +133,13 @@ export function ChatView({
 
   return (
     <Group
-      id="luckycat-chat-sessions-thread"
+      id="luckycat-chat-sessions-thread-v2"
       orientation="horizontal"
       className="chat-harness"
       defaultLayout={defaultLayout}
       onLayoutChanged={onLayoutChanged}
     >
-      <Panel id="sessions" defaultSize="220px" minSize="160px" maxSize="40%" className="shell-panel">
+      <Panel id="sessions" defaultSize="300px" minSize="240px" maxSize="42%" className="shell-panel">
         <SessionList
           conversations={conversations}
           conversationId={conversationId}
@@ -148,11 +154,26 @@ export function ChatView({
           <header className="stage-head chat-head">
             <div>
               <h1>主对话</h1>
-              <p className="hint">复盘 / 深研过程在此追问；右侧浏览本会话文件。</p>
+              <p className="hint">
+                复盘 / 深研过程在此追问
+                {filesPanelOpen ? "；右侧浏览本会话文件。" : "。文件栏已关闭，可随时打开。"}
+              </p>
             </div>
             <div className="head-meta">
               <span className={`dot ${chat.statusKind}`} />
               <span>{chat.statusText}</span>
+              {!filesPanelOpen && onOpenFilesPanel ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onOpenFilesPanel}
+                  title="打开文件栏"
+                >
+                  <PanelRightOpen size={14} />
+                  打开文件
+                </Button>
+              ) : null}
             </div>
           </header>
           <div className="suggest">结合当前持仓，可先问今日哪些该卖、哪些可加仓。</div>

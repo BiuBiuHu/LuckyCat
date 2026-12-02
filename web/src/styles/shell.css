@@ -341,3 +341,63 @@
     max-height: 42vh;
   }
 }
+
+/* Collapsible rail */
+.rail-brand {
+  position: relative;
+}
+.rail-collapse-btn {
+  margin-left: auto;
+  color: rgba(232, 242, 236, 0.85) !important;
+}
+.rail-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #fff !important;
+}
+.nav-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.nav-ico {
+  flex: 0 0 auto;
+  opacity: 0.92;
+}
+.nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell.rail-collapsed .rail {
+  flex-basis: 64px;
+  width: 64px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.shell.rail-collapsed.chat-mode .rail {
+  flex-basis: 64px;
+  width: 64px;
+}
+.shell.rail-collapsed .rail-brand {
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.shell.rail-collapsed .rail-collapse-btn {
+  margin-left: 0;
+}
+.shell.rail-collapsed .nav-item {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+.shell.rail-collapsed .rail-foot {
+  align-items: center;
+}
+.shell.rail-collapsed .rail-logout {
+  width: 100%;
+  padding-left: 4px;
+  padding-right: 4px;
+  font-size: 0.72rem;
+}

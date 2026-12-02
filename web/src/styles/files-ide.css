@@ -372,3 +372,21 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+
+.ide-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 6px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--line);
+  background: rgba(247, 248, 246, 0.96);
+}
+.ide-toolbar-title {
+  font: 600 0.92rem var(--font-sans);
+  color: var(--ink);
+}
+.ide-close-panel {
+  color: var(--lc-muted) !important;
+}

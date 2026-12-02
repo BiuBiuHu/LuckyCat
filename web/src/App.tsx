@@ -48,6 +48,21 @@ export default function App() {
     q: string;
     verify?: boolean;
   } | null>(null);
+  const [filesPanelOpen, setFilesPanelOpen] = useState(() => {
+    try {
+      return localStorage.getItem("luckycat.files-panel-open") !== "0";
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("luckycat.files-panel-open", filesPanelOpen ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [filesPanelOpen]);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -186,6 +201,8 @@ export default function App() {
         onGoDaily={() => setView("daily")}
         pendingChat={pendingChat}
         onPendingChatHandled={() => setPendingChat(null)}
+        filesPanelOpen={filesPanelOpen}
+        onOpenFilesPanel={() => setFilesPanelOpen(true)}
       />
     );
   } else if (view === "follow") {
@@ -197,13 +214,14 @@ export default function App() {
   }
 
   const side =
-    view === "chat" ? (
+    view === "chat" && filesPanelOpen ? (
       <FilesIde
         conversationId={conversationId}
         refreshKey={filesRefreshKey}
         openRequest={openRequest}
         onOpenRequestHandled={onOpenRequestHandled}
         clearTabsKey={clearTabsKey}
+        onClose={() => setFilesPanelOpen(false)}
       />
     ) : null;
 

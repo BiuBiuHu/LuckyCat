@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Editor from "@monaco-editor/react";
-import { FileCode2, FileJson, FileText, X } from "lucide-react";
+import { FileCode2, FileJson, FileText, PanelRightClose, X } from "lucide-react";
 import { api, apiText, apiUrl } from "@/api/client";
+import { Button } from "@/components/ui/button";
 import { FileTree, type TreeOpenTarget } from "./FileTree";
 import { MarkdownViewer } from "./MarkdownViewer";
 import type { ConversationNode, OpenTab } from "./types";
@@ -12,6 +13,7 @@ type Props = {
   openRequest?: OpenTab | null;
   onOpenRequestHandled?: () => void;
   clearTabsKey?: number;
+  onClose?: () => void;
 };
 
 function languageFor(name: string): string {
@@ -62,6 +64,7 @@ export function FilesIde({
   openRequest = null,
   onOpenRequestHandled,
   clearTabsKey = 0,
+  onClose,
 }: Props) {
   const [conversations, setConversations] = useState<ConversationNode[]>([]);
   const [error, setError] = useState("");
@@ -281,13 +284,29 @@ export function FilesIde({
 
   return (
     <div className="ide-shell">
+      <div className="ide-toolbar">
+        <strong className="ide-toolbar-title">文件</strong>
+        {onClose ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="ide-close-panel"
+            title="关闭文件栏"
+            aria-label="关闭文件栏"
+            onClick={onClose}
+          >
+            <PanelRightClose size={16} />
+          </Button>
+        ) : null}
+      </div>
       <div className="ide-tabbar" role="tablist" aria-label="文件与编辑器标签">
         <button
           type="button"
           className={`ide-tab${activeTabId === "files" ? " active" : ""}`}
           onClick={() => setActiveTabId("files")}
         >
-          <span className="ide-tab-label">文件</span>
+          <span className="ide-tab-label">本会话</span>
         </button>
         {openTabs.map((tab) => (
           <button

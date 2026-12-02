@@ -742,3 +742,9 @@
   color: var(--lc-muted);
   font-size: 0.72rem;
 }
+
+.session-project-head .session-more {
+  opacity: 1;
+  pointer-events: auto;
+  flex: 0 0 auto;
+}

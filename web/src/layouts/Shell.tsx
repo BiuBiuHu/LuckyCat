@@ -1,5 +1,15 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  CalendarDays,
+  Eye,
+  LayoutDashboard,
+  MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Star,
+} from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
+import { Button } from "@/components/ui/button";
 
 export type AppView = "holdings" | "follow" | "watch" | "chat" | "daily";
 
@@ -13,12 +23,14 @@ type Props = {
   onLogout?: () => void;
 };
 
-const NAV: { id: AppView; label: string }[] = [
-  { id: "holdings", label: "持仓大盘" },
-  { id: "follow", label: "关注" },
-  { id: "watch", label: "盯盘" },
-  { id: "chat", label: "对话 · 控制台" },
-  { id: "daily", label: "日更 · 告警" },
+const RAIL_COLLAPSE_KEY = "luckycat.rail-collapsed";
+
+const NAV: { id: AppView; label: string; icon: typeof LayoutDashboard }[] = [
+  { id: "holdings", label: "持仓大盘", icon: LayoutDashboard },
+  { id: "follow", label: "关注", icon: Star },
+  { id: "watch", label: "盯盘", icon: Eye },
+  { id: "chat", label: "对话 · 控制台", icon: MessageSquare },
+  { id: "daily", label: "日更 · 告警", icon: CalendarDays },
 ];
 
 export function Shell({
@@ -31,50 +43,95 @@ export function Shell({
 }: Props) {
   const showSide = view === "chat" && side != null;
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: "luckycat-shell-main-side-v2",
+    id: "luckycat-shell-main-side-v3",
     storage: localStorage,
   });
+  const [railCollapsed, setRailCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(RAIL_COLLAPSE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RAIL_COLLAPSE_KEY, railCollapsed ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [railCollapsed]);
 
   return (
-    <div className={`shell${view === "chat" ? " chat-mode" : ""}`}>
+    <div
+      className={`shell${view === "chat" ? " chat-mode" : ""}${
+        railCollapsed ? " rail-collapsed" : ""
+      }`}
+    >
       <aside className="rail" aria-label="导航">
         <div className="rail-brand">
           <div className="mark">LC</div>
-          <div>
-            <div className="name">LuckyCat</div>
-            <div className="tag">研究信号 · 纸面</div>
-          </div>
+          {!railCollapsed ? (
+            <div>
+              <div className="name">LuckyCat</div>
+              <div className="tag">研究信号 · 纸面</div>
+            </div>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="rail-collapse-btn"
+            title={railCollapsed ? "展开导航" : "收起导航"}
+            aria-label={railCollapsed ? "展开导航" : "收起导航"}
+            onClick={() => setRailCollapsed((v) => !v)}
+          >
+            {railCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          </Button>
         </div>
         <nav className="rail-nav">
-          {NAV.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`nav-item${view === item.id ? " active" : ""}`}
-              onClick={() => onViewChange(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
+          {NAV.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`nav-item${view === item.id ? " active" : ""}`}
+                onClick={() => onViewChange(item.id)}
+                title={item.label}
+                aria-label={item.label}
+              >
+                <Icon size={18} strokeWidth={1.85} className="nav-ico" />
+                {!railCollapsed ? <span className="nav-label">{item.label}</span> : null}
+              </button>
+            );
+          })}
         </nav>
         <div className="rail-foot">
-          {statusLines.map((line) => (
-            <div key={line} className="cap muted">
-              {line}
-            </div>
-          ))}
+          {!railCollapsed
+            ? statusLines.map((line) => (
+                <div key={line} className="cap muted">
+                  {line}
+                </div>
+              ))
+            : null}
           {onLogout ? (
-            <button type="button" className="rail-logout" onClick={onLogout}>
-              退出登录
+            <button
+              type="button"
+              className="rail-logout"
+              onClick={onLogout}
+              title="退出登录"
+            >
+              {railCollapsed ? "退出" : "退出登录"}
             </button>
           ) : null}
-          <div className="cap muted">React SPA · API only</div>
+          {!railCollapsed ? <div className="cap muted">React SPA · API only</div> : null}
         </div>
       </aside>
 
       {showSide ? (
         <Group
-          id="luckycat-shell-main-side-v2"
+          id="luckycat-shell-main-side-v3"
           orientation="horizontal"
           className="shell-workspace"
           defaultLayout={defaultLayout}
