@@ -316,7 +316,7 @@ export function WatchView({ onAsk }: Props) {
 
       <section className="daily-card-wide watch-alerts" style={{ marginTop: 14 }}>
         <div className="daily-card-head">
-          <h2 style={{ margin: 0, font: '600 1.05rem/1.3 "Fraunces","Noto Serif SC",serif' }}>
+          <h2 className="font-display m-0 text-[1.05rem] font-semibold leading-tight">
             最近盘中提醒
           </h2>
           <span className="cap muted">{alerts.length} 条</span>

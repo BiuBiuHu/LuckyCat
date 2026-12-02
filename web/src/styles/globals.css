@@ -25,6 +25,9 @@
 }
 
 @theme inline {
+  --font-sans: var(--lc-font-sans);
+  --font-serif: var(--lc-font-display);
+  --font-mono: var(--lc-font-mono);
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
   --color-card: hsl(var(--card));
@@ -53,5 +56,13 @@
 @layer base {
   * {
     @apply border-border;
+  }
+  body {
+    font-family: var(--font-sans);
+  }
+  h1,
+  h2,
+  .font-display {
+    font-family: var(--font-display);
   }
 }

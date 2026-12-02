@@ -1,10 +1,19 @@
-# secrets & local facts
+# secrets & local facts — never commit keys / real portfolio / private keys
 .env
 .env.*
 !.env.example
+*.env.local
 configs/portfolio.yaml
+configs/watchlist.yaml
+internal/follow_symbols.json
 **/credentials*
+**/secrets/
 *.pem
+*.key
+id_rsa*
+*.p12
+*.pfx
+auth-bootstrap-credentials*
 
 # python
 .venv/

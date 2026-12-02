@@ -9,6 +9,15 @@
   --accent-soft: #d9efe6;
   --rail: #0f1a16;
   --shadow: 0 16px 40px rgba(20, 32, 28, 0.08);
+
+  /* Typography — expressive, CJK-ready; no Inter/Roboto/Arial/system UI stack */
+  --lc-font-sans: "Sora", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
+  --lc-font-display: "Fraunces", "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --lc-font-mono: "IBM Plex Mono", "Noto Sans SC", ui-monospace, monospace;
+  --font-sans: var(--lc-font-sans);
+  --font-display: var(--lc-font-display);
+  --font-mono: var(--lc-font-mono);
 }
 
 * {
@@ -23,18 +32,22 @@ body,
 }
 
 body {
-  font-family: "DM Sans", system-ui, sans-serif;
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01" on, "cv11" on;
   color: var(--ink);
   background:
     radial-gradient(1000px 520px at 18% -8%, #d9efe6 0%, transparent 55%),
     radial-gradient(800px 420px at 100% 0%, #e7efd4 0%, transparent 48%),
     linear-gradient(180deg, #eef3eb 0%, #f7f8f5 50%, #f2f5f1 100%);
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 button,
 input,
-textarea {
+textarea,
+select {
   font: inherit;
 }
 
@@ -47,6 +60,7 @@ textarea {
   padding: 6px 10px;
   cursor: pointer;
   font-size: 0.78rem;
+  font-family: var(--font-sans);
 }
 
 .ghost:hover {
@@ -57,4 +71,15 @@ textarea {
   color: var(--muted);
   font-size: 0.86rem;
   padding: 12px 4px;
+}
+
+/* Tabular figures for money / pct columns */
+.tabular-nums,
+.hold-table td,
+.dash-table td,
+.dash-stats .value,
+.dash-stats .sub,
+.pnl-stack,
+.watch-tabs table td {
+  font-variant-numeric: tabular-nums;
 }
