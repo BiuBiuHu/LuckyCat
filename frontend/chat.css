@@ -376,9 +376,21 @@ textarea {
   border-radius: 16px;
   padding: 14px;
   box-shadow: var(--shadow);
-  min-height: 140px;
+  min-height: 0;
+  height: auto;
+  overflow: visible;
+  flex: 0 0 auto;
 }
-.daily-card-wide { margin-bottom: 12px; }
+.daily-card-wide { margin-bottom: 12px; overflow: visible; }
+#view-daily {
+  overflow: auto;
+  gap: 0;
+}
+#view-daily .disclaimer-bar,
+#view-daily .daily-grid,
+#view-daily .daily-card-wide {
+  flex: 0 0 auto;
+}
 .daily-card-head {
   display: flex; justify-content: space-between; align-items: center; gap: 8px;
   margin-bottom: 10px;
@@ -398,9 +410,14 @@ textarea {
 .daily-item .m { margin-top: 4px; color: var(--muted); font-size: 0.78rem; line-height: 1.4; }
 .daily-item.warn { border-color: rgba(154,103,0,0.28); background: #fffaf0; }
 .daily-item.ok { border-color: rgba(24,120,80,0.2); }
-.daily-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.daily-table { min-width: 720px; font-size: 0.88rem; }
-.daily-table th, .daily-table td { padding: 9px 8px; }
+.daily-table-wrap {
+  overflow-x: auto; overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+  width: 100%;
+}
+.daily-table { width: 100%; min-width: 0; font-size: 0.88rem; }
+.daily-table th, .daily-table td { padding: 9px 8px; white-space: nowrap; }
+.daily-table td:first-child { white-space: normal; min-width: 7rem; }
 .pill {
   font-size: 0.75rem; font-weight: 600;
   padding: 4px 8px; border-radius: 999px;
