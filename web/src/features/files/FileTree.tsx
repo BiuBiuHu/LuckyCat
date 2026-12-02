@@ -41,15 +41,15 @@ function fileIcon(file: TreeFile): ReactNode {
   const name = (file.name || "").toLowerCase();
   const kind = file.kind || "";
   if (kind === "image" || /\.(png|jpe?g|gif|webp|svg)$/i.test(name)) {
-    return <ImageIcon size={16} strokeWidth={1.75} className="ft-icon ft-icon-image" />;
+    return <ImageIcon size={18} strokeWidth={1.75} className="ft-icon ft-icon-image" />;
   }
   if (kind === "md" || name.endsWith(".md")) {
-    return <FileText size={16} strokeWidth={1.75} className="ft-icon ft-icon-md" />;
+    return <FileText size={18} strokeWidth={1.75} className="ft-icon ft-icon-md" />;
   }
   if (name.endsWith(".json") || name.endsWith(".ndjson") || kind === "json") {
-    return <FileJson size={16} strokeWidth={1.75} className="ft-icon ft-icon-json" />;
+    return <FileJson size={18} strokeWidth={1.75} className="ft-icon ft-icon-json" />;
   }
-  return <FileCode2 size={16} strokeWidth={1.75} className="ft-icon ft-icon-file" />;
+  return <FileCode2 size={18} strokeWidth={1.75} className="ft-icon ft-icon-file" />;
 }
 
 function Row({
@@ -121,17 +121,17 @@ export function FileTree({ focus, selectedId, onOpen }: Props) {
             depth={0}
             icon={
               openFolders[`runs:${cid}`] ? (
-                <FolderOpen size={16} strokeWidth={1.75} className="ft-icon ft-icon-folder" />
+                <FolderOpen size={18} strokeWidth={1.75} className="ft-icon ft-icon-folder" />
               ) : (
-                <Folder size={16} strokeWidth={1.75} className="ft-icon ft-icon-folder" />
+                <Folder size={18} strokeWidth={1.75} className="ft-icon ft-icon-folder" />
               )
             }
             label={`runs（${runs.length}）`}
             twist={
               openFolders[`runs:${cid}`] ? (
-                <ChevronDown size={14} strokeWidth={2} />
+                <ChevronDown size={15} strokeWidth={2} />
               ) : (
-                <ChevronRight size={14} strokeWidth={2} />
+                <ChevronRight size={15} strokeWidth={2} />
               )
             }
             onClick={() => toggle(`runs:${cid}`)}
@@ -149,13 +149,13 @@ export function FileTree({ focus, selectedId, onOpen }: Props) {
                       icon={
                         open ? (
                           <FolderOpen
-                            size={16}
+                            size={18}
                             strokeWidth={1.75}
                             className="ft-icon ft-icon-folder"
                           />
                         ) : (
                           <PlayCircle
-                            size={16}
+                            size={18}
                             strokeWidth={1.75}
                             className="ft-icon ft-icon-run"
                           />
@@ -166,9 +166,9 @@ export function FileTree({ focus, selectedId, onOpen }: Props) {
                       twist={
                         (run.files || []).length ? (
                           open ? (
-                            <ChevronDown size={14} strokeWidth={2} />
+                            <ChevronDown size={15} strokeWidth={2} />
                           ) : (
-                            <ChevronRight size={14} strokeWidth={2} />
+                            <ChevronRight size={15} strokeWidth={2} />
                           )
                         ) : undefined
                       }

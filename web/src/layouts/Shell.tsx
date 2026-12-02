@@ -19,7 +19,7 @@ const NAV: { id: AppView; label: string }[] = [
 
 export function Shell({ view, onViewChange, statusLines = [], main, side }: Props) {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: "luckycat-shell-main-side",
+    id: "luckycat-shell-main-side-v2",
     storage: localStorage,
   });
 
@@ -56,21 +56,21 @@ export function Shell({ view, onViewChange, statusLines = [], main, side }: Prop
       </aside>
 
       <Group
-        id="luckycat-shell-main-side"
+        id="luckycat-shell-main-side-v2"
         orientation="horizontal"
         className="shell-workspace"
         defaultLayout={defaultLayout}
         onLayoutChanged={onLayoutChanged}
       >
-        <Panel id="main" minSize="40%" defaultSize="72%" className="shell-panel">
+        <Panel id="main" minSize="40%" defaultSize="64%" className="shell-panel">
           <section className={`stage${view === "chat" ? " chat-stage" : ""}`}>{main}</section>
         </Panel>
         <Separator className="panel-sep" title="拖拽调整对话/主区与文件栏宽度" />
         <Panel
           id="side"
-          minSize="240px"
-          defaultSize="28%"
-          maxSize="48%"
+          minSize="280px"
+          defaultSize="36%"
+          maxSize="50%"
           className="shell-panel"
         >
           <aside className="side" aria-label="详情侧栏">
