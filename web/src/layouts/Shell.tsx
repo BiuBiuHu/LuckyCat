@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   CalendarDays,
   Eye,
+  Github,
   LayoutDashboard,
   MessageSquare,
   PanelLeftClose,
@@ -115,6 +116,17 @@ export function Shell({
                 </div>
               ))
             : null}
+          <a
+            className="rail-github"
+            href="https://github.com/BiuBiuHu/LuckyCat"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="GitHub · 点赞 / 提 PR"
+            aria-label="在新标签打开 LuckyCat GitHub 仓库"
+          >
+            <Github size={16} strokeWidth={1.85} />
+            {!railCollapsed ? <span>GitHub</span> : null}
+          </a>
           {onLogout ? (
             <button
               type="button"
