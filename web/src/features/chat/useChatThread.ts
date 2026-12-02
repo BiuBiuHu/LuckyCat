@@ -73,11 +73,15 @@ export function useChatThread({
           messages: { role: string; content?: string; run_id?: string }[];
         }>(`/api/conversations/${encodeURIComponent(cid)}/messages`);
         const msgs = data.messages || [];
-        const built: ThreadMessage[] = [];
-        for (const m of msgs) {
-          if (m.role === "user") {
-            built.push({ id: uid("u"), role: "user", content: m.content || "" });
-          } else {
+        const built: ThreadMessage[] = await Promise.all(
+          msgs.map(async (m) => {
+            if (m.role === "user") {
+              return {
+                id: uid("u"),
+                role: "user" as const,
+                content: m.content || "",
+              };
+            }
             const id = uid("a");
             let steps: AssistantMessage["steps"] = [];
             let elapsedLabel = "";
@@ -95,9 +99,9 @@ export function useChatThread({
                 /* ignore */
               }
             }
-            built.push({
+            return {
               id,
-              role: "assistant",
+              role: "assistant" as const,
               runId: m.run_id,
               live: false,
               steps,
@@ -108,9 +112,9 @@ export function useChatThread({
               errorText: "",
               result: null,
               showCancel: false,
-            });
-          }
-        }
+            };
+          })
+        );
         setMessages(built);
       } catch {
         /* ignore */

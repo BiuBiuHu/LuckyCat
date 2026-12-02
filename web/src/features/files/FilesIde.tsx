@@ -431,6 +431,10 @@ export function FilesIde({
                     scrollBeyondLastLine: false,
                     renderLineHighlight: "none",
                     domReadOnly: true,
+                    unicodeHighlight: {
+                      ambiguousCharacters: false,
+                      invisibleCharacters: false,
+                    },
                   }}
                 />
               </div>
