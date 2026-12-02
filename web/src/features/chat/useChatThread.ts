@@ -1,0 +1,405 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, apiUrl } from "@/api/client";
+import { readSseStream } from "@/api/sse";
+import { appendStream, replaySteps, upsertStep } from "./processSteps";
+import type {
+  AssistantMessage,
+  ChatResult,
+  ChatStatusKind,
+  PendingImage,
+  ThreadMessage,
+} from "./types";
+
+function uid(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+type Opts = {
+  conversationId: string;
+  onConversationId: (id: string) => void;
+  runMode: string;
+  onComplete?: (result: ChatResult) => void;
+};
+
+export function useChatThread({
+  conversationId,
+  onConversationId,
+  runMode,
+  onComplete,
+}: Opts) {
+  const [messages, setMessages] = useState<ThreadMessage[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [statusKind, setStatusKind] = useState<ChatStatusKind>("live");
+  const [statusText, setStatusText] = useState("已连接");
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
+  const [lastQuery, setLastQuery] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+  const liveIdRef = useRef<string | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const suppressRestoreRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+
+  const setConversationFromStream = useCallback(
+    (id: string) => {
+      if (!id) return;
+      suppressRestoreRef.current = true;
+      onConversationId(id);
+    },
+    [onConversationId]
+  );
+
+  const patchAssistant = useCallback((id: string, patch: Partial<AssistantMessage>) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.role === "assistant" && m.id === id ? { ...m, ...patch } : m))
+    );
+  }, []);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current != null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const restore = useCallback(
+    async (cid: string) => {
+      if (!cid) {
+        setMessages([]);
+        return;
+      }
+      try {
+        const data = await api<{
+          messages: { role: string; content?: string; run_id?: string }[];
+        }>(`/api/conversations/${encodeURIComponent(cid)}/messages`);
+        const msgs = data.messages || [];
+        const built: ThreadMessage[] = [];
+        for (const m of msgs) {
+          if (m.role === "user") {
+            built.push({ id: uid("u"), role: "user", content: m.content || "" });
+          } else {
+            const id = uid("a");
+            let steps: AssistantMessage["steps"] = [];
+            let elapsedLabel = "";
+            if (m.run_id) {
+              try {
+                const run = await api<{
+                  steps?: unknown[];
+                  meta?: { elapsed_s?: number | string };
+                }>(`/api/runs/${encodeURIComponent(m.run_id)}`);
+                steps = replaySteps(run.steps || []);
+                if (run.meta?.elapsed_s != null) {
+                  elapsedLabel = `耗时 ${run.meta.elapsed_s}s`;
+                }
+              } catch {
+                /* ignore */
+              }
+            }
+            built.push({
+              id,
+              role: "assistant",
+              runId: m.run_id,
+              live: false,
+              steps,
+              stepsOpen: false,
+              elapsedLabel,
+              bodyText: "",
+              conclusion: m.content || "",
+              errorText: "",
+              result: null,
+              showCancel: false,
+            });
+          }
+        }
+        setMessages(built);
+      } catch {
+        /* ignore */
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (suppressRestoreRef.current) {
+      suppressRestoreRef.current = false;
+      return;
+    }
+    void restore(conversationId);
+  }, [conversationId, restore]);
+
+  const cancelChat = useCallback(async () => {
+    if (conversationId) {
+      try {
+        await api("/api/chat/cancel", {
+          method: "POST",
+          body: JSON.stringify({ conversation_id: conversationId }),
+        });
+      } catch {
+        /* ignore */
+      }
+    }
+    abortRef.current?.abort();
+  }, [conversationId]);
+
+  const sendMessage = useCallback(
+    async (text: string, opts: { verify?: boolean; skipUserBubble?: boolean } = {}) => {
+      const message = (text || "").trim();
+      const images = pendingImages.slice(0, 3);
+      if ((!message && !images.length) || busy) return;
+      setLastQuery(message);
+      if (!opts.skipUserBubble) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: uid("u"),
+            role: "user",
+            content: message || `（附图 ×${images.length}）`,
+          },
+        ]);
+      }
+      setPendingImages([]);
+      setBusy(true);
+      setStatusKind("busy");
+      setStatusText("研究执行中…");
+
+      const assistantId = uid("a");
+      liveIdRef.current = assistantId;
+      const t0 = Date.now();
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: assistantId,
+          role: "assistant",
+          live: true,
+          steps: [],
+          stepsOpen: true,
+          elapsedLabel: "计时中…",
+          bodyText: "正在执行…",
+          conclusion: "",
+          errorText: "",
+          result: null,
+          showCancel: true,
+        },
+      ]);
+      clearTimer();
+      timerRef.current = window.setInterval(() => {
+        const sec = ((Date.now() - t0) / 1000).toFixed(1);
+        patchAssistant(assistantId, { elapsedLabel: `已用 ${sec}s` });
+      }, 200);
+
+      const abort = new AbortController();
+      abortRef.current = abort;
+      let firstTokenMs: number | null = null;
+      const box: {
+        result: ChatResult | null;
+        failed: { message?: string; step?: string } | null;
+      } = { result: null, failed: null };
+
+      try {
+        const body: Record<string, unknown> = {
+          message,
+          mode: runMode,
+          verify: !!opts.verify,
+          async: false,
+        };
+        if (images.length) {
+          body.images = images.map((img) => ({
+            data_url: img.data_url,
+            name: img.name,
+          }));
+        }
+        if (conversationId) body.conversation_id = conversationId;
+
+        const resp = await fetch(apiUrl("/api/chat/stream"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream",
+          },
+          body: JSON.stringify(body),
+          signal: abort.signal,
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+        await readSseStream(
+          resp,
+          (ev, raw) => {
+            const payload = raw as ChatResult & {
+              conversation_id?: string;
+              message?: string;
+              step?: string;
+              label?: string;
+              status?: string;
+              summary?: string;
+              detail?: string;
+              type?: string;
+              stream_type?: string;
+              text?: string;
+              elapsed_ms?: number;
+            };
+            if (payload.conversation_id) {
+              setConversationFromStream(payload.conversation_id);
+            }
+            if (ev === "step") {
+              if (firstTokenMs == null) firstTokenMs = Date.now() - t0;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.role === "assistant" && m.id === assistantId
+                    ? { ...m, steps: upsertStep(m.steps, payload) }
+                    : m
+                )
+              );
+            } else if (ev === "llm") {
+              if (firstTokenMs == null) firstTokenMs = Date.now() - t0;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.role === "assistant" && m.id === assistantId
+                    ? { ...m, steps: appendStream(m.steps, payload) }
+                    : m
+                )
+              );
+            } else if (ev === "result") {
+              box.result = payload;
+            } else if (ev === "error") {
+              box.failed = payload;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.role === "assistant" && m.id === assistantId
+                    ? {
+                        ...m,
+                        steps: upsertStep(m.steps, {
+                          step: payload.step || "error",
+                          label: "失败",
+                          status: "failed",
+                          summary: payload.message || "错误",
+                        }),
+                      }
+                    : m
+                )
+              );
+            }
+          },
+          abort.signal
+        );
+
+        clearTimer();
+        const wall = ((Date.now() - t0) / 1000).toFixed(1);
+        if (box.failed && !box.result) {
+          patchAssistant(assistantId, {
+            live: false,
+            showCancel: false,
+            stepsOpen: false,
+            elapsedLabel: `耗时 ${wall}s`,
+            bodyText: "",
+            errorText: `执行失败${box.failed.step ? `（步骤 ${box.failed.step}）` : ""}：${
+              box.failed.message || ""
+            }`,
+          });
+          setStatusKind("err");
+          setStatusText("出错");
+        } else if (box.result) {
+          const result = box.result;
+          if (firstTokenMs != null) result.first_token_ms = firstTokenMs;
+          result.wall_s = wall;
+          if (result.conversation_id) setConversationFromStream(result.conversation_id);
+          patchAssistant(assistantId, {
+            live: false,
+            showCancel: false,
+            stepsOpen: false,
+            elapsedLabel: `耗时 ${result.elapsed_s ?? wall}s`,
+            bodyText: "",
+            conclusion: result.assistant_text || "已完成。",
+            result,
+            runId: result.run_id,
+          });
+          setStatusKind("live");
+          setStatusText(
+            `完成 · 首事件 ${
+              firstTokenMs != null ? (firstTokenMs / 1000).toFixed(1) : "—"
+            }s · 总 ${result.elapsed_s ?? wall}s`
+          );
+          onCompleteRef.current?.(result);
+        }
+      } catch (e) {
+        clearTimer();
+        const wall = ((Date.now() - t0) / 1000).toFixed(1);
+        if (e instanceof DOMException && e.name === "AbortError") {
+          patchAssistant(assistantId, {
+            live: false,
+            showCancel: false,
+            elapsedLabel: `耗时 ${wall}s`,
+            bodyText: "已取消。",
+            steps: upsertStep([], {
+              step: "cancelled",
+              label: "已取消",
+              status: "failed",
+              summary: "用户取消",
+            }),
+          });
+          setStatusKind("live");
+          setStatusText("已取消");
+        } else {
+          const msg = e instanceof Error ? e.message : String(e);
+          patchAssistant(assistantId, {
+            live: false,
+            showCancel: false,
+            elapsedLabel: `耗时 ${wall}s`,
+            bodyText: "",
+            errorText: `执行失败：${msg}`,
+            steps: upsertStep([], {
+              step: "error",
+              label: "失败",
+              status: "failed",
+              summary: msg,
+            }),
+          });
+          setStatusKind("err");
+          setStatusText("出错");
+        }
+      } finally {
+        setBusy(false);
+        abortRef.current = null;
+        liveIdRef.current = null;
+        clearTimer();
+      }
+    },
+    [
+      busy,
+      clearTimer,
+      conversationId,
+      patchAssistant,
+      pendingImages,
+      runMode,
+      setConversationFromStream,
+    ]
+  );
+
+  const newConversation = useCallback(() => {
+    abortRef.current?.abort();
+    setMessages([]);
+    setPendingImages([]);
+    onConversationId("");
+    localStorage.removeItem("luckycat.conversation_id");
+    setStatusKind("live");
+    setStatusText("已连接");
+  }, [onConversationId]);
+
+  const toggleSteps = useCallback((id: string, open: boolean) => {
+    patchAssistant(id, { stepsOpen: open });
+  }, [patchAssistant]);
+
+  return {
+    messages,
+    busy,
+    statusKind,
+    statusText,
+    pendingImages,
+    setPendingImages,
+    lastQuery,
+    sendMessage,
+    cancelChat,
+    newConversation,
+    restore,
+    toggleSteps,
+  };
+}

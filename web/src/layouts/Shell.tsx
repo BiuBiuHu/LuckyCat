@@ -45,7 +45,7 @@ export function Shell({ view, onViewChange, statusLines = [], main, side }: Prop
               {line}
             </div>
           ))}
-          <div className="cap muted">React SPA 脚手架 · API only</div>
+          <div className="cap muted">React SPA · API only</div>
         </div>
       </aside>
       <section className={`stage${view === "chat" ? " chat-stage" : ""}`}>{main}</section>

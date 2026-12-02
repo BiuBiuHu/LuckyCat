@@ -147,7 +147,7 @@ location / { try_files $uri $uri/ /index.html; }
 | M1 | 现网 IDE 文件 Tab | **完成**（`?v=20261202-ide-tabs`） | 「文件」Tab 仅 jsTree；点文件旁开可关 Tab；CodeMirror 全高；ECS 截图 |
 | M2 | 本方案文档 | **完成** | 本文件 |
 | M3 | Vite/React 脚手架 | **完成** | `web/` 可 `npm run build`；代理 `/api`；Shell 三视图 + FilesIde（react-complex-tree + Monaco） |
-| M4 | 迁对话+文件 IDE | 待办 | Chat 三栏 + SSE + 文件 IDE 对齐 M1 |
+| M4 | 迁对话+文件 IDE | **完成**（`web/`） | Chat 三栏 + `/api/chat/stream` SSE + FilesIde（树 Tab / 多文件 Tab / Monaco）对齐 M1 |
 | M5 | 迁持仓 / 日更 | 待办 | 功能与现网 parity |
 | M6 | nginx 切 `web/dist` | 待办 | 公网默认 SPA；`frontend/` 归档 |
 
