@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { api } from "@/api/client";
 import { Composer } from "@/features/chat/Composer";
 import { SessionList } from "@/features/chat/SessionList";
@@ -35,6 +36,10 @@ export function ChatView({
 }: Props) {
   const [draft, setDraft] = useState("");
   const { conversations, refresh: refreshSessions } = useConversations(filesRefreshKey);
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: "luckycat-chat-sessions-thread",
+    storage: localStorage,
+  });
 
   const onComplete = useCallback(
     (result: ChatResult) => {
@@ -120,42 +125,53 @@ export function ChatView({
   };
 
   return (
-    <div className="chat-harness">
-      <SessionList
-        conversations={conversations}
-        conversationId={conversationId}
-        onSelect={selectConversation}
-        onNew={handleNew}
-      />
-      <div className="chat-pane">
-        <header className="stage-head chat-head">
-          <div>
-            <h1>主对话</h1>
-            <p className="hint">复盘 / 深研过程在此追问；右侧浏览本会话文件。</p>
-          </div>
-          <div className="head-meta">
-            <span className={`dot ${chat.statusKind}`} />
-            <span>{chat.statusText}</span>
-          </div>
-        </header>
-        <div className="suggest">结合当前持仓，可先问今日哪些该卖、哪些可加仓。</div>
-        <Thread
-          messages={chat.messages}
-          onCancel={() => void chat.cancelChat()}
-          onOpenReport={openReport}
-          onVerify={verify}
-          onToggleSteps={chat.toggleSteps}
+    <Group
+      id="luckycat-chat-sessions-thread"
+      orientation="horizontal"
+      className="chat-harness"
+      defaultLayout={defaultLayout}
+      onLayoutChanged={onLayoutChanged}
+    >
+      <Panel id="sessions" defaultSize="220px" minSize="160px" maxSize="40%" className="shell-panel">
+        <SessionList
+          conversations={conversations}
+          conversationId={conversationId}
+          onSelect={selectConversation}
+          onNew={handleNew}
         />
-        <Composer
-          busy={chat.busy}
-          value={draft}
-          onChange={setDraft}
-          pendingImages={chat.pendingImages}
-          onPendingImages={chat.setPendingImages}
-          onSend={(text) => void chat.sendMessage(text)}
-          onDaily={() => void runDaily()}
-        />
-      </div>
-    </div>
+      </Panel>
+      <Separator className="panel-sep" title="拖拽调整会话列表与对话区宽度" />
+      <Panel id="thread" minSize="45%" className="shell-panel">
+        <div className="chat-pane">
+          <header className="stage-head chat-head">
+            <div>
+              <h1>主对话</h1>
+              <p className="hint">复盘 / 深研过程在此追问；右侧浏览本会话文件。</p>
+            </div>
+            <div className="head-meta">
+              <span className={`dot ${chat.statusKind}`} />
+              <span>{chat.statusText}</span>
+            </div>
+          </header>
+          <div className="suggest">结合当前持仓，可先问今日哪些该卖、哪些可加仓。</div>
+          <Thread
+            messages={chat.messages}
+            onCancel={() => void chat.cancelChat()}
+            onOpenReport={openReport}
+            onVerify={verify}
+            onToggleSteps={chat.toggleSteps}
+          />
+          <Composer
+            busy={chat.busy}
+            value={draft}
+            onChange={setDraft}
+            pendingImages={chat.pendingImages}
+            onPendingImages={chat.setPendingImages}
+            onSend={(text) => void chat.sendMessage(text)}
+            onDaily={() => void runDaily()}
+          />
+        </div>
+      </Panel>
+    </Group>
   );
 }

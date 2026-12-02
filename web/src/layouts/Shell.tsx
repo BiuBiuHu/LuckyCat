@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 
 export type AppView = "holdings" | "chat" | "daily";
 
@@ -17,6 +18,11 @@ const NAV: { id: AppView; label: string }[] = [
 ];
 
 export function Shell({ view, onViewChange, statusLines = [], main, side }: Props) {
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: "luckycat-shell-main-side",
+    storage: localStorage,
+  });
+
   return (
     <div className={`shell${view === "chat" ? " chat-mode" : ""}`}>
       <aside className="rail" aria-label="导航">
@@ -48,10 +54,30 @@ export function Shell({ view, onViewChange, statusLines = [], main, side }: Prop
           <div className="cap muted">React SPA · API only</div>
         </div>
       </aside>
-      <section className={`stage${view === "chat" ? " chat-stage" : ""}`}>{main}</section>
-      <aside className="side" aria-label="详情侧栏">
-        {side}
-      </aside>
+
+      <Group
+        id="luckycat-shell-main-side"
+        orientation="horizontal"
+        className="shell-workspace"
+        defaultLayout={defaultLayout}
+        onLayoutChanged={onLayoutChanged}
+      >
+        <Panel id="main" minSize="40%" defaultSize="72%" className="shell-panel">
+          <section className={`stage${view === "chat" ? " chat-stage" : ""}`}>{main}</section>
+        </Panel>
+        <Separator className="panel-sep" title="拖拽调整对话/主区与文件栏宽度" />
+        <Panel
+          id="side"
+          minSize="240px"
+          defaultSize="28%"
+          maxSize="48%"
+          className="shell-panel"
+        >
+          <aside className="side" aria-label="详情侧栏">
+            {side}
+          </aside>
+        </Panel>
+      </Group>
     </div>
   );
 }

@@ -115,12 +115,13 @@ LuckyCat/
 
 | 能力 | 过渡期（现 `frontend/`） | React 目标 |
 |------|-------------------------|------------|
-| 文件树 | **jsTree 3.3**（jQuery 插件，CDN） | **react-complex-tree** |
+| 文件树 | **jsTree 3.3**（jQuery 插件，CDN） | **lucide-react** 图标 + 现代 FileTree（字号加大） |
 | 编辑器 | **CodeMirror 5**（已用） | **Monaco**（`@monaco-editor/react`）只读 |
-| Tab 栏 | 轻量 IDE tab strip（可关、多开） | 同交互；可选 **dockview** 若需拖拽分屏 |
+| 分栏 | 固定宽 | **react-resizable-panels**（对话区 ↔ 文件栏可拖） |
+| Tab 栏 | 轻量 IDE tab strip（可关、多开） | 同交互 + lucide 文件类型图标 |
 | Markdown 气泡 | marked | `react-markdown` + 消毒 |
 
-原则：树 / 编辑器 /（可选）dock **不自研**；Tab 条仅做状态编排。
+原则：树图标 / 编辑器 / 分栏用成熟开源；FileTree 仅为 lucide 组合壳。
 
 ## 6. nginx / 部署
 
@@ -149,7 +150,7 @@ location / { try_files $uri $uri/ /index.html; }
 | M3 | Vite/React 脚手架 | **完成** | `web/` 可 `npm run build`；代理 `/api`；Shell 三视图 + FilesIde（react-complex-tree + Monaco） |
 | M4 | 迁对话+文件 IDE | **完成**（`web/`） | Chat 三栏 + `/api/chat/stream` SSE + FilesIde（树 Tab / 多文件 Tab / Monaco）对齐 M1 |
 | M5 | 迁持仓 / 日更 | **完成**（`web/`） | 持仓大盘+为何侧栏；日更 alerts/ledger/window/md；跑复盘/日更 |
-| M6 | nginx 切 `web/dist` | 待办 | 公网默认 SPA；`frontend/` 归档 |
+| M6 | nginx 切 `web/dist` | **完成** | 公网默认 SPA（含可拖分栏 + lucide 文件树）；`frontend/` 留作回滚 |
 
 安全与产品红线全程不变。每完成一里程碑向 T-51 回报。
 

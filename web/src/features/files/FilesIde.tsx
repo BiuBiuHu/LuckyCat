@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  ControlledTreeEnvironment,
-  Tree,
-  type TreeItem,
-  type TreeItemIndex,
-} from "react-complex-tree";
-import "react-complex-tree/lib/style-modern.css";
 import Editor from "@monaco-editor/react";
+import { FileCode2, FileJson, FileText, X } from "lucide-react";
 import { api, apiText, apiUrl } from "@/api/client";
-import type { ConversationNode, OpenTab, TreeFile } from "./types";
+import { FileTree, type TreeOpenTarget } from "./FileTree";
+import type { ConversationNode, OpenTab } from "./types";
 
 type Props = {
   conversationId: string;
@@ -17,13 +12,6 @@ type Props = {
   onOpenRequestHandled?: () => void;
   clearTabsKey?: number;
 };
-
-type ItemData =
-  | { type: "root" }
-  | { type: "folder"; label: string }
-  | { type: "cfile"; cid: string; file: TreeFile }
-  | { type: "rfile"; rid: string; file: TreeFile }
-  | { type: "run"; rid: string; status?: string };
 
 function languageFor(name: string): string {
   const n = name.toLowerCase();
@@ -47,62 +35,6 @@ function statusLabel(st?: string): string {
   return m[st || ""] || st || "";
 }
 
-function buildItems(focus: ConversationNode | null): Record<TreeItemIndex, TreeItem<ItemData>> {
-  const items: Record<TreeItemIndex, TreeItem<ItemData>> = {
-    root: { index: "root", isFolder: true, children: [], data: { type: "root" } },
-  };
-  if (!focus) return items;
-  const cid = focus.conversation_id;
-  const children: TreeItemIndex[] = [];
-
-  (focus.files || []).forEach((f) => {
-    const id = `cf:${cid}:${f.name}`;
-    items[id] = {
-      index: id,
-      children: [],
-      data: { type: "cfile", cid, file: f },
-    };
-    children.push(id);
-  });
-
-  const runs = focus.runs || [];
-  if (runs.length) {
-    const runsId = `runs:${cid}`;
-    const runChildren: TreeItemIndex[] = [];
-    runs.forEach((run) => {
-      const rid = run.run_id;
-      const runId = `run:${rid}`;
-      const fileKids: TreeItemIndex[] = [];
-      (run.files || []).forEach((f) => {
-        const fid = `rf:${rid}:${f.name}`;
-        items[fid] = {
-          index: fid,
-          children: [],
-          data: { type: "rfile", rid, file: f },
-        };
-        fileKids.push(fid);
-      });
-      items[runId] = {
-        index: runId,
-        isFolder: true,
-        children: fileKids,
-        data: { type: "run", rid, status: run.status },
-      };
-      runChildren.push(runId);
-    });
-    items[runsId] = {
-      index: runsId,
-      isFolder: true,
-      children: runChildren,
-      data: { type: "folder", label: `runs（${runs.length}）` },
-    };
-    children.push(runsId);
-  }
-
-  items.root = { ...items.root, children };
-  return items;
-}
-
 function upsertTab(prev: OpenTab[], tab: OpenTab): OpenTab[] {
   const i = prev.findIndex((t) => t.id === tab.id);
   if (i >= 0) {
@@ -111,6 +43,15 @@ function upsertTab(prev: OpenTab[], tab: OpenTab): OpenTab[] {
     return next;
   }
   return [...prev, tab];
+}
+
+function tabIcon(title: string, nameHint?: string) {
+  const n = (nameHint || title || "").toLowerCase();
+  if (n.endsWith(".json") || n.endsWith(".ndjson")) {
+    return <FileJson size={14} strokeWidth={1.75} />;
+  }
+  if (n.endsWith(".md")) return <FileText size={14} strokeWidth={1.75} />;
+  return <FileCode2 size={14} strokeWidth={1.75} />;
 }
 
 export function FilesIde({
@@ -122,9 +63,7 @@ export function FilesIde({
 }: Props) {
   const [conversations, setConversations] = useState<ConversationNode[]>([]);
   const [error, setError] = useState("");
-  const [expandedItems, setExpandedItems] = useState<TreeItemIndex[]>(["root"]);
-  const [selectedItems, setSelectedItems] = useState<TreeItemIndex[]>([]);
-  const [focusedItem, setFocusedItem] = useState<TreeItemIndex>();
+  const [selectedId, setSelectedId] = useState("");
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("files");
 
@@ -132,7 +71,7 @@ export function FilesIde({
     () => conversations.find((c) => c.conversation_id === conversationId) || null,
     [conversations, conversationId]
   );
-  const items = useMemo(() => buildItems(focus), [focus]);
+
   const fileCount = useMemo(() => {
     if (!focus) return 0;
     return (
@@ -158,16 +97,10 @@ export function FilesIde({
   }, [refresh, conversationId, refreshKey]);
 
   useEffect(() => {
-    if (!focus) return;
-    setExpandedItems((prev) =>
-      Array.from(new Set([...prev, "root", `runs:${focus.conversation_id}`]))
-    );
-  }, [focus]);
-
-  useEffect(() => {
     if (!openRequest) return;
     setOpenTabs((prev) => upsertTab(prev, openRequest));
     setActiveTabId(openRequest.id);
+    setSelectedId(openRequest.id);
     onOpenRequestHandled?.();
   }, [openRequest, onOpenRequestHandled]);
 
@@ -175,6 +108,7 @@ export function FilesIde({
     if (!clearTabsKey) return;
     setOpenTabs([]);
     setActiveTabId("files");
+    setSelectedId("");
   }, [clearTabsKey]);
 
   const activeTab = openTabs.find((t) => t.id === activeTabId) || null;
@@ -182,11 +116,13 @@ export function FilesIde({
   const openTextTab = useCallback((tab: Extract<OpenTab, { kind: "text" }>) => {
     setOpenTabs((prev) => upsertTab(prev, tab));
     setActiveTabId(tab.id);
+    setSelectedId(tab.id);
   }, []);
 
   const openImageTab = useCallback((tab: Extract<OpenTab, { kind: "image" }>) => {
     setOpenTabs((prev) => upsertTab(prev, tab));
     setActiveTabId(tab.id);
+    setSelectedId(tab.id);
   }, []);
 
   const closeTab = useCallback((id: string) => {
@@ -206,7 +142,14 @@ export function FilesIde({
       try {
         const data = await api<{
           meta?: Record<string, unknown>;
-          steps?: { status?: string; kind?: string; label?: string; step?: string; detail?: string; summary?: string }[];
+          steps?: {
+            status?: string;
+            kind?: string;
+            label?: string;
+            step?: string;
+            detail?: string;
+            summary?: string;
+          }[];
         }>(`/api/runs/${encodeURIComponent(rid)}`);
         const meta = data.meta || {};
         const steps = data.steps || [];
@@ -254,30 +197,34 @@ export function FilesIde({
     [openTextTab]
   );
 
-  const openNode = useCallback(
-    async (item: TreeItem<ItemData>) => {
-      const d = item.data;
-      if (d.type === "cfile") {
-        const id = String(item.index);
-        const name = d.file.name;
-        const title = d.file.title || name;
-        if (openTabs.some((t) => t.id === id)) {
-          setActiveTabId(id);
-          return;
-        }
-        if (d.file.kind === "image" || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
+  const onTreeOpen = useCallback(
+    async (target: TreeOpenTarget) => {
+      setSelectedId(target.id);
+      if (target.kind === "run") {
+        await openRunSummary(target.rid, target.status);
+        return;
+      }
+      if (openTabs.some((t) => t.id === target.id)) {
+        setActiveTabId(target.id);
+        return;
+      }
+      const file = target.file;
+      const name = file.name;
+      const title = file.title || name;
+      if (target.kind === "cfile") {
+        if (file.kind === "image" || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
           openImageTab({
-            id,
+            id: target.id,
             title,
             kind: "image",
             url: apiUrl(
-              `/api/conversations/${encodeURIComponent(d.cid)}/files/${encodeURIComponent(name)}`
+              `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`
             ),
           });
           return;
         }
         const text = await apiText(
-          `/api/conversations/${encodeURIComponent(d.cid)}/files/${encodeURIComponent(name)}`
+          `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`
         );
         let body = text;
         if (/\.json$/i.test(name) && !/\.ndjson$/i.test(name)) {
@@ -287,26 +234,13 @@ export function FilesIde({
             /* keep */
           }
         }
-        openTextTab({ id, title, kind: "text", nameHint: name, text: body });
+        openTextTab({ id: target.id, title, kind: "text", nameHint: name, text: body });
         return;
       }
-      if (d.type === "rfile") {
-        const id = String(item.index);
-        if (openTabs.some((t) => t.id === id)) {
-          setActiveTabId(id);
-          return;
-        }
-        const name = d.file.name;
-        const title = d.file.title || name;
-        const text = await apiText(
-          `/api/runs/${encodeURIComponent(d.rid)}/files/${encodeURIComponent(name)}`
-        );
-        openTextTab({ id, title, kind: "text", nameHint: name, text });
-        return;
-      }
-      if (d.type === "run") {
-        await openRunSummary(d.rid, d.status);
-      }
+      const text = await apiText(
+        `/api/runs/${encodeURIComponent(target.rid)}/files/${encodeURIComponent(name)}`
+      );
+      openTextTab({ id: target.id, title, kind: "text", nameHint: name, text });
     },
     [openImageTab, openRunSummary, openTabs, openTextTab]
   );
@@ -329,6 +263,9 @@ export function FilesIde({
             title={tab.title}
             onClick={() => setActiveTabId(tab.id)}
           >
+            <span className="ide-tab-ico">
+              {tab.kind === "text" ? tabIcon(tab.title, tab.nameHint) : <FileCode2 size={14} />}
+            </span>
             <span className="ide-tab-label">{tab.title}</span>
             <span
               className="ide-tab-close"
@@ -346,7 +283,7 @@ export function FilesIde({
                 }
               }}
             >
-              ×
+              <X size={12} strokeWidth={2.25} />
             </span>
           </button>
         ))}
@@ -368,38 +305,7 @@ export function FilesIde({
               <div className="empty">本会话生成的报告与 run 产物会出现在这里。</div>
             ) : (
               <div className="tree-host">
-                <ControlledTreeEnvironment<ItemData>
-                  items={items}
-                  getItemTitle={(item) => {
-                    const d = item.data;
-                    if (d.type === "cfile" || d.type === "rfile") {
-                      return d.file.title || d.file.name;
-                    }
-                    if (d.type === "run") {
-                      return `${shortId(d.rid)}${
-                        d.status ? ` · ${statusLabel(d.status)}` : ""
-                      }`;
-                    }
-                    if (d.type === "folder") return d.label;
-                    return "files";
-                  }}
-                  viewState={{
-                    "files-tree": { expandedItems, selectedItems, focusedItem },
-                  }}
-                  onExpandItem={(item) =>
-                    setExpandedItems((prev) => [...prev, item.index])
-                  }
-                  onCollapseItem={(item) =>
-                    setExpandedItems((prev) => prev.filter((i) => i !== item.index))
-                  }
-                  onSelectItems={(ids) => setSelectedItems(ids)}
-                  onFocusItem={(item) => setFocusedItem(item.index)}
-                  onPrimaryAction={(item) => {
-                    void openNode(item);
-                  }}
-                >
-                  <Tree treeId="files-tree" rootItem="root" treeLabel="本对话文件" />
-                </ControlledTreeEnvironment>
+                <FileTree focus={focus} selectedId={selectedId} onOpen={(t) => void onTreeOpen(t)} />
               </div>
             )}
           </div>
@@ -426,7 +332,7 @@ export function FilesIde({
                     readOnly: true,
                     minimap: { enabled: false },
                     wordWrap: "on",
-                    fontSize: 12,
+                    fontSize: 13,
                     lineNumbers: "on",
                     scrollBeyondLastLine: false,
                     renderLineHighlight: "none",
