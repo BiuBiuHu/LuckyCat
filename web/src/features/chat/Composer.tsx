@@ -22,6 +22,10 @@ const MAX_IMAGES = 3;
 const MAX_BYTES = 4 * 1024 * 1024;
 const ACCEPT = /^image\/(jpeg|png|gif|webp)$/i;
 
+function fileKey(f: File): string {
+  return `${f.type}|${f.size}|${f.lastModified}|${f.name}`;
+}
+
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -43,6 +47,9 @@ export function Composer({
 }: Props) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const pendingRef = useRef(pendingImages);
+  pendingRef.current = pendingImages;
+  const pasteLock = useRef(false);
 
   const autoGrow = () => {
     const el = taRef.current;
@@ -60,8 +67,15 @@ export function Composer({
 
   const appendImageFiles = async (files: File[]) => {
     if (!files.length) return;
-    const next = [...pendingImages];
+    const next = [...pendingRef.current];
+    const seenData = new Set(next.map((p) => p.data_url));
+    const seenKeys = new Set<string>();
+
     for (const f of files) {
+      const key = fileKey(f);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
       if (next.length >= MAX_IMAGES) {
         onStatus?.("err", `最多附带 ${MAX_IMAGES} 张图片`);
         break;
@@ -73,6 +87,8 @@ export function Composer({
       }
       try {
         const data_url = await fileToDataUrl(f);
+        if (seenData.has(data_url)) continue;
+        seenData.add(data_url);
         const stamp = Date.now().toString(36);
         next.push({
           name: f.name || `paste-${stamp}.png`,
@@ -83,7 +99,36 @@ export function Composer({
         onStatus?.("err", "读取图片失败");
       }
     }
-    if (next.length !== pendingImages.length) onPendingImages(next);
+    if (next.length !== pendingRef.current.length) {
+      pendingRef.current = next;
+      onPendingImages(next);
+    }
+  };
+
+  const collectPasteImages = (cd: DataTransfer): File[] => {
+    // Prefer FileList; items often duplicate the same blob as a second File.
+    const fromFiles = Array.from(cd.files || []).filter((f) => ACCEPT.test(f.type));
+    if (fromFiles.length) {
+      const seen = new Set<string>();
+      return fromFiles.filter((f) => {
+        const k = fileKey(f);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    }
+    const seen = new Set<string>();
+    const out: File[] = [];
+    for (const it of Array.from(cd.items || [])) {
+      if (!ACCEPT.test(it.type)) continue;
+      const f = it.getAsFile();
+      if (!f) continue;
+      const k = fileKey(f);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(f);
+    }
+    return out;
   };
 
   return (
@@ -96,25 +141,27 @@ export function Composer({
         requestAnimationFrame(autoGrow);
       }}
     >
-      <div className="chips">
-        {CHIPS.map((c) => (
-          <button
-            key={c.label}
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              onChange(c.q);
-              onSend(c.q);
-              onChange("");
-            }}
-          >
-            {c.label}
+      {!pendingImages.length ? (
+        <div className="chips">
+          {CHIPS.map((c) => (
+            <button
+              key={c.label}
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                onChange(c.q);
+                onSend(c.q);
+                onChange("");
+              }}
+            >
+              {c.label}
+            </button>
+          ))}
+          <button type="button" disabled={busy} onClick={() => onDaily?.()}>
+            跑日更（台账+告警）
           </button>
-        ))}
-        <button type="button" disabled={busy} onClick={() => onDaily?.()}>
-          跑日更（台账+告警）
-        </button>
-      </div>
+        </div>
+      ) : null}
       {pendingImages.length ? (
         <div className="attach-row">
           {pendingImages.map((img, i) => (
@@ -161,21 +208,16 @@ export function Composer({
           onPaste={(e) => {
             const cd = e.clipboardData;
             if (!cd) return;
-            const fromItems = Array.from(cd.items || [])
-              .filter((it) => ACCEPT.test(it.type))
-              .map((it) => it.getAsFile())
-              .filter((f): f is File => !!f);
-            const fromFiles = Array.from(cd.files || []).filter((f) => ACCEPT.test(f.type));
-            const seen = new Set<File>();
-            const images: File[] = [];
-            for (const f of [...fromItems, ...fromFiles]) {
-              if (seen.has(f)) continue;
-              seen.add(f);
-              images.push(f);
-            }
+            const images = collectPasteImages(cd);
             if (!images.length) return;
             e.preventDefault();
-            void appendImageFiles(images);
+            if (pasteLock.current) return;
+            pasteLock.current = true;
+            void appendImageFiles(images).finally(() => {
+              window.setTimeout(() => {
+                pasteLock.current = false;
+              }, 250);
+            });
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
