@@ -3,6 +3,12 @@ import Editor from "@monaco-editor/react";
 import { FileCode2, FileJson, FileText, PanelRightClose, X } from "lucide-react";
 import { api, apiText, apiUrl } from "@/api/client";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { FileTree, type TreeOpenTarget } from "./FileTree";
 import { MarkdownViewer } from "./MarkdownViewer";
 import type { ConversationNode, OpenTab } from "./types";
@@ -71,6 +77,9 @@ export function FilesIde({
   const [selectedId, setSelectedId] = useState("");
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("files");
+  const [lightbox, setLightbox] = useState<{ url: string; title: string } | null>(
+    null
+  );
   const contentCache = useRef(new Map<string, string>());
   const inflight = useRef(new Map<string, Promise<string>>());
   const treeReq = useRef(0);
@@ -218,15 +227,12 @@ export function FilesIde({
         file.kind === "md" && !/\.md$/i.test(name) ? `${name}.md` : name;
 
       if (target.kind === "cfile") {
-        if (file.kind === "image" || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
-          applyTab({
-            id: target.id,
-            title,
-            kind: "image",
-            url: apiUrl(
-              `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`
-            ),
-          });
+        if (file.kind === "image" || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(name)) {
+          const url = apiUrl(
+            `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`
+          );
+          applyTab({ id: target.id, title, kind: "image", url });
+          setLightbox({ url, title });
           return;
         }
 
@@ -253,6 +259,15 @@ export function FilesIde({
             text: `加载失败：${msg}`,
           });
         }
+        return;
+      }
+
+      if (file.kind === "image" || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(name)) {
+        const url = apiUrl(
+          `/api/runs/${encodeURIComponent(target.rid)}/files/${encodeURIComponent(name)}`
+        );
+        applyTab({ id: target.id, title, kind: "image", url });
+        setLightbox({ url, title });
         return;
       }
 
@@ -365,11 +380,15 @@ export function FilesIde({
         ) : (
           <div className="ide-panel">
             {activeTab?.kind === "image" ? (
-              <div className="editor-host" style={{ overflow: "auto", padding: 10 }}>
+              <div className="editor-host ide-image-host">
                 <img
+                  className="ide-image-preview"
                   src={activeTab.url}
                   alt={activeTab.title}
-                  style={{ maxWidth: "100%", borderRadius: 8 }}
+                  title="点击查看大图"
+                  onClick={() =>
+                    setLightbox({ url: activeTab.url, title: activeTab.title })
+                  }
                 />
               </div>
             ) : activeTab?.kind === "text" && isMarkdownName(activeTab.nameHint) ? (
@@ -405,6 +424,22 @@ export function FilesIde({
           </div>
         )}
       </div>
+
+      <Dialog
+        open={!!lightbox}
+        onOpenChange={(open) => {
+          if (!open) setLightbox(null);
+        }}
+      >
+        <DialogContent className="ide-image-lightbox max-w-[min(96vw,1120px)] border-0 bg-transparent p-2 shadow-none sm:max-w-[min(96vw,1120px)]">
+          <DialogHeader className="sr-only">
+            <DialogTitle>{lightbox?.title || "图片预览"}</DialogTitle>
+          </DialogHeader>
+          {lightbox ? (
+            <img src={lightbox.url} alt={lightbox.title} />
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

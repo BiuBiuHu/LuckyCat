@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   PlayCircle,
 } from "lucide-react";
+import { apiUrl } from "@/api/client";
 import type { ConversationNode, TreeFile } from "./types";
 
 export type TreeOpenTarget =
@@ -36,10 +37,27 @@ function statusLabel(st?: string): string {
   return m[st || ""] || st || "";
 }
 
+function isImageFile(file: TreeFile): boolean {
+  const name = (file.name || "").toLowerCase();
+  return file.kind === "image" || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(name);
+}
+
+function fileUrl(target: TreeOpenTarget): string {
+  const name = target.file.name;
+  if (target.kind === "cfile") {
+    return apiUrl(
+      `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`
+    );
+  }
+  return apiUrl(
+    `/api/runs/${encodeURIComponent(target.rid)}/files/${encodeURIComponent(name)}`
+  );
+}
+
 function fileIcon(file: TreeFile): ReactNode {
   const name = (file.name || "").toLowerCase();
   const kind = file.kind || "";
-  if (kind === "image" || /\.(png|jpe?g|gif|webp|svg)$/i.test(name)) {
+  if (isImageFile(file)) {
     return <ImageIcon size={18} strokeWidth={1.75} className="ft-icon ft-icon-image" />;
   }
   if (kind === "md" || name.endsWith(".md")) {
@@ -49,6 +67,31 @@ function fileIcon(file: TreeFile): ReactNode {
     return <FileJson size={18} strokeWidth={1.75} className="ft-icon ft-icon-json" />;
   }
   return <FileCode2 size={18} strokeWidth={1.75} className="ft-icon ft-icon-file" />;
+}
+
+function FileGlyph({ target }: { target: TreeOpenTarget }) {
+  const file = target.file;
+  if (!isImageFile(file)) return <>{fileIcon(file)}</>;
+  const src = fileUrl(target);
+  return (
+    <span className="ft-thumb-wrap">
+      <img
+        className="ft-thumb"
+        src={src}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onError={(e) => {
+          e.currentTarget.style.display = "none";
+          const fallback = e.currentTarget.nextElementSibling;
+          if (fallback instanceof HTMLElement) fallback.hidden = false;
+        }}
+      />
+      <span className="ft-thumb-fallback" hidden>
+        {fileIcon(file)}
+      </span>
+    </span>
+  );
 }
 
 function Row({
@@ -101,15 +144,15 @@ export function FileTree({ focus, selectedId, onOpen }: Props) {
     <div className="ft-tree" role="tree" aria-label="本对话文件">
       {files.map((f) => {
         const id = `cf:${cid}:${f.name}`;
+        const target: TreeOpenTarget = { kind: "cfile", cid, file: f, id };
         return (
           <Row
             key={id}
             depth={0}
             selected={selectedId === id}
-            icon={fileIcon(f)}
+            icon={<FileGlyph target={target} />}
             label={f.title || f.name}
-            meta={f.mtime || f.kind || ""}
-            onClick={() => onOpen({ kind: "cfile", cid, file: f, id })}
+            onClick={() => onOpen(target)}
           />
         );
       })}
@@ -174,15 +217,20 @@ export function FileTree({ focus, selectedId, onOpen }: Props) {
                     {open
                       ? (run.files || []).map((f) => {
                           const id = `rf:${rid}:${f.name}`;
+                          const target: TreeOpenTarget = {
+                            kind: "rfile",
+                            rid,
+                            file: f,
+                            id,
+                          };
                           return (
                             <Row
                               key={id}
                               depth={2}
                               selected={selectedId === id}
-                              icon={fileIcon(f)}
+                              icon={<FileGlyph target={target} />}
                               label={f.title || f.name}
-                              meta={f.kind || ""}
-                              onClick={() => onOpen({ kind: "rfile", rid, file: f, id })}
+                              onClick={() => onOpen(target)}
                             />
                           );
                         })
