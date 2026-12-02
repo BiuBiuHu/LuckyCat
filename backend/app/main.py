@@ -726,35 +726,30 @@ async def api_chat_stream(body: ChatBody):
 
         out_q: asyncio.Queue = asyncio.Queue()
         pump_task = asyncio.create_task(pump())
+        # _run_in_thread 已返回 Future，勿再 create_task
+        task = _run_in_thread(
+            _do_chat,
+            message=message,
+            conversation_id=conversation_id,
+            mode=mode,
+            verify=body.verify,
+            step_queue=step_queue,
+            manage_lock=False,
+        )
         try:
-            task = asyncio.create_task(
-                _run_in_thread(
-                    _do_chat,
-                    message=message,
-                    conversation_id=conversation_id,
-                    mode=mode,
-                    verify=body.verify,
-                    step_queue=step_queue,
-                    manage_lock=False,
-                )
-            )
             while True:
                 if task.done() and out_q.empty():
-                    # drain remaining
                     await asyncio.sleep(0.08)
                     if out_q.empty():
                         break
                 try:
                     item = await asyncio.wait_for(out_q.get(), timeout=0.2)
                 except asyncio.TimeoutError:
-                    if task.done():
-                        continue
                     continue
                 if item is None:
                     break
                 ev_name, payload = item
                 yield sse(ev_name, payload)
-                # also broadcast WS for other tabs
                 await _broadcast(
                     {
                         "type": "chat_llm" if ev_name == "llm" else "chat_step",
