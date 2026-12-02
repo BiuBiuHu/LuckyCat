@@ -232,7 +232,6 @@ export function FilesIde({
             `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`
           );
           applyTab({ id: target.id, title, kind: "image", url });
-          setLightbox({ url, title });
           return;
         }
 
@@ -267,7 +266,6 @@ export function FilesIde({
           `/api/runs/${encodeURIComponent(target.rid)}/files/${encodeURIComponent(name)}`
         );
         applyTab({ id: target.id, title, kind: "image", url });
-        setLightbox({ url, title });
         return;
       }
 

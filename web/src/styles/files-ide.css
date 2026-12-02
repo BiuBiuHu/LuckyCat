@@ -221,19 +221,32 @@
 }
 
 .ide-image-preview {
-  max-width: 100%;
+  width: min(100%, 520px);
+  min-height: 180px;
   max-height: calc(100% - 8px);
+  object-fit: contain;
+  image-rendering: auto;
   border-radius: 10px;
   cursor: zoom-in;
   box-shadow: 0 8px 24px rgba(20, 32, 28, 0.12);
   background: #fff;
 }
 
+.ide-image-lightbox {
+  background: rgba(15, 26, 22, 0.92) !important;
+  border-radius: 16px !important;
+  padding: 16px !important;
+}
+
 .ide-image-lightbox img {
-  max-width: min(92vw, 1100px);
-  max-height: 82vh;
+  display: block;
+  width: min(92vw, 1000px);
+  min-height: 220px;
+  max-height: 80vh;
   object-fit: contain;
   border-radius: 8px;
+  background: #111;
+  margin: 0 auto;
 }
 
 .ft-icon {
