@@ -537,6 +537,7 @@
 }
 
 .composer-capsule textarea {
+  box-sizing: border-box;
   width: 100%;
   resize: none;
   min-height: 40px;
@@ -544,10 +545,15 @@
   border: 0;
   border-radius: 0;
   outline: none;
-  padding: 10px 4px;
-  font: 400 0.95rem "DM Sans", sans-serif;
+  padding: 9px 4px;
+  margin: 0;
+  font: 400 0.95rem/1.35 "DM Sans", sans-serif;
   background: transparent;
   color: var(--ink);
+  /* 空态/短文本不出现竖滚动条；JS autoGrow 在真正溢出时再开 auto */
+  overflow-x: hidden;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 
 .composer-capsule .send {

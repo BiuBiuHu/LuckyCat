@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { PendingImage } from "./types";
 
 type Props = {
@@ -17,6 +17,10 @@ const CHIPS = [
   { q: "当前流动性门控是什么？MLF/OMO 怎么看？", label: "流动性门控" },
   { q: "513310 该不该卖？", label: "513310 深研" },
 ];
+
+const MAX_IMAGES = 3;
+const MAX_BYTES = 4 * 1024 * 1024;
+const ACCEPT = /^image\/(jpeg|png|gif|webp)$/i;
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -44,7 +48,42 @@ export function Composer({
     const el = taRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(140, el.scrollHeight)}px`;
+    const next = Math.min(140, el.scrollHeight);
+    el.style.height = `${next}px`;
+    // 仅真正超出最大高度时才出现竖滚动条，避免空态/单行假溢出
+    el.style.overflowY = el.scrollHeight > 140 ? "auto" : "hidden";
+  };
+
+  useEffect(() => {
+    autoGrow();
+  }, [value]);
+
+  const appendImageFiles = async (files: File[]) => {
+    if (!files.length) return;
+    const next = [...pendingImages];
+    for (const f of files) {
+      if (next.length >= MAX_IMAGES) {
+        onStatus?.("err", `最多附带 ${MAX_IMAGES} 张图片`);
+        break;
+      }
+      if (!ACCEPT.test(f.type)) continue;
+      if (f.size > MAX_BYTES) {
+        onStatus?.("err", "图片超过 4MB，请压缩后重试");
+        continue;
+      }
+      try {
+        const data_url = await fileToDataUrl(f);
+        const stamp = Date.now().toString(36);
+        next.push({
+          name: f.name || `paste-${stamp}.png`,
+          data_url,
+          mime: f.type,
+        });
+      } catch {
+        onStatus?.("err", "读取图片失败");
+      }
+    }
+    if (next.length !== pendingImages.length) onPendingImages(next);
   };
 
   return (
@@ -72,11 +111,7 @@ export function Composer({
             {c.label}
           </button>
         ))}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onDaily?.()}
-        >
+        <button type="button" disabled={busy} onClick={() => onDaily?.()}>
           跑日更（台账+告警）
         </button>
       </div>
@@ -107,22 +142,7 @@ export function Composer({
             onChange={async () => {
               const files = Array.from(fileRef.current?.files || []);
               if (fileRef.current) fileRef.current.value = "";
-              const next = [...pendingImages];
-              for (const f of files) {
-                if (next.length >= 3) break;
-                if (!/^image\/(jpeg|png|gif|webp)$/i.test(f.type)) continue;
-                if (f.size > 4 * 1024 * 1024) {
-                  onStatus?.("err", "图片超过 4MB，请压缩后重试");
-                  continue;
-                }
-                try {
-                  const data_url = await fileToDataUrl(f);
-                  next.push({ name: f.name || "upload.png", data_url, mime: f.type });
-                } catch {
-                  onStatus?.("err", "读取图片失败");
-                }
-              }
-              onPendingImages(next);
+              await appendImageFiles(files);
             }}
           />
           +
@@ -138,6 +158,25 @@ export function Composer({
             onChange(e.target.value);
             autoGrow();
           }}
+          onPaste={(e) => {
+            const cd = e.clipboardData;
+            if (!cd) return;
+            const fromItems = Array.from(cd.items || [])
+              .filter((it) => ACCEPT.test(it.type))
+              .map((it) => it.getAsFile())
+              .filter((f): f is File => !!f);
+            const fromFiles = Array.from(cd.files || []).filter((f) => ACCEPT.test(f.type));
+            const seen = new Set<File>();
+            const images: File[] = [];
+            for (const f of [...fromItems, ...fromFiles]) {
+              if (seen.has(f)) continue;
+              seen.add(f);
+              images.push(f);
+            }
+            if (!images.length) return;
+            e.preventDefault();
+            void appendImageFiles(images);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -151,7 +190,7 @@ export function Composer({
           ↑
         </button>
       </div>
-      <p className="composer-foot">研究信号由模型生成，不构成投资建议；请谨慎参考。</p>
+      <p className="composer-foot">研究信号由模型生成，不构成投资建议；请谨慎参考。可粘贴图片。</p>
     </form>
   );
 }
