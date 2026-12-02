@@ -12,6 +12,16 @@ export function money(n: unknown, digits: 2 | 3 = 2): string {
   return (digits === 3 ? fmt3 : fmt).format(Number(n));
 }
 
+/** 涨跌额：带正负号；无数据为 — */
+export function signedMoney(n: unknown, digits: 2 | 3 = 2): string {
+  if (n == null || Number.isNaN(Number(n))) return "—";
+  const v = Number(n);
+  const body = (digits === 3 ? fmt3 : fmt).format(Math.abs(v));
+  if (v > 0) return `+${body}`;
+  if (v < 0) return `-${body}`;
+  return body;
+}
+
 export function pct(n: unknown): string {
   if (n == null || Number.isNaN(Number(n))) return "—";
   const v = Number(n);

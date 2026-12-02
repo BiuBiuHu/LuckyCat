@@ -347,7 +347,8 @@ class FollowAddBody(BaseModel):
 
 
 @app.get("/api/follow")
-def api_list_follow() -> dict[str, Any]:
+def api_list_follow(quotes: bool = True) -> dict[str, Any]:
+    """关注列表。默认附带腾讯/新浪实时现价与涨跌（与盯盘同源，不造数）。"""
     from luckycat.follow_symbols import (
         analysis_universe_codes,
         list_follow_symbols,
@@ -355,11 +356,34 @@ def api_list_follow() -> dict[str, Any]:
     )
 
     sync = sync_follow_from_portfolio()
-    return {
-        "symbols": list_follow_symbols(),
+    symbols = list_follow_symbols()
+    out: dict[str, Any] = {
+        "symbols": symbols,
         "universe": analysis_universe_codes(),
         "sync": sync,
     }
+    if quotes and symbols:
+        from a_share_data.realtime import fetch_realtime_quotes
+
+        codes = [str(s.get("code") or "") for s in symbols if s.get("code")]
+        rt = fetch_realtime_quotes(codes)
+        qmap = rt.get("quotes") or {}
+        for row in symbols:
+            code = str(row.get("code") or "")
+            q = qmap.get(code) or {}
+            row["last"] = q.get("last")
+            row["chg"] = q.get("chg")
+            row["chg_pct"] = q.get("chg_pct")
+            row["prev_close"] = q.get("prev_close")
+            row["quote_time"] = q.get("quote_time")
+            if not row.get("name") and q.get("name"):
+                row["name"] = q.get("name")
+        out["quotes_meta"] = {
+            "fetched_at": rt.get("fetched_at"),
+            "provider": rt.get("provider"),
+            "errors": rt.get("errors") or {},
+        }
+    return out
 
 
 @app.post("/api/follow")

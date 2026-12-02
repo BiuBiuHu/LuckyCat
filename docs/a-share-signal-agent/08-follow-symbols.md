@@ -22,6 +22,7 @@ cursor:
 | 文件镜像 | `internal/follow_symbols.json` |
 | API | `GET/POST /api/follow` · `DELETE /api/follow/{code}` |
 | UI | 导航「关注」页：列表 + 添加表单 |
+| 行情 | `GET /api/follow?quotes=1`（默认）附带 `last/chg/chg_pct`，源=`a_share_data.realtime`（腾讯+新浪） |
 | 归一化 | 6 位码 → `.SH`/`.SZ`；5/1 开头偏 ETF/基金 |
 
 ## 变更影响

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { api } from "@/api/client";
 import { LoadingState } from "@/components/LoadingState";
@@ -27,6 +27,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { money, pct, signedMoney, tone } from "@/lib/format";
 
 type FollowItem = {
   code: string;
@@ -35,6 +36,17 @@ type FollowItem = {
   note?: string | null;
   source?: string | null;
   updated_at?: string | null;
+  last?: number | null;
+  chg?: number | null;
+  chg_pct?: number | null;
+  prev_close?: number | null;
+  quote_time?: string | null;
+};
+
+type QuotesMeta = {
+  fetched_at?: string;
+  provider?: string;
+  errors?: Record<string, string>;
 };
 
 const KIND_LABEL: Record<string, string> = {
@@ -44,37 +56,82 @@ const KIND_LABEL: Record<string, string> = {
   fund: "基金",
 };
 
+/** 关注页短轮询间隔（毫秒）；仅页面可见时刷新行情 */
+const QUOTE_POLL_MS = 30_000;
+
 export function FollowView() {
   const [items, setItems] = useState<FollowItem[]>([]);
   const [universe, setUniverse] = useState<string[]>([]);
+  const [quotesMeta, setQuotesMeta] = useState<QuotesMeta | null>(null);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [kind, setKind] = useState("auto");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [quoting, setQuoting] = useState(false);
   const [status, setStatus] = useState("加载中…");
   const [error, setError] = useState("");
   const [pendingRemove, setPendingRemove] = useState<string | null>(null);
+  const inFlight = useRef(false);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = !!opts?.silent;
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (!silent) {
+      setLoading(true);
+      setStatus("加载关注…");
+    } else {
+      setQuoting(true);
+    }
     setError("");
-    setStatus("加载关注…");
     try {
-      const data = await api<{ symbols: FollowItem[]; universe: string[] }>("/api/follow");
+      const data = await api<{
+        symbols: FollowItem[];
+        universe: string[];
+        quotes_meta?: QuotesMeta;
+      }>("/api/follow?quotes=1");
       setItems(data.symbols || []);
       setUniverse(data.universe || []);
-      setStatus(`关注 ${data.symbols?.length || 0} · 分析范围 ${data.universe?.length || 0}`);
+      setQuotesMeta(data.quotes_meta || null);
+      const n = data.symbols?.length || 0;
+      const qAt = String(data.quotes_meta?.fetched_at || "")
+        .replace("T", " ")
+        .slice(0, 19);
+      setStatus(
+        qAt
+          ? `关注 ${n} · 行情 ${qAt}`
+          : `关注 ${n} · 分析范围 ${data.universe?.length || 0}`
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载失败");
-      setStatus("加载失败");
+      if (!silent) setStatus("加载失败");
     } finally {
-      setLoading(false);
+      inFlight.current = false;
+      if (!silent) setLoading(false);
+      setQuoting(false);
     }
   }, []);
 
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  // 可见时短轮询；切走/隐藏停掉
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      void refresh({ silent: true });
+    };
+    const id = window.setInterval(tick, QUOTE_POLL_MS);
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [refresh]);
 
   const add = async (e: React.FormEvent) => {
@@ -122,14 +179,20 @@ export function FollowView() {
         <div>
           <h1>关注列表</h1>
           <p className="hint">
-            持仓标的会自动加入关注（已有则跳过）；也可手动添加。分析范围 = 持仓 ∪ 关注。
+            持仓标的会自动加入关注（已有则跳过）；也可手动添加。现价/涨跌来自腾讯·新浪公开行情。
           </p>
         </div>
         <div className="head-meta">
-          <span className={`dot ${error ? "err" : loading ? "busy" : "live"}`} />
-          {loading ? <Spinner size={14} className="head-meta-spinner" /> : null}
+          <span className={`dot ${error ? "err" : loading || quoting ? "busy" : "live"}`} />
+          {loading || quoting ? <Spinner size={14} className="head-meta-spinner" /> : null}
           <span>{status || "—"}</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={loading || quoting || busy}
+            onClick={() => void refresh()}
+          >
             {error ? "重试" : "刷新"}
           </Button>
         </div>
@@ -180,71 +243,89 @@ export function FollowView() {
             onRetry={() => void refresh()}
           />
         ) : (
-        <Table className="hold-table dash-table min-w-[640px]">
-          <TableHeader>
-            <TableRow>
-              <TableHead>代码</TableHead>
-              <TableHead>名称</TableHead>
-              <TableHead>类型</TableHead>
-              <TableHead>来源</TableHead>
-              <TableHead>更新</TableHead>
-              <TableHead className="w-12" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {!items.length ? (
+          <Table className="hold-table dash-table follow-quote-table min-w-[860px]">
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={6}>
-                  暂无关注。持仓会自动同步；也可手动添加。
-                </TableCell>
+                <TableHead>代码</TableHead>
+                <TableHead>名称</TableHead>
+                <TableHead className="num">现价</TableHead>
+                <TableHead className="num">涨跌额</TableHead>
+                <TableHead className="num">涨跌幅</TableHead>
+                <TableHead>类型</TableHead>
+                <TableHead>来源</TableHead>
+                <TableHead>行情时间</TableHead>
+                <TableHead className="w-12" />
               </TableRow>
-            ) : (
-              items.map((it) => (
-                <TableRow key={it.code}>
-                  <TableCell>
-                    <div className="code">{it.code}</div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="name">{it.name || it.code}</div>
-                  </TableCell>
-                  <TableCell>{it.kind || "stock"}</TableCell>
-                  <TableCell>
-                    {it.source === "holdings" ? (
-                      <span className="follow-tag" title="由持仓同步，未覆盖手动项">
-                        来自持仓
-                      </span>
-                    ) : (
-                      <span className="code">手动</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="code">
-                    {String(it.updated_at || "").replace("T", " ").slice(0, 16)}
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      disabled={busy}
-                      title="取消关注"
-                      onClick={() => setPendingRemove(it.code)}
-                    >
-                      <Trash2 />
-                    </Button>
+            </TableHeader>
+            <TableBody>
+              {!items.length ? (
+                <TableRow>
+                  <TableCell colSpan={9}>
+                    暂无关注。持仓会自动同步；也可手动添加。
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+              ) : (
+                items.map((it) => {
+                  const dig = it.kind === "etf" || it.kind === "fund" ? 3 : 2;
+                  const t = tone(it.chg_pct ?? it.chg);
+                  const qErr = quotesMeta?.errors?.[it.code];
+                  return (
+                    <TableRow key={it.code}>
+                      <TableCell>
+                        <div className="code">{it.code}</div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="name">{it.name || it.code}</div>
+                      </TableCell>
+                      <TableCell className={`num ${t}`} title={qErr || undefined}>
+                        {money(it.last, dig as 2 | 3)}
+                      </TableCell>
+                      <TableCell className={`num ${t}`}>
+                        {signedMoney(it.chg, dig as 2 | 3)}
+                      </TableCell>
+                      <TableCell className={`num ${t}`}>{pct(it.chg_pct)}</TableCell>
+                      <TableCell>{it.kind || "stock"}</TableCell>
+                      <TableCell>
+                        {it.source === "holdings" ? (
+                          <span className="follow-tag" title="由持仓同步，未覆盖手动项">
+                            来自持仓
+                          </span>
+                        ) : (
+                          <span className="code">手动</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="code">
+                        {String(it.quote_time || it.updated_at || "")
+                          .replace("T", " ")
+                          .slice(0, 19) || "—"}
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          disabled={busy}
+                          title="取消关注"
+                          onClick={() => setPendingRemove(it.code)}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
         )}
       </div>
 
       <div className="dash-meta" style={{ marginTop: 12 }}>
         分析范围（持仓∪关注）：{universe.length ? universe.join(" · ") : "—"}
+        {quotesMeta?.provider ? ` · 行情源 ${quotesMeta.provider}` : ""}
       </div>
       <p className="disclaimer" style={{ padding: "8px 4px" }}>
-        研究信号，非投资建议；可能错误；盈亏自负；请优先纸面验证。
+        研究信号，非投资建议；行情有延迟；可能错误；盈亏自负；请优先纸面验证。
       </p>
 
       <Dialog open={!!pendingRemove} onOpenChange={(o) => !o && setPendingRemove(null)}>
