@@ -65,7 +65,7 @@ tar -C "$ROOT" -czf "$TAR" \
   --exclude='.env' \
   --exclude='*.pyc' \
   backend frontend src configs docs docker-compose.yml requirements.txt README.md \
-  alembic alembic.ini scripts
+  alembic alembic.ini scripts tests
 "${SCP[@]}" "$TAR" "${LUCKYCAT_SSH_USER}@${LUCKYCAT_SSH_HOST}:/tmp/luckycat.tgz"
 
 echo "==> extract & compose up"
