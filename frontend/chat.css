@@ -376,6 +376,31 @@ textarea {
   font-size: 1.15rem;
   font-weight: 650;
   letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.dash-stats .metric-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+.dash-stats .metric-row + .metric-row {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.dash-stats .metric-k {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.dash-stats .metric-row .value {
+  flex: 1 1 auto;
+  text-align: right;
+  font-size: 1.05rem;
 }
 .dash-meta { color: var(--muted); font-size: 0.82rem; margin-bottom: 10px; }
 .dash-table th { white-space: nowrap; font-size: 0.78rem; color: var(--muted); font-weight: 600; }
