@@ -441,7 +441,7 @@ export function FilesIde({
               compact
               loading={treeLoading}
               error={error}
-              loadingLabel="加载会话文件…"
+              loadingLabel="加载中…"
               onRetry={() => void refresh()}
             />
           ) : !focus || fileCount === 0 ? (

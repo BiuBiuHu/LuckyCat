@@ -127,7 +127,8 @@ export function FollowView() {
         </div>
         <div className="head-meta">
           <span className={`dot ${error ? "err" : loading ? "busy" : "live"}`} />
-          {loading ? <Spinner size={14} label={status} /> : <span>{status || "—"}</span>}
+          {loading ? <Spinner size={14} className="head-meta-spinner" /> : null}
+          <span>{status || "—"}</span>
           <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
             {error ? "重试" : "刷新"}
           </Button>
@@ -172,9 +173,10 @@ export function FollowView() {
       <div className="hold-panel dash-panel">
         {(loading && !items.length) || (error && !items.length) ? (
           <LoadingState
+            variant={loading && !items.length ? "overlay" : "panel"}
             loading={loading}
             error={error}
-            loadingLabel="加载关注列表…"
+            loadingLabel="加载中…"
             onRetry={() => void refresh()}
           />
         ) : (

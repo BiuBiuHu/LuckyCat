@@ -79,18 +79,46 @@ select {
 .loading-state {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  gap: 10px;
-  min-height: 120px;
-  padding: 20px 12px;
+  gap: 12px;
+  width: 100%;
+  min-height: min(420px, 56vh);
+  padding: 28px 16px;
   color: var(--lc-muted);
   font-size: 0.9rem;
+  text-align: center;
+  box-sizing: border-box;
 }
 
 .loading-state-compact {
-  min-height: 64px;
-  padding: 12px 8px;
+  min-height: 140px;
+  padding: 18px 10px;
+}
+
+.loading-state-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  min-height: 100%;
+  background: rgba(247, 248, 245, 0.78);
+  backdrop-filter: blur(2px);
+}
+
+.loading-state-spinner {
+  color: var(--lc-accent);
+}
+
+.loading-spinner-label {
+  color: var(--lc-muted);
+  letter-spacing: 0.01em;
+}
+
+/* 顶栏状态用横排小 spinner，不盖主区、不带长文案 */
+.head-meta-spinner,
+.head-meta [role="status"] {
+  flex-direction: row !important;
+  gap: 6px;
 }
 
 .loading-state-error {
@@ -99,12 +127,23 @@ select {
 
 .loading-state-error p {
   margin: 0;
-  max-width: 36rem;
+  max-width: 28rem;
   line-height: 1.45;
 }
 
 .loading-state-empty {
   color: var(--lc-muted);
+}
+
+/* 主区首屏 loading 需要相对定位容器 */
+.stage {
+  position: relative;
+}
+.hold-panel,
+.dash-panel,
+.tree-host,
+.session-list {
+  position: relative;
 }
 
 /* Tabular figures for money / pct columns */

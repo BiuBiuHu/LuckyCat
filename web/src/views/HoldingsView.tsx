@@ -89,7 +89,8 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
         </div>
         <div className="head-meta">
           <span className={`dot ${statusKind}`} />
-          {statusKind === "busy" ? <Spinner size={14} label={statusText} /> : <span>{statusText}</span>}
+          {statusKind === "busy" ? <Spinner size={14} className="head-meta-spinner" /> : null}
+          <span>{statusText}</span>
           <button type="button" className="ghost" onClick={() => void load()}>
             重试
           </button>
@@ -145,9 +146,10 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
       <div className="hold-panel dash-panel">
         {!data && (statusKind === "busy" || loadError) ? (
           <LoadingState
+            variant="overlay"
             loading={statusKind === "busy"}
             error={loadError ? `大盘加载失败：${loadError}` : ""}
-            loadingLabel="加载持仓中…"
+            loadingLabel="加载中…"
             onRetry={() => void load()}
           />
         ) : (

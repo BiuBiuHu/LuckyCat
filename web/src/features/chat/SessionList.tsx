@@ -317,7 +317,7 @@ export function SessionList({
       </div>
       <div className="session-list" onClick={() => setMenuFor(null)}>
         {(loading || projectsLoading) && !conversations.length && !projects.length ? (
-          <LoadingState compact loading loadingLabel="加载会话…" onRetry={onRetry} />
+          <LoadingState compact loading loadingLabel="加载中…" onRetry={onRetry} />
         ) : null}
         {error && !conversations.length ? (
           <LoadingState compact error={error} onRetry={onRetry || (() => void refreshProjects())} />

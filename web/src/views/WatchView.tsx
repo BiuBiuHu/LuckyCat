@@ -225,7 +225,8 @@ export function WatchView({ onAsk }: Props) {
         </div>
         <div className="head-meta">
           <span className={`dot ${statusKind}`} />
-          {statusKind === "busy" ? <Spinner size={14} label={statusText} /> : <span>{statusText}</span>}
+          {statusKind === "busy" ? <Spinner size={14} className="head-meta-spinner" /> : null}
+          <span>{statusText}</span>
           <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
             {error ? "重试" : "刷新"}
           </Button>
@@ -240,7 +241,7 @@ export function WatchView({ onAsk }: Props) {
         <LoadingState
           loading={statusKind === "busy"}
           error={error}
-          loadingLabel="加载盯盘信号…"
+          loadingLabel="加载中…"
           onRetry={() => void load()}
         />
       ) : (

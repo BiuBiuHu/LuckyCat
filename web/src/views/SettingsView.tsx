@@ -68,7 +68,8 @@ export function SettingsView() {
         </div>
         <div className="head-meta">
           <span className={`dot ${error ? "err" : loading ? "busy" : "live"}`} />
-          {loading ? <Spinner size={14} label={statusText} /> : <span>{statusText}</span>}
+          {loading ? <Spinner size={14} className="head-meta-spinner" /> : null}
+          <span>{statusText}</span>
           <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
             {error ? "重试" : "刷新"}
           </Button>
@@ -76,7 +77,7 @@ export function SettingsView() {
       </header>
 
       {loading && !data ? (
-        <LoadingState loading loadingLabel="加载设置…" onRetry={() => void load()} />
+        <LoadingState loading loadingLabel="加载中…" onRetry={() => void load()} />
       ) : error && !data ? (
         <LoadingState error={error} onRetry={() => void load()} />
       ) : (
