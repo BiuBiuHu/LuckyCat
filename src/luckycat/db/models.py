@@ -264,3 +264,18 @@ class WatchState(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class WatchRun(Base):
+    """盘中盯盘一轮审计（可选 P2）。"""
+
+    __tablename__ = "watch_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    ran_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    summary: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default="{}")
+    force: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    username: Mapped[str | None] = mapped_column(String(128), nullable=True)

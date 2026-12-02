@@ -23,6 +23,7 @@ from .models import (
     RunNode,
     RunStep,
     Signal,
+    WatchRun,
     WatchState,
 )
 
@@ -435,6 +436,47 @@ def load_watch_state(session: Session, key: str) -> dict[str, Any] | None:
     return dict(row.payload) if row else None
 
 
+def insert_watch_run(
+    session: Session,
+    *,
+    ok: bool,
+    summary: dict[str, Any],
+    force: bool = False,
+    username: str | None = None,
+    ran_at: datetime | None = None,
+) -> int:
+    row = WatchRun(
+        ran_at=ran_at or datetime.now(timezone.utc),
+        ok=bool(ok),
+        summary=dict(summary or {}),
+        force=bool(force),
+        username=(username or None),
+    )
+    session.add(row)
+    session.flush()
+    return int(row.id)
+
+
+def list_watch_runs(session: Session, *, limit: int = 20) -> list[dict[str, Any]]:
+    lim = max(1, min(100, int(limit)))
+    rows = session.execute(
+        select(WatchRun).order_by(WatchRun.ran_at.desc()).limit(lim)
+    ).scalars()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        out.append(
+            {
+                "id": int(r.id),
+                "ran_at": r.ran_at.isoformat() if r.ran_at else None,
+                "ok": bool(r.ok),
+                "summary": dict(r.summary or {}),
+                "force": bool(r.force),
+                "username": r.username,
+            }
+        )
+    return out
+
+
 def delete_all_for_import_reset(session: Session, tables: list[str] | None = None) -> None:
     """导入脚本可选：不默认调用。"""
     mapping = {
@@ -451,6 +493,7 @@ def delete_all_for_import_reset(session: Session, tables: list[str] | None = Non
         "release_window_days": ReleaseWindowDay,
         "release_window_state": ReleaseWindowState,
         "watch_states": WatchState,
+        "watch_runs": WatchRun,
     }
     for name in tables or []:
         model = mapping.get(name)

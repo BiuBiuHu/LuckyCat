@@ -534,7 +534,7 @@ _WATCH_RUN_BUSY = False
 
 
 @app.post("/api/watch/run")
-def api_watch_run(body: WatchRunBody) -> dict[str, Any]:
+def api_watch_run(request: Request, body: WatchRunBody) -> dict[str, Any]:
     """立即跑一轮盘中盯盘。已登录即操作员；盘外可 force。"""
     import time
 
@@ -554,6 +554,7 @@ def api_watch_run(body: WatchRunBody) -> dict[str, Any]:
             force=bool(body.force),
             notify=bool(body.notify),
             use_llm=bool(body.use_llm),
+            username=getattr(request.state, "user", None),
         )
         if result.get("skipped"):
             return {

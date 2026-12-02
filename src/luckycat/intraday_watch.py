@@ -253,21 +253,62 @@ def _fresh_day(today: str, *, gate: dict[str, Any] | None = None) -> dict[str, A
     }
 
 
+def _state_db_key(today: str) -> str:
+    return f"state:{today}"
+
+
 def load_state(today: str) -> dict[str, Any]:
-    """读状态；跨日时清零当日计数，只保留门控基线和上次运行信息。"""
-    raw = _read_json(_state_path())
+    """读状态；跨日时清零当日计数，只保留门控基线和上次运行信息。
+
+    优先 Postgres `watch_states`（key=`state:{date}`），失败回文件。
+    """
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    raw = db_read(lambda s: db_repos.load_watch_state(s, _state_db_key(today)), default=None)
+    if not isinstance(raw, dict) or not raw:
+        raw = _read_json(_state_path())
     if raw.get("date") == today:
         base = _fresh_day(today)
         base.update(raw)
         return base
-    state = _fresh_day(today, gate=raw.get("gate") if isinstance(raw.get("gate"), dict) else None)
+    # 跨日：尝试读昨日文件/库里的门控与 last_run 信息
+    prev = raw if isinstance(raw, dict) else {}
+    if not prev:
+        prev = _read_json(_state_path())
+    state = _fresh_day(
+        today, gate=prev.get("gate") if isinstance(prev.get("gate"), dict) else None
+    )
     for key in ("last_run_at", "last_run_ok", "last_error", "last_summary"):
-        state[key] = raw.get(key)
+        state[key] = prev.get(key)
     return state
 
 
 def save_state(state: dict[str, Any]) -> None:
-    _write_json(_state_path(), state)
+    """写文件 + 双写 Postgres watch_states（key=`state:{date}` / `last_run`）。"""
+    from .db.config import write_files_enabled
+    from .db import repos as db_repos
+    from .db.safe import db_write
+
+    today = str(state.get("date") or datetime.now(TZ).date().isoformat())
+    if write_files_enabled():
+        _write_json(_state_path(), state)
+
+    def _persist(s):
+        db_repos.upsert_watch_state(s, _state_db_key(today), dict(state))
+        db_repos.upsert_watch_state(
+            s,
+            "last_run",
+            {
+                "date": today,
+                "last_run_at": state.get("last_run_at"),
+                "last_run_ok": state.get("last_run_ok"),
+                "last_error": state.get("last_error"),
+                "last_summary": state.get("last_summary"),
+            },
+        )
+
+    db_write(_persist)
 
 
 @contextmanager
@@ -607,7 +648,7 @@ def format_intraday_push_message(item: dict[str, Any]) -> tuple[str, str]:
         f"理由：{item.get('reason') or '见触发条件'}",
         f"判断：{judged}",
         f"时间：{at.strftime('%Y-%m-%d %H:%M') if at else item.get('at')}（北京时间）",
-        f"详情：{public_base_url()}/?code={code}",
+        f"详情：{public_base_url()}/?view=watch" if public_base_url() else "详情：盯盘页",
     ]
     if not item.get("is_etf"):
         lines.append("提示：A 股 T+1，当日买入的部分当日不可卖出。")
@@ -723,6 +764,7 @@ def run_once(
     quote_fetcher: Callable[[list[str]], dict[str, Any]] | None = None,
     gate_fetcher: Callable[[], dict[str, Any]] | None = None,
     reviewer: Callable[[dict[str, Any], WatchConfig], dict[str, Any]] | None = None,
+    username: str | None = None,
 ) -> dict[str, Any]:
     """跑一轮盯盘。force：忽略开关、交易日和时段（手动调试）；scheduled：调度器已确认在时段内。"""
     cfg = cfg or load_config()
@@ -754,6 +796,7 @@ def run_once(
             quote_fetcher=quote_fetcher,
             gate_fetcher=gate_fetcher or _fetch_gate,
             reviewer=reviewer or llm_review,
+            username=username,
         )
 
 
@@ -1063,6 +1106,57 @@ def _settle(
     _track_push(state, item, cfg, pushes)
 
 
+def _record_watch_run(
+    *,
+    ok: bool,
+    force: bool,
+    username: str | None,
+    summary: dict[str, Any],
+    ran_at: datetime,
+) -> None:
+    """可选审计：写入 watch_runs；失败不打断主流程。"""
+    from .db import repos as db_repos
+    from .db.safe import db_write
+
+    slim = {
+        "date": summary.get("date"),
+        "forced": bool(force),
+        "positions": (summary.get("last_summary") or {}).get("positions")
+        if isinstance(summary.get("last_summary"), dict)
+        else summary.get("positions")
+        if isinstance(summary.get("positions"), int)
+        else len(summary.get("positions") or [])
+        if isinstance(summary.get("positions"), list)
+        else None,
+        "new_triggers": summary.get("new_triggers"),
+        "new_notes": summary.get("new_notes"),
+        "llm_calls": summary.get("llm_calls"),
+        "llm_buy_calls": summary.get("llm_buy_calls"),
+        "alerts": len(summary.get("alerts") or [])
+        if isinstance(summary.get("alerts"), list)
+        else summary.get("alerts"),
+        "pushes_sent": sum(1 for p in (summary.get("pushes") or []) if p.get("ok"))
+        if isinstance(summary.get("pushes"), list)
+        else None,
+        "errors": (summary.get("errors") or [])[:5]
+        if isinstance(summary.get("errors"), list)
+        else [],
+        "skipped": bool(summary.get("skipped")),
+        "reason": summary.get("reason"),
+    }
+    when = ran_at.astimezone(timezone.utc) if ran_at.tzinfo else ran_at.replace(tzinfo=TZ).astimezone(timezone.utc)
+    db_write(
+        lambda s: db_repos.insert_watch_run(
+            s,
+            ok=ok,
+            summary=slim,
+            force=force,
+            username=username,
+            ran_at=when,
+        )
+    )
+
+
 def _run_locked(
     *,
     cfg: WatchConfig,
@@ -1075,6 +1169,7 @@ def _run_locked(
     quote_fetcher: Callable[[list[str]], dict[str, Any]] | None,
     gate_fetcher: Callable[[], dict[str, Any]],
     reviewer: Callable[[dict[str, Any], WatchConfig], dict[str, Any]],
+    username: str | None = None,
 ) -> dict[str, Any]:
     if quote_fetcher is None:
         from a_share_data.realtime import fetch_realtime_quotes as quote_fetcher
@@ -1261,6 +1356,13 @@ def _run_locked(
         "errors": len(errors),
     }
     save_state(state)
+    _record_watch_run(
+        ok=ok,
+        force=force,
+        username=username,
+        summary=summary,
+        ran_at=now,
+    )
     return summary
 
 
@@ -1320,11 +1422,16 @@ def _alert_in_universe(item: dict[str, Any], universe: set[str]) -> bool:
 
 
 def status(*, now: datetime | None = None, history: bool = False) -> dict[str, Any]:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
     cfg = load_config()
     now = _local(now or datetime.now(TZ))
     today = now.date().isoformat()
     state = load_state(today)
-    hb = _read_json(_heartbeat_path())
+    hb = db_read(lambda s: db_repos.load_watch_state(s, "heartbeat"), default=None)
+    if not isinstance(hb, dict) or not hb:
+        hb = _read_json(_heartbeat_path())
     hb_at = _parse_iso(hb.get("at"))
     # 一轮里可能在等模型返回，心跳的容忍时间要盖住模型超时
     loop_alive = bool(
@@ -1434,16 +1541,20 @@ def status(*, now: datetime | None = None, history: bool = False) -> dict[str, A
 
 
 def _heartbeat(next_run: datetime | None, cfg: WatchConfig) -> None:
-    _write_json(
-        _heartbeat_path(),
-        {
-            "at": _iso(datetime.now(TZ)),
-            "pid": os.getpid(),
-            "next_run_at": _iso(next_run),
-            "interval_sec": cfg.interval_sec,
-            "enabled": cfg.enabled,
-        },
-    )
+    from .db.config import write_files_enabled
+    from .db import repos as db_repos
+    from .db.safe import db_write
+
+    payload = {
+        "at": _iso(datetime.now(TZ)),
+        "pid": os.getpid(),
+        "next_run_at": _iso(next_run),
+        "interval_sec": cfg.interval_sec,
+        "enabled": cfg.enabled,
+    }
+    if write_files_enabled():
+        _write_json(_heartbeat_path(), payload)
+    db_write(lambda s: db_repos.upsert_watch_state(s, "heartbeat", payload))
 
 
 def _log(obj: dict[str, Any]) -> None:
