@@ -71,6 +71,7 @@ export function FilesIde({
   const contentCache = useRef(new Map<string, string>());
   const inflight = useRef(new Map<string, Promise<string>>());
   const treeReq = useRef(0);
+  const tabEpoch = useRef(0);
   const openTabsRef = useRef<OpenTab[]>([]);
   openTabsRef.current = openTabs;
 
@@ -88,6 +89,7 @@ export function FilesIde({
   }, [focus]);
 
   const resetTabs = useCallback(() => {
+    tabEpoch.current += 1;
     setOpenTabs([]);
     setActiveTabId("files");
     setSelectedId("");
@@ -172,6 +174,13 @@ export function FilesIde({
 
   const onTreeOpen = useCallback(
     async (target: TreeOpenTarget) => {
+      const epoch = tabEpoch.current;
+      const applyTab = (tab: OpenTab) => {
+        if (epoch !== tabEpoch.current) return;
+        setOpenTabs((prev) => upsertTab(prev, tab));
+        setActiveTabId(tab.id);
+      };
+
       setSelectedId(target.id);
 
       // 已开 Tab / 有缓存：瞬间切过去，不重复请求
@@ -186,17 +195,16 @@ export function FilesIde({
           const title = file.title || name;
           const nameHint =
             file.kind === "md" && !/\.md$/i.test(name) ? `${name}.md` : name;
-          setOpenTabs((prev) =>
-            upsertTab(prev, {
-              id: target.id,
-              title,
-              kind: "text",
-              nameHint,
-              text: prettyJsonIfNeeded(name, cached),
-            })
-          );
+          applyTab({
+            id: target.id,
+            title,
+            kind: "text",
+            nameHint,
+            text: prettyJsonIfNeeded(name, cached),
+          });
+        } else if (epoch === tabEpoch.current) {
+          setActiveTabId(target.id);
         }
-        setActiveTabId(target.id);
         return;
       }
 
@@ -208,81 +216,64 @@ export function FilesIde({
 
       if (target.kind === "cfile") {
         if (file.kind === "image" || /\.(png|jpe?g|gif|webp)$/i.test(name)) {
-          setOpenTabs((prev) =>
-            upsertTab(prev, {
-              id: target.id,
-              title,
-              kind: "image",
-              url: apiUrl(
-                `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`
-              ),
-            })
-          );
-          setActiveTabId(target.id);
+          applyTab({
+            id: target.id,
+            title,
+            kind: "image",
+            url: apiUrl(
+              `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`
+            ),
+          });
           return;
         }
 
         // 先开 loading Tab，再填内容（体感快）
-        setOpenTabs((prev) =>
-          upsertTab(prev, {
-            id: target.id,
-            title,
-            kind: "text",
-            nameHint,
-            text: "加载中…",
-          })
-        );
-        setActiveTabId(target.id);
-
-        try {
-          const path = `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`;
-          const text = prettyJsonIfNeeded(name, await loadTextCached(target.id, path));
-          setOpenTabs((prev) =>
-            upsertTab(prev, { id: target.id, title, kind: "text", nameHint, text })
-          );
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : "加载失败";
-          setOpenTabs((prev) =>
-            upsertTab(prev, {
-              id: target.id,
-              title,
-              kind: "text",
-              nameHint,
-              text: `加载失败：${msg}`,
-            })
-          );
-        }
-        return;
-      }
-
-      setOpenTabs((prev) =>
-        upsertTab(prev, {
+        applyTab({
           id: target.id,
           title,
           kind: "text",
           nameHint,
           text: "加载中…",
-        })
-      );
-      setActiveTabId(target.id);
+        });
 
-      try {
-        const path = `/api/runs/${encodeURIComponent(target.rid)}/files/${encodeURIComponent(name)}`;
-        const text = await loadTextCached(target.id, path);
-        setOpenTabs((prev) =>
-          upsertTab(prev, { id: target.id, title, kind: "text", nameHint, text })
-        );
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : "加载失败";
-        setOpenTabs((prev) =>
-          upsertTab(prev, {
+        try {
+          const path = `/api/conversations/${encodeURIComponent(target.cid)}/files/${encodeURIComponent(name)}`;
+          const text = prettyJsonIfNeeded(name, await loadTextCached(target.id, path));
+          applyTab({ id: target.id, title, kind: "text", nameHint, text });
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : "加载失败";
+          applyTab({
             id: target.id,
             title,
             kind: "text",
             nameHint,
             text: `加载失败：${msg}`,
-          })
-        );
+          });
+        }
+        return;
+      }
+
+      applyTab({
+        id: target.id,
+        title,
+        kind: "text",
+        nameHint,
+        text: "加载中…",
+      });
+
+      try {
+        const path = `/api/runs/${encodeURIComponent(target.rid)}/files/${encodeURIComponent(name)}`;
+        const text = await loadTextCached(target.id, path);
+        applyTab({ id: target.id, title, kind: "text", nameHint, text });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "加载失败";
+        applyTab({
+          id: target.id,
+          title,
+          kind: "text",
+          nameHint,
+          text: `加载失败：${msg}`,
+        });
       }
     },
     [loadTextCached]
