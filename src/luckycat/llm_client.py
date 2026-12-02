@@ -162,6 +162,7 @@ def _build_chat_payload(
     model: str | None,
     temperature: float,
     stream: bool,
+    reasoning_effort: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], str]:
     cfg = llm_config()
     if not cfg["ready"]:
@@ -184,7 +185,9 @@ def _build_chat_payload(
     }
     base = cfg["base_url"]
     thinking_env = (os.environ.get("LLM_THINKING") or "").strip().lower()
-    effort = (os.environ.get("LLM_REASONING_EFFORT") or "").strip().lower()
+    effort = (
+        reasoning_effort or os.environ.get("LLM_REASONING_EFFORT") or ""
+    ).strip().lower()
     if _is_deepseek(base):
         if thinking_env in ("disabled", "0", "false", "off", "none"):
             payload["thinking"] = {"type": "disabled"}
@@ -211,9 +214,15 @@ def chat_json(
     model: str | None = None,
     temperature: float = 0.2,
     timeout: float = 180.0,
+    reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     payload, headers, url = _build_chat_payload(
-        system=system, user=user, model=model, temperature=temperature, stream=False
+        system=system,
+        user=user,
+        model=model,
+        temperature=temperature,
+        stream=False,
+        reasoning_effort=reasoning_effort,
     )
     with httpx.Client(timeout=timeout, trust_env=False) as client:
         resp = client.post(url, headers=headers, json=payload)

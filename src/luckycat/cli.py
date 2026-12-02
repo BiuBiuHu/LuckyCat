@@ -4,8 +4,6 @@ import argparse
 import json
 import sys
 
-from .graph import run_portfolio, run_symbol
-
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="luckycat", description="LuckyCat A股信号 Agent")
@@ -50,6 +48,21 @@ def main(argv: list[str] | None = None) -> int:
         help="默认 wechat",
     )
 
+    pw = sub.add_parser(
+        "watch-once",
+        help="盘中盯盘手动跑一轮（规则 → 触发才调模型 → alerts + 微信）",
+    )
+    pw.add_argument(
+        "--force",
+        action="store_true",
+        help="忽略交易日、时段和 WATCH_ENABLED（调试用）",
+    )
+    pw.add_argument("--no-notify", action="store_true", help="不推微信（仍写 alerts）")
+    pw.add_argument("--no-llm", action="store_true", help="不调模型，只按规则")
+
+    sub.add_parser("watch-loop", help="盘中盯盘常驻进程（systemd luckycat-watch 调用）")
+    sub.add_parser("watch-status", help="盯盘状态（同 GET /api/watch/status）")
+
     ps = sub.add_parser("run-symbol", help="单票深研")
     ps.add_argument("code")
     ps.add_argument("--as-of", default=None)
@@ -71,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
 
     args = p.parse_args(argv)
     if args.cmd == "run-portfolio":
+        from .graph import run_portfolio
+
         out = run_portfolio(mode=args.mode, as_of=args.as_of, liquidity_gate=args.gate)
         actions = {}
         for k, v in (out.get("signals") or {}).items():
@@ -116,7 +131,32 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return 0 if out.get("ok") else 1
 
+    if args.cmd == "watch-once":
+        from .intraday_watch import run_once
+
+        out = run_once(
+            force=args.force,
+            notify=False if args.no_notify else None,
+            use_llm=False if args.no_llm else None,
+        )
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0 if out.get("ok") else 1
+
+    if args.cmd == "watch-loop":
+        from .intraday_watch import run_loop
+
+        run_loop()
+        return 0
+
+    if args.cmd == "watch-status":
+        from .intraday_watch import status
+
+        print(json.dumps(status(), ensure_ascii=False, indent=2))
+        return 0
+
     if args.cmd == "run-symbol":
+        from .graph import run_symbol
+
         out = run_symbol(args.code, mode=args.mode, as_of=args.as_of)
         card = (out.get("signals") or {}).get(args.code) or out.get("signal")
         print(json.dumps(card, ensure_ascii=False, indent=2))

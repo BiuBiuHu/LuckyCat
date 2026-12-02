@@ -267,6 +267,17 @@ def api_alerts(as_of: str | None = None) -> dict[str, Any]:
     }
 
 
+@app.get("/api/watch/status")
+def api_watch_status() -> dict[str, Any]:
+    """盘中盯盘：上次/下次运行、今日触发数、今日模型调用数、最近盘中提醒。"""
+    from luckycat.intraday_watch import status
+
+    try:
+        return status()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
 @app.get("/api/ledger")
 def api_ledger(as_of: str | None = None) -> dict[str, Any]:
     """阶段 3：纸面台账快照。"""

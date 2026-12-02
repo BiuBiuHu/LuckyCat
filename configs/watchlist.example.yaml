@@ -1,0 +1,22 @@
+# 盘中盯盘的关注板块。复制为 configs/watchlist.yaml 后按需增删；没有 watchlist.yaml 时直接用本文件。
+# 板块用一只指数或 ETF 做代理（proxy），和持仓一起每轮取一次报价。
+# related：与该板块相关的持仓代码。板块异动会作为这些持仓做模型复判时的上下文。
+# 板块事件只写入 alerts 留痕，不推微信（盘中不推买入）。
+sectors:
+  - name: 上证指数
+    proxy: 000001.SH
+  - name: 创业板指
+    proxy: 399006.SZ
+    related: [300058.SZ]
+  - name: 科创50
+    proxy: 000688.SH
+    related: [688825.SH]
+  - name: 半导体
+    proxy: 512480.SH
+    related: [513310.SH, 688825.SH]
+  - name: 传媒
+    proxy: 512980.SH
+    related: [300058.SZ]
+  - name: 军工
+    proxy: 512660.SH
+    related: [002625.SZ]
