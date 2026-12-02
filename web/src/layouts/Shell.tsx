@@ -10,6 +10,7 @@ type Props = {
   main: ReactNode;
   /** 仅 chat 等需要右栏时传入；大盘/日更不传则全宽主区 */
   side?: ReactNode | null;
+  onLogout?: () => void;
 };
 
 const NAV: { id: AppView; label: string }[] = [
@@ -18,7 +19,14 @@ const NAV: { id: AppView; label: string }[] = [
   { id: "daily", label: "日更 · 告警" },
 ];
 
-export function Shell({ view, onViewChange, statusLines = [], main, side = null }: Props) {
+export function Shell({
+  view,
+  onViewChange,
+  statusLines = [],
+  main,
+  side = null,
+  onLogout,
+}: Props) {
   const showSide = view === "chat" && side != null;
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "luckycat-shell-main-side-v2",
@@ -53,6 +61,11 @@ export function Shell({ view, onViewChange, statusLines = [], main, side = null 
               {line}
             </div>
           ))}
+          {onLogout ? (
+            <button type="button" className="rail-logout" onClick={onLogout}>
+              退出登录
+            </button>
+          ) : null}
           <div className="cap muted">React SPA · API only</div>
         </div>
       </aside>

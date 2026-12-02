@@ -221,8 +221,10 @@ export function useChatThread({
             Accept: "text/event-stream",
           },
           body: JSON.stringify(body),
+          credentials: "include",
           signal: abort.signal,
         });
+        if (resp.status === 401) throw new Error("未登录");
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 
         await readSseStream(

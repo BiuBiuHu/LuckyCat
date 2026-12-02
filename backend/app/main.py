@@ -11,8 +11,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 # Ensure repo src is importable when running as `uvicorn app.main:app`
@@ -160,6 +161,82 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+_AUTH_PUBLIC_PATHS = {
+    "/healthz",
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/api/auth/me",
+    "/docs",
+    "/openapi.json",
+    "/redoc",
+}
+
+
+@app.middleware("http")
+async def luckycat_auth_middleware(request: Request, call_next):
+    from luckycat import auth as luckycat_auth
+
+    path = request.url.path
+    if path in _AUTH_PUBLIC_PATHS or path.startswith("/docs") or path.startswith("/redoc"):
+        return await call_next(request)
+    if not path.startswith("/api/"):
+        return await call_next(request)
+    if not luckycat_auth.auth_configured():
+        # 未配置凭据时不强制登录（本地开发）；生产 ECS 必须配置
+        return await call_next(request)
+    token = request.cookies.get(luckycat_auth.COOKIE_NAME)
+    session = luckycat_auth.parse_session(token)
+    if not session:
+        return JSONResponse({"detail": "未登录"}, status_code=401)
+    request.state.user = session.get("username")
+    return await call_next(request)
+
+
+class AuthLoginBody(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/auth/login")
+def api_auth_login(body: AuthLoginBody, response: Response) -> dict[str, Any]:
+    from luckycat import auth as luckycat_auth
+
+    if not luckycat_auth.auth_configured():
+        raise HTTPException(503, "未配置登录凭据（LUCKYCAT_AUTH_*）")
+    if not luckycat_auth.authenticate(body.username, body.password):
+        raise HTTPException(401, "用户名或密码错误")
+    token = luckycat_auth.issue_session(body.username.strip())
+    kw = luckycat_auth.cookie_kwargs()
+    response.set_cookie(value=token, **{k: v for k, v in kw.items() if k != "value"})
+    return {"ok": True, "username": body.username.strip()}
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout(response: Response) -> dict[str, Any]:
+    from luckycat import auth as luckycat_auth
+
+    kw = luckycat_auth.cookie_kwargs(clear=True)
+    response.set_cookie(**kw)
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def api_auth_me(request: Request) -> dict[str, Any]:
+    from luckycat import auth as luckycat_auth
+
+    if not luckycat_auth.auth_configured():
+        return {"authenticated": True, "username": "dev", "auth_required": False}
+    token = request.cookies.get(luckycat_auth.COOKIE_NAME)
+    session = luckycat_auth.parse_session(token)
+    if not session:
+        return {"authenticated": False, "username": None, "auth_required": True}
+    return {
+        "authenticated": True,
+        "username": session.get("username"),
+        "auth_required": True,
+    }
 
 
 @app.get("/healthz")

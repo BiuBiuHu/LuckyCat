@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "@/api/client";
+import { api, AuthRequiredError } from "@/api/client";
 import { FilesIde } from "@/features/files/FilesIde";
 import type { OpenTab } from "@/features/files/types";
 import { Shell, type AppView } from "@/layouts/Shell";
 import { ChatView } from "@/views/ChatView";
 import { DailyView } from "@/views/DailyView";
 import { HoldingsView } from "@/views/HoldingsView";
+import { LoginView } from "@/views/LoginView";
 
 function readView(): AppView {
   try {
@@ -17,7 +18,13 @@ function readView(): AppView {
   return "holdings";
 }
 
+type AuthState =
+  | { status: "loading" }
+  | { status: "guest"; authRequired: boolean }
+  | { status: "in"; username: string; authRequired: boolean };
+
 export default function App() {
+  const [auth, setAuth] = useState<AuthState>({ status: "loading" });
   const [view, setView] = useState<AppView>(readView);
   const [conversationId, setConversationId] = useState(
     () => localStorage.getItem("luckycat.conversation_id") || ""
@@ -32,6 +39,35 @@ export default function App() {
     verify?: boolean;
   } | null>(null);
 
+  const refreshAuth = useCallback(async () => {
+    try {
+      const me = await api<{
+        authenticated: boolean;
+        username?: string | null;
+        auth_required?: boolean;
+      }>("/api/auth/me");
+      if (me.authenticated) {
+        setAuth({
+          status: "in",
+          username: me.username || "user",
+          authRequired: !!me.auth_required,
+        });
+      } else {
+        setAuth({ status: "guest", authRequired: me.auth_required !== false });
+      }
+    } catch (e) {
+      if (e instanceof AuthRequiredError) {
+        setAuth({ status: "guest", authRequired: true });
+      } else {
+        setAuth({ status: "guest", authRequired: true });
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAuth();
+  }, [refreshAuth]);
+
   useEffect(() => {
     const url = new URL(location.href);
     if (view === "holdings") url.searchParams.delete("view");
@@ -45,6 +81,7 @@ export default function App() {
   }, [conversationId]);
 
   useEffect(() => {
+    if (auth.status !== "in") return;
     api<{
       llm_model?: string;
       default_mode?: string;
@@ -70,8 +107,14 @@ export default function App() {
           win.complete ? `观察窗口已完成 ${c}/${t}` : `观察窗口 ${c}/${t} 交易日`,
         ]);
       })
-      .catch(() => setStatusLines(["API 未连通（开发时请起 FastAPI 或配代理）"]));
-  }, []);
+      .catch((e) => {
+        if (e instanceof AuthRequiredError) {
+          setAuth({ status: "guest", authRequired: true });
+          return;
+        }
+        setStatusLines(["API 未连通（开发时请起 FastAPI 或配代理）"]);
+      });
+  }, [auth.status]);
 
   const onConversationId = useCallback((id: string) => setConversationId(id), []);
   const onFilesRefresh = useCallback(() => setFilesRefreshKey((k) => k + 1), []);
@@ -83,6 +126,35 @@ export default function App() {
     setPendingChat({ q, verify });
     setView("chat");
   }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+    } catch {
+      /* ignore */
+    }
+    setAuth({ status: "guest", authRequired: true });
+  }, []);
+
+  if (auth.status === "loading") {
+    return (
+      <div className="login-page">
+        <div className="login-card">
+          <p className="hint">检查登录状态…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (auth.status === "guest" && auth.authRequired) {
+    return (
+      <LoginView
+        onLoggedIn={(username) =>
+          setAuth({ status: "in", username, authRequired: true })
+        }
+      />
+    );
+  }
 
   let main = (
     <HoldingsView
@@ -121,11 +193,17 @@ export default function App() {
       />
     ) : null;
 
+  const lines =
+    auth.status === "in"
+      ? [`用户: ${auth.username}`, ...statusLines]
+      : statusLines;
+
   return (
     <Shell
       view={view}
       onViewChange={setView}
-      statusLines={statusLines}
+      statusLines={lines}
+      onLogout={auth.status === "in" && auth.authRequired ? () => void logout() : undefined}
       main={main}
       side={side}
     />
