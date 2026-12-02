@@ -15,6 +15,14 @@
   border-bottom: 1px solid var(--line);
   background: rgba(247, 248, 246, 0.92);
   min-height: 38px;
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* legacy Edge */
+}
+
+.ide-tabbar::-webkit-scrollbar {
+  display: none; /* Chrome / Safari */
+  width: 0;
+  height: 0;
 }
 
 .ide-tab {
