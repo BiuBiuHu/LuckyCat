@@ -311,12 +311,16 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
     sig_as_of = packed["as_of"]
     board = action_board_snapshot(sig_as_of)
     rows: list[dict[str, Any]] = []
+    held_codes = set()
     for pos in hold.get("positions") or []:
         card = _signal_for_position(pos, signals)
         sig = enrich_signal_display(card, cost=pos.get("cost"))
+        code = pos.get("code")
+        if code:
+            held_codes.add(str(code))
         rows.append(
             {
-                "code": pos.get("code"),
+                "code": code,
                 "name": pos.get("name") or (card or {}).get("name") or pos.get("code"),
                 "shares": pos.get("shares"),
                 "cost": pos.get("cost"),
@@ -329,9 +333,42 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
                 "weight_pct": pos.get("weight_pct"),
                 "max_weight_pct": pos.get("max_weight_pct"),
                 "is_etf": bool(pos.get("is_etf")),
+                "followed": False,
+                "in_portfolio": True,
                 "signal": sig,
             }
         )
+    followed_rows: list[dict[str, Any]] = []
+    try:
+        from .follow_symbols import list_follow_symbols
+
+        for item in list_follow_symbols():
+            code = str(item.get("code") or "")
+            if not code or code in held_codes:
+                continue
+            fake_pos = {"code": code, "name": item.get("name") or code}
+            card = _signal_for_position(fake_pos, signals)
+            sig = enrich_signal_display(card, cost=None)
+            last = None
+            if isinstance(card, dict):
+                last = (card.get("position_context") or {}).get("last")
+            followed_rows.append(
+                {
+                    "code": code,
+                    "name": item.get("name") or (card or {}).get("name") or code,
+                    "shares": None,
+                    "cost": None,
+                    "last": last,
+                    "kind": item.get("kind") or "stock",
+                    "note": item.get("note"),
+                    "followed": True,
+                    "in_portfolio": False,
+                    "is_etf": str(item.get("kind") or "") in ("etf", "fund"),
+                    "signal": sig,
+                }
+            )
+    except Exception:  # noqa: BLE001
+        followed_rows = []
     return {
         "as_of": hold.get("as_of") or sig_as_of,
         "signals_as_of": sig_as_of,
@@ -340,6 +377,7 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
         "liquidity_gate": board.get("liquidity_gate"),
         "totals": hold.get("totals") or {},
         "rows": rows,
+        "followed_rows": followed_rows,
         "disclaimer": hold.get("disclaimer") or DISCLAIMER,
         "day_pnl_note": hold.get("day_pnl_note"),
         "board_counts": board.get("counts") or {},

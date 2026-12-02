@@ -25,9 +25,10 @@ def _symbols_for_run(state: PipelineState) -> list[str]:
         return []
     if intent == "macro_only":
         return []
-    # portfolio_review
-    positions = (state.get("portfolio") or {}).get("positions") or []
-    return [p["code"] for p in positions]
+    # portfolio_review：持仓 ∪ 关注
+    from .follow_symbols import analysis_universe_codes
+
+    return analysis_universe_codes(state.get("portfolio") or {})
 
 
 def build_graph():

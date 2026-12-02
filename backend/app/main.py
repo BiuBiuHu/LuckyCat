@@ -327,6 +327,45 @@ def api_signals() -> dict[str, Any]:
         raise HTTPException(500, str(e)) from e
 
 
+class FollowAddBody(BaseModel):
+    code: str
+    name: str | None = None
+    kind: str | None = None
+    note: str | None = None
+
+
+@app.get("/api/follow")
+def api_list_follow() -> dict[str, Any]:
+    from luckycat.follow_symbols import analysis_universe_codes, list_follow_symbols
+
+    return {
+        "symbols": list_follow_symbols(),
+        "universe": analysis_universe_codes(),
+    }
+
+
+@app.post("/api/follow")
+def api_add_follow(body: FollowAddBody) -> dict[str, Any]:
+    from luckycat.follow_symbols import add_follow_symbol
+
+    try:
+        return add_follow_symbol(
+            body.code, name=body.name, kind=body.kind, note=body.note
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.delete("/api/follow/{code}")
+def api_delete_follow(code: str) -> dict[str, Any]:
+    from luckycat.follow_symbols import remove_follow_symbol
+
+    try:
+        return remove_follow_symbol(code)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @app.get("/api/pipeline/latest")
 def api_pipeline_latest() -> dict[str, Any]:
     latest = load_latest_pipeline()

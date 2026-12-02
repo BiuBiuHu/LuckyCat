@@ -34,6 +34,10 @@ export type HoldingRow = {
   day_pnl?: number | null;
   day_pnl_pct?: number | null;
   is_etf?: boolean;
+  followed?: boolean;
+  in_portfolio?: boolean;
+  kind?: string;
+  note?: string | null;
   signal?: Signal;
 };
 
@@ -53,4 +57,5 @@ export type DashboardData = {
     day_pnl_pct?: number | null;
   };
   rows?: HoldingRow[];
+  followed_rows?: HoldingRow[];
 };

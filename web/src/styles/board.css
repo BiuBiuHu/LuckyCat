@@ -1,11 +1,41 @@
 /* holdings + daily */
 .head-meta .send,
-.daily-card .send {
+.daily-card .send,
+.follow-add .send {
   appearance: none; border: 0; background: var(--accent); color: #fff;
   border-radius: 14px; padding: 10px 16px; font: 700 0.9rem "DM Sans", sans-serif;
   cursor: pointer; min-height: 40px; width: auto;
 }
-.head-meta .send:disabled { opacity: 0.55; cursor: wait; }
+.head-meta .send:disabled,
+.follow-add .send:disabled { opacity: 0.55; cursor: wait; }
+
+.follow-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.follow-add input,
+.follow-add select {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font: 500 0.92rem "DM Sans", sans-serif;
+  color: var(--ink);
+  min-height: 40px;
+  min-width: 0;
+}
+.follow-add input:first-child { flex: 1 1 180px; }
+.follow-add input:nth-child(2) { flex: 1 1 140px; }
+.follow-add select { flex: 0 0 auto; }
+.follow-add .send {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .why-drawer-backdrop {
   position: fixed;
   inset: 0;

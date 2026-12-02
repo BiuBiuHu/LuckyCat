@@ -174,6 +174,12 @@ def fetch_quotes(state: PipelineState) -> dict[str, Any]:
     portfolio = state.get("portfolio") or {}
     positions = portfolio.get("positions") or []
     codes = [p["code"] for p in positions]
+    try:
+        from .follow_symbols import follow_codes
+
+        codes = list(dict.fromkeys(codes + follow_codes()))
+    except Exception:  # noqa: BLE001
+        pass
     if state.get("intent") == "deep_symbol":
         codes = list(dict.fromkeys((state.get("symbols") or []) + codes))
 

@@ -5,13 +5,14 @@ import type { OpenTab } from "@/features/files/types";
 import { Shell, type AppView } from "@/layouts/Shell";
 import { ChatView } from "@/views/ChatView";
 import { DailyView } from "@/views/DailyView";
+import { FollowView } from "@/views/FollowView";
 import { HoldingsView } from "@/views/HoldingsView";
 import { LoginView } from "@/views/LoginView";
 
 function readView(): AppView {
   try {
     const v = new URL(location.href).searchParams.get("view");
-    if (v === "chat" || v === "daily" || v === "holdings") return v;
+    if (v === "chat" || v === "daily" || v === "holdings" || v === "follow") return v;
   } catch {
     /* ignore */
   }
@@ -178,6 +179,8 @@ export default function App() {
         onPendingChatHandled={() => setPendingChat(null)}
       />
     );
+  } else if (view === "follow") {
+    main = <FollowView />;
   } else if (view === "daily") {
     main = <DailyView runMode={runMode} />;
   }
