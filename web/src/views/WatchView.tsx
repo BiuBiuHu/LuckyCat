@@ -339,7 +339,7 @@ export function WatchView({ onAsk }: Props) {
               ) : (
                 alerts
                   .slice()
-                  .reverse()
+                  .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))
                   .map((a) => (
                     <TableRow key={a.id || `${a.at}-${a.code}-${a.text}`}>
                       <TableCell className="code whitespace-nowrap">
