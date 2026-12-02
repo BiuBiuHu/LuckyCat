@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,650&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./chat.css?v=20261202-harness" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/easymde@2.18.0/dist/easymde.min.css" />
+  <link rel="stylesheet" href="./chat.css?v=20261202-codemirror" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.css" />
   <script>
     window.__LUCKYCAT__ = window.__LUCKYCAT__ || { apiBase: "", wsUrl: "" };
   </script>
@@ -207,15 +207,18 @@
           <strong id="previewTitle">报告预览</strong>
           <button type="button" class="ghost" id="btnClosePreview">关闭</button>
         </div>
-        <div id="previewBody" class="md-body">
-          <textarea id="previewEditor" aria-label="Markdown 预览"></textarea>
+        <div id="previewBody" class="code-preview-wrap">
+          <textarea id="previewEditor" aria-label="文件预览"></textarea>
         </div>
         <div id="previewMedia" class="preview-media hidden"></div>
       </div>
     </aside>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/easymde@2.18.0/dist/easymde.min.js"></script>
-  <script src="./chat.js?v=20261202-harness"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/mode/markdown/markdown.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/mode/javascript/javascript.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.16/addon/mode/simple.js"></script>
+  <script src="./chat.js?v=20261202-codemirror"></script>
 </body>
 </html>

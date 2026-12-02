@@ -28,76 +28,87 @@
   let expandedKeys = new Set();
   let selectedKey = "";
   let treeBootstrapped = false;
-  let mdReader = null;
+  let codePreview = null;
   let pendingImages = []; // [{name, data_url, mime}]
 
-  function destroyMdReader() {
-    if (mdReader) {
+  function destroyCodePreview() {
+    if (codePreview) {
       try {
-        mdReader.toTextArea();
+        const wrapper = codePreview.getWrapperElement();
+        if (wrapper && wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
       } catch (_) {
         /* ignore */
       }
-      mdReader = null;
+      codePreview = null;
     }
     if (previewEditor) {
       previewEditor.value = "";
-      previewEditor.classList.add("hidden");
+      previewEditor.classList.remove("hidden");
+      previewEditor.style.display = "";
     }
   }
 
-  function showMdReader(markdown) {
+  function modeForName(nameHint) {
+    const n = String(nameHint || "").toLowerCase();
+    if (/\.json$/i.test(n) || /\.ndjson$/i.test(n)) return { name: "javascript", json: true };
+    if (/\.md$/i.test(n) || n === "summary.md") return "markdown";
+    return "text/plain";
+  }
+
+  function showCodePreview(text, nameHint) {
     if (previewMedia) {
       previewMedia.classList.add("hidden");
       previewMedia.innerHTML = "";
     }
-    if (!previewEditor || typeof EasyMDE === "undefined") {
+    preview.classList.remove("hidden");
+    if (previewBody) previewBody.classList.remove("hidden");
+    if (!previewEditor || typeof CodeMirror === "undefined") {
       if (previewBody) {
-        previewBody.innerHTML = renderMarkdown(markdown || "");
+        previewBody.innerHTML = `<pre class="plain-preview"></pre>`;
+        previewBody.querySelector("pre").textContent = text || "";
       }
+      return;
+    }
+    const mode = modeForName(nameHint);
+    if (codePreview) {
+      codePreview.setOption("mode", mode);
+      codePreview.setValue(text || "");
+      codePreview.refresh();
       return;
     }
     previewEditor.classList.remove("hidden");
-    if (mdReader) {
-      mdReader.value(markdown || "");
+    previewEditor.value = text || "";
+    codePreview = CodeMirror.fromTextArea(previewEditor, {
+      value: text || "",
+      mode,
+      lineNumbers: true,
+      lineWrapping: true,
+      readOnly: true,
+      cursorBlinkRate: -1,
+      styleActiveLine: false,
+      viewportMargin: Infinity,
+      theme: "default",
+    });
+    codePreview.setSize("100%", "100%");
+    // fromTextArea hides textarea; keep instance
+    setTimeout(() => {
       try {
-        if (!mdReader.isPreviewActive()) mdReader.togglePreview();
+        codePreview.refresh();
       } catch (_) {
         /* ignore */
       }
-      return;
-    }
-    previewEditor.value = markdown || "";
-    mdReader = new EasyMDE({
-      element: previewEditor,
-      initialValue: markdown || "",
-      spellChecker: false,
-      status: false,
-      autofocus: false,
-      toolbar: ["preview", "side-by-side", "fullscreen", "|", "guide"],
-      minHeight: "180px",
-      renderingConfig: { singleLineBreaks: false },
-    });
-    try {
-      mdReader.togglePreview();
-    } catch (_) {
-      /* ignore */
-    }
+    }, 30);
   }
 
-  function showPlainPreview(text) {
-    destroyMdReader();
-    if (previewMedia) {
-      previewMedia.classList.remove("hidden");
-      previewMedia.innerHTML = `<pre class="plain-preview"></pre>`;
-      previewMedia.querySelector("pre").textContent = text || "";
-    }
+  function showPlainPreview(text, nameHint) {
+    showCodePreview(text, nameHint || "plain.txt");
   }
 
   function showImagePreview(title, url) {
-    destroyMdReader();
+    destroyCodePreview();
     preview.classList.remove("hidden");
     previewTitle.textContent = title || "图片";
+    if (previewBody) previewBody.classList.add("hidden");
     if (previewMedia) {
       previewMedia.classList.remove("hidden");
       previewMedia.innerHTML = `<img alt="${esc(title || "图片")}" src="${esc(url)}" style="max-width:100%;border-radius:8px" />`;
@@ -644,33 +655,26 @@
   function showPreviewText(title, text, nameHint) {
     preview.classList.remove("hidden");
     previewTitle.textContent = title || "预览";
-    const looksMd =
-      /\.md$/i.test(nameHint || "") ||
-      nameHint === "summary.md" ||
-      /^# |\n## /.test(text || "") ||
-      /^#/.test(text || "");
+    let body = text || "";
     const looksJson =
       /\.json$/i.test(nameHint || "") ||
-      /\.ndjson$/i.test(nameHint || "") ||
-      /^\s*[\[{]/.test(text || "");
-    if (looksMd) {
-      showMdReader(text || "");
-    } else if (looksJson) {
+      (/\.ndjson$/i.test(nameHint || "") === false && /^\s*[\[{]/.test(body));
+    if (looksJson && !/\.ndjson$/i.test(nameHint || "")) {
       try {
-        showPlainPreview(JSON.stringify(JSON.parse(text), null, 2));
+        body = JSON.stringify(JSON.parse(body), null, 2);
+        nameHint = nameHint || "data.json";
       } catch (_) {
-        showPlainPreview(text);
+        /* keep raw */
       }
-    } else {
-      showPlainPreview(text);
     }
+    showCodePreview(body, nameHint || "file.txt");
   }
 
   function showReportInSide(report) {
     if (!preview || !report) return;
     preview.classList.remove("hidden");
     previewTitle.textContent = report.title || report.filename || "报告预览";
-    showMdReader(report.markdown || "");
+    showCodePreview(report.markdown || "", report.filename || "report.md");
   }
 
   async function openConversationFile(cid, name, title, kind) {
@@ -1028,7 +1032,7 @@
     selectedKey = "";
     thread.innerHTML = "";
     preview.classList.add("hidden");
-    destroyMdReader();
+    destroyCodePreview();
     refreshFileTree();
   };
   const btnRefreshTree = document.getElementById("btnRefreshTree");
@@ -1057,7 +1061,8 @@
   }
   document.getElementById("btnClosePreview").onclick = () => {
     preview.classList.add("hidden");
-    destroyMdReader();
+    destroyCodePreview();
+    if (previewBody) previewBody.classList.remove("hidden");
     if (previewMedia) {
       previewMedia.classList.add("hidden");
       previewMedia.innerHTML = "";
