@@ -1,5 +1,7 @@
 # LuckyCat · 招财猫（A 股）
 
+<img src="docs/assets/luckycat-logo.svg" alt="LuckyCat 招财猫" width="96" />
+
 个人 **A 股 / ETF 持仓复盘与买卖研究信号**：LangGraph 多 Agent → 日看板「该卖 / 该加仓 / 持有」。
 
 仓库：[`BiuBiuHu/LuckyCat`](https://github.com/BiuBiuHu/LuckyCat)
