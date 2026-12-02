@@ -6,13 +6,14 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
   Star,
 } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { Github } from "@/components/icons/Github";
 import { Button } from "@/components/ui/button";
 
-export type AppView = "holdings" | "follow" | "watch" | "chat" | "daily";
+export type AppView = "holdings" | "follow" | "watch" | "chat" | "daily" | "settings";
 
 type Props = {
   view: AppView;
@@ -32,6 +33,7 @@ const NAV: { id: AppView; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "watch", label: "盯盘", icon: Eye },
   { id: "chat", label: "对话 · 控制台", icon: MessageSquare },
   { id: "daily", label: "日更 · 告警", icon: CalendarDays },
+  { id: "settings", label: "设置", icon: Settings },
 ];
 
 export function Shell({

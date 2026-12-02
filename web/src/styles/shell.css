@@ -275,6 +275,53 @@
   color: rgba(232, 242, 236, 0.5);
 }
 
+.settings-grid {
+  display: grid;
+  gap: 14px;
+  max-width: 720px;
+}
+
+.settings-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: var(--shadow);
+}
+
+.settings-card h2 {
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+  font-family: var(--font-sans);
+}
+
+.settings-card > .hint {
+  margin: 0 0 12px;
+  font-size: 0.84rem;
+  color: var(--lc-muted);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.settings-row:first-of-type {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.settings-label {
+  font-weight: 600;
+  font-size: 0.92rem;
+  margin-bottom: 2px;
+  font-family: var(--font-sans);
+}
+
 .stage {
   display: flex;
   flex-direction: column;

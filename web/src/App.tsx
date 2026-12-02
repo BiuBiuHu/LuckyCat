@@ -8,6 +8,7 @@ import { DailyView } from "@/views/DailyView";
 import { FollowView } from "@/views/FollowView";
 import { HoldingsView } from "@/views/HoldingsView";
 import { LoginView } from "@/views/LoginView";
+import { SettingsView } from "@/views/SettingsView";
 import { WatchView } from "@/views/WatchView";
 
 function readView(): AppView {
@@ -18,7 +19,8 @@ function readView(): AppView {
       v === "daily" ||
       v === "holdings" ||
       v === "follow" ||
-      v === "watch"
+      v === "watch" ||
+      v === "settings"
     ) {
       return v;
     }
@@ -110,8 +112,6 @@ export default function App() {
     api<{
       llm_model?: string;
       default_mode?: string;
-      feishu_configured?: boolean;
-      wechat_configured?: boolean;
       release_window?: {
         trading_day_count?: number;
         target_trading_days?: number;
@@ -123,12 +123,9 @@ export default function App() {
         const win = s.release_window || {};
         const c = win.trading_day_count || 0;
         const t = win.target_trading_days || 3;
+        // 飞书/微信配置态不进侧栏，统一在「设置」页
         setStatusLines([
-          `llm: ${s.llm_model || "—"}`,
           `mode: ${s.default_mode || "—"}`,
-          `飞书 ${s.feishu_configured ? "已配置" : "未配置"} · 微信 ${
-            s.wechat_configured ? "已配置" : "未配置"
-          }`,
           win.complete ? `观察窗口已完成 ${c}/${t}` : `观察窗口 ${c}/${t} 交易日`,
         ]);
       })
@@ -214,6 +211,8 @@ export default function App() {
     main = <WatchView onAsk={(q) => goChatWith(q, false)} />;
   } else if (view === "daily") {
     main = <DailyView runMode={runMode} />;
+  } else if (view === "settings") {
+    main = <SettingsView />;
   }
 
   const side =

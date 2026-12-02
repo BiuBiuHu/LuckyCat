@@ -289,8 +289,6 @@ export function WatchView({ onAsk }: Props) {
       <div className="dash-meta">
         {`信号 as_of ${board?.as_of || "—"} · 间隔 ${watch?.interval_sec || "—"}s · 今日轮次 ${
           watch?.today?.runs ?? "—"
-        } · 微信 ${watch?.wechat_configured ? "已配置" : "未配置"} · LLM ${
-          watch?.llm_ready ? "就绪" : "未就绪"
         }`}
       </div>
 
