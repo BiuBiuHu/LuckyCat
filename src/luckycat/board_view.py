@@ -209,14 +209,28 @@ def _signal_for_position(
     return None
 
 
-def enrich_signal_display(card: dict[str, Any] | None) -> dict[str, Any]:
-    """为前端行内信号补齐价位/止损/一句话（兼容旧卡缺字段）。"""
+def enrich_signal_display(
+    card: dict[str, Any] | None,
+    *,
+    cost: float | None = None,
+) -> dict[str, Any]:
+    """为前端行内信号补齐价位/止盈/止损/一句话（兼容旧卡缺字段）。"""
     if not card:
+        take = None
+        stop = None
+        if cost is not None:
+            try:
+                c = float(cost)
+                take = round(c * 1.08, 3)
+                stop = round(c * 0.92, 3)
+            except (TypeError, ValueError):
+                pass
         return {
             "action": "观望",
             "confidence": None,
             "price_band": None,
-            "stop_loss": None,
+            "take_profit": take,
+            "stop_loss": stop,
             "sizing": None,
             "one_liner": "暂无信号卡，待复盘更新",
             "evidence": [],
@@ -237,6 +251,28 @@ def enrich_signal_display(card: dict[str, Any] | None) -> dict[str, Any]:
             if "止损" in str(r) or "减仓" in str(r):
                 stop = r
                 break
+    take = card.get("take_profit")
+    if take is None:
+        for r in card.get("exit_rules") or []:
+            if "止盈" in str(r):
+                take = r
+                break
+    # 旧卡缺字段：用持仓成本 ±8% 补齐数值止盈/止损（研究启发式，非承诺）
+    cost_f = cost
+    if cost_f is None:
+        try:
+            cost_f = float((card.get("position_context") or {}).get("cost"))
+        except (TypeError, ValueError):
+            cost_f = None
+    if cost_f is not None:
+        try:
+            c = float(cost_f)
+            if take is None:
+                take = round(c * 1.08, 3)
+            if stop is None:
+                stop = round(c * 0.92, 3)
+        except (TypeError, ValueError):
+            pass
     one = card.get("one_liner")
     if not one:
         for e in card.get("evidence") or []:
@@ -248,6 +284,7 @@ def enrich_signal_display(card: dict[str, Any] | None) -> dict[str, Any]:
         "action": card.get("action") or "观望",
         "confidence": card.get("confidence"),
         "price_band": band,
+        "take_profit": take,
         "stop_loss": stop,
         "sizing": card.get("sizing"),
         "one_liner": one,
@@ -276,7 +313,7 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     for pos in hold.get("positions") or []:
         card = _signal_for_position(pos, signals)
-        sig = enrich_signal_display(card)
+        sig = enrich_signal_display(card, cost=pos.get("cost"))
         rows.append(
             {
                 "code": pos.get("code"),
@@ -288,6 +325,7 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
                 "day_pnl": pos.get("day_pnl"),
                 "day_pnl_pct": pos.get("day_pnl_pct"),
                 "pnl_pct_vs_cost": pos.get("pnl_pct_vs_cost"),
+                "pnl_vs_cost": pos.get("pnl_vs_cost"),
                 "weight_pct": pos.get("weight_pct"),
                 "max_weight_pct": pos.get("max_weight_pct"),
                 "is_etf": bool(pos.get("is_etf")),

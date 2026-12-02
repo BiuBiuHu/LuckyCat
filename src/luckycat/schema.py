@@ -40,6 +40,7 @@ def empty_card(
         "liquidity_gate": "数据不足",
         "evidence": [],
         "price_band": {"low": None, "high": None},
+        "take_profit": None,
         "stop_loss": None,
         "sizing": None,
         "one_liner": None,

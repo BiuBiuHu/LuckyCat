@@ -709,6 +709,7 @@
         <p style="margin:0;font-size:0.9rem">${esc(sig.one_liner || "")}</p>
         <div class="sec"><h4>价位 / 止损 / 仓位</h4>
           <div class="mono">价位 ${esc(priceBandText(sig.price_band))}
+止盈 ${esc(sig.take_profit != null ? String(sig.take_profit) : "—")}
 止损 ${esc(sig.stop_loss != null ? String(sig.stop_loss) : "—")}
 建议仓位 ${esc(sig.sizing || (row.max_weight_pct != null ? "上限 " + row.max_weight_pct + "%" : "—"))}</div>
         </div>
@@ -811,18 +812,37 @@
       .map((row, idx) => {
         const sig = row.signal || {};
         const action = sig.action || "观望";
+        const take =
+          sig.take_profit != null ? String(sig.take_profit) : "—";
         const stop =
           sig.stop_loss != null ? String(sig.stop_loss) : "—";
         const dig = row.is_etf ? 3 : 2;
+        const costAmt =
+          row.pnl_vs_cost != null
+            ? row.pnl_vs_cost
+            : row.last != null && row.cost != null && row.shares != null
+              ? Number(row.last) * Number(row.shares) - Number(row.cost) * Number(row.shares)
+              : null;
         return `<tr data-idx="${idx}">
           <td><div class="name">${esc(row.name || "")}</div><div class="code">${esc(row.code || "")}</div></td>
           <td>${money(row.cost, dig)}</td>
           <td>${money(row.last, dig)}</td>
-          <td class="${tone(row.pnl_pct_vs_cost)}"><div>成本 ${pct(row.pnl_pct_vs_cost)}</div><div class="code">当日 ${money(row.day_pnl)}（${pct(row.day_pnl_pct)}）</div></td>
+          <td>
+            <div class="pnl-stack">
+              <div class="metric-row"><span class="metric-k">成本比例</span><span class="value ${tone(row.pnl_pct_vs_cost)}">${pct(row.pnl_pct_vs_cost)}</span></div>
+              <div class="metric-row"><span class="metric-k">成本金额</span><span class="value ${tone(costAmt)}">${money(costAmt)}</span></div>
+              <div class="metric-row"><span class="metric-k">当日金额</span><span class="value ${tone(row.day_pnl)}">${money(row.day_pnl)}</span></div>
+              <div class="metric-row"><span class="metric-k">当日比例</span><span class="value ${tone(row.day_pnl_pct)}">${pct(row.day_pnl_pct)}</span></div>
+            </div>
+          </td>
           <td>${row.weight_pct != null ? money(row.weight_pct) + "%" : "—"}</td>
           <td><span class="pill ${actionClass(action)}">${esc(action)}</span>
             <div class="one-liner">${esc(sig.one_liner || "")}</div></td>
-          <td><div>${esc(priceBandText(sig.price_band))}</div><div class="code">止损 ${esc(stop)}</div></td>
+          <td>
+            <div>${esc(priceBandText(sig.price_band))}</div>
+            <div class="code">止盈 ${esc(take)}</div>
+            <div class="code">止损 ${esc(stop)}</div>
+          </td>
           <td><button type="button" class="why-btn" data-why="${idx}">为何</button></td>
         </tr>`;
       })

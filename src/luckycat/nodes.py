@@ -507,9 +507,11 @@ def _trader_dry(state: PipelineState) -> dict[str, Any]:
     if cost is not None and in_pf:
         try:
             cost_f = float(cost)
-            # 默认止损：成本下 8%（与减仓启发式同向，可被 exit_rules 覆盖）
+            # 默认止盈/止损：成本 ±8%（研究启发式，可被 exit_rules 覆盖）
+            card["take_profit"] = round(cost_f * 1.08, 3)
             card["stop_loss"] = round(cost_f * 0.92, 3)
         except (TypeError, ValueError):
+            card["take_profit"] = None
             card["stop_loss"] = None
     if (pos or {}).get("max_weight_pct") is not None:
         card["sizing"] = f"上限 {pos.get('max_weight_pct')}% 总资产"
@@ -605,7 +607,7 @@ def _trader_llm(state: PipelineState) -> dict[str, Any]:
     card = {**base, **{k: raw[k] for k in raw if k in base or k in (
         "action", "confidence", "horizon", "entry_rules", "exit_rules",
         "add_rules", "invalid_if", "evidence", "position_context",
-        "one_liner", "price_band", "stop_loss", "sizing",
+        "one_liner", "price_band", "take_profit", "stop_loss", "sizing",
     )}}
     card["code"] = code
     card["name"] = name
