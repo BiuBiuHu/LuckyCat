@@ -58,13 +58,22 @@ def llm_config() -> dict[str, Any]:
     """解析 Key / base / model。DeepSeek 站不回退到百炼 Key。"""
     base = _base_url()
     if _is_deepseek(base):
-        key = (
-            os.environ.get("DEEPSEEK_API_KEY")
-            or os.environ.get("LLM_API_KEY")
-            or ""
-        ).strip()
-        # 若 LLM_API_KEY 与百炼 Key 相同且未单独配 DEEPSEEK，仍可能误用；
-        # 有 DEEPSEEK_API_KEY 时优先；部署文档要求用户显式填 DeepSeek Key。
+        deepseek = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+        generic = (os.environ.get("LLM_API_KEY") or "").strip()
+        qwen_keys = {
+            (os.environ.get("LLM_API_KEY_QWen") or "").strip(),
+            (os.environ.get("LLM_API_KEY_QWEN") or "").strip(),
+            (os.environ.get("LLM_API_KEY_Qwen") or "").strip(),
+            (os.environ.get("DASHSCOPE_API_KEY") or "").strip(),
+        }
+        qwen_keys.discard("")
+        # 优先 DEEPSEEK_API_KEY；LLM_API_KEY 仅在「不是百炼同款 Key」时兼用，避免旧 Qwen 钥误报 ready
+        if deepseek:
+            key = deepseek
+        elif generic and generic not in qwen_keys:
+            key = generic
+        else:
+            key = ""
         provider = "deepseek"
     elif _is_dashscope(base):
         key = (

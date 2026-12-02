@@ -43,12 +43,21 @@ class TestLlmConfig(unittest.TestCase):
     def test_deepseek_does_not_use_dashscope_key(self):
         os.environ["LLM_BASE_URL"] = "https://api.deepseek.com"
         os.environ.pop("DEEPSEEK_API_KEY", None)
-        os.environ.pop("LLM_API_KEY", None)
+        os.environ["LLM_API_KEY"] = "sk-test-qwen"
         os.environ["DASHSCOPE_API_KEY"] = "sk-test-qwen"
         os.environ["LLM_API_KEY_QWen"] = "sk-test-qwen"
         cfg = llm_client.llm_config()
         self.assertFalse(cfg["ready"])
         self.assertEqual(cfg["provider"], "deepseek")
+
+    def test_deepseek_accepts_distinct_llm_api_key(self):
+        os.environ["LLM_BASE_URL"] = "https://api.deepseek.com"
+        os.environ.pop("DEEPSEEK_API_KEY", None)
+        os.environ["LLM_API_KEY"] = "sk-deepseek-only"
+        os.environ["DASHSCOPE_API_KEY"] = "sk-test-qwen"
+        cfg = llm_client.llm_config()
+        self.assertTrue(cfg["ready"])
+        self.assertEqual(cfg["api_key"], "sk-deepseek-only")
 
     def test_model_env_override(self):
         os.environ["LLM_BASE_URL"] = "https://api.deepseek.com"
