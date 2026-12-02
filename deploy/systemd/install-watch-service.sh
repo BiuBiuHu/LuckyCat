@@ -15,7 +15,9 @@ fi
 systemctl daemon-reload
 systemctl enable --now luckycat-watch.service
 sleep 3
-systemctl status luckycat-watch.service --no-pager | head -15
+systemctl status luckycat-watch.service --no-pager | head -15 || true
 echo "Logs:   journalctl -u luckycat-watch -n 50 --no-pager"
 echo "Status: curl -s http://127.0.0.1:8000/api/watch/status"
 echo "Stop:   systemctl disable --now luckycat-watch.service"
+# 服务没起来时以非零退出
+systemctl is-active luckycat-watch.service
