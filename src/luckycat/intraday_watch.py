@@ -1260,7 +1260,10 @@ def status(*, now: datetime | None = None) -> dict[str, Any]:
         hb_at and (now - hb_at) <= timedelta(seconds=max(300, cfg.llm_timeout_sec + 120))
     )
     trading = bool(is_trading_day(now.date()))
-    nxt = next_tick(now, cfg.interval_sec) if cfg.enabled else None
+    # 常驻进程在跑时以它的实际配置为准（API 进程的环境变量可能还没重启生效）
+    enabled = bool(hb.get("enabled", cfg.enabled)) if loop_alive else cfg.enabled
+    interval = int(hb.get("interval_sec") or cfg.interval_sec) if loop_alive else cfg.interval_sec
+    nxt = next_tick(now, interval) if enabled else None
     try:
         llm_ok = _llm_ready()
     except Exception:  # noqa: BLE001
@@ -1273,8 +1276,8 @@ def status(*, now: datetime | None = None) -> dict[str, Any]:
         for x in load_intraday_alerts(today)[-20:]
     ]
     return {
-        "enabled": cfg.enabled,
-        "interval_sec": cfg.interval_sec,
+        "enabled": enabled,
+        "interval_sec": interval,
         "now": _iso(now),
         "is_trading_day": trading,
         "in_session": trading and in_session(now),
@@ -1329,10 +1332,16 @@ def status(*, now: datetime | None = None) -> dict[str, Any]:
 # ----- 常驻循环 -----
 
 
-def _heartbeat(next_run: datetime | None) -> None:
+def _heartbeat(next_run: datetime | None, cfg: WatchConfig) -> None:
     _write_json(
         _heartbeat_path(),
-        {"at": _iso(datetime.now(TZ)), "pid": os.getpid(), "next_run_at": _iso(next_run)},
+        {
+            "at": _iso(datetime.now(TZ)),
+            "pid": os.getpid(),
+            "next_run_at": _iso(next_run),
+            "interval_sec": cfg.interval_sec,
+            "enabled": cfg.enabled,
+        },
     )
 
 
@@ -1355,7 +1364,7 @@ def run_loop(*, max_ticks: int | None = None) -> None:
         except Exception as e:  # noqa: BLE001
             _log({"event": "next_tick error", "error": type(e).__name__})
             nxt = None
-        _heartbeat(nxt)
+        _heartbeat(nxt, cfg)
         if nxt is None:
             _time.sleep(60)
             continue
