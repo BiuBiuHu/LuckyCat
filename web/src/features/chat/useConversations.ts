@@ -7,8 +7,9 @@ export function useConversations(refreshKey = 0) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = !!opts?.silent;
+    if (!silent) setLoading(true);
     try {
       setError("");
       const data = await api<{ conversations: ConversationNode[] }>(
@@ -18,12 +19,13 @@ export function useConversations(refreshKey = 0) {
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载失败");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
+    // refreshKey 变化时静默刷新，避免文件夹折叠/文件栏更新时会话列表闪 loading
+    void refresh(refreshKey ? { silent: true } : undefined);
   }, [refresh, refreshKey]);
 
   return { conversations, error, loading, refresh };

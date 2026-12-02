@@ -116,13 +116,17 @@ export function FilesIde({
   const treeReq = useRef(0);
   const tabEpoch = useRef(0);
   const openTabsRef = useRef<OpenTab[]>([]);
+  const foldersCidRef = useRef(conversationId);
   openTabsRef.current = openTabs;
 
   useEffect(() => {
+    foldersCidRef.current = conversationId;
     setOpenFolders(readTreeOpen(conversationId));
   }, [conversationId]);
 
   useEffect(() => {
+    // 仅在当前会话的折叠态变化时落盘，避免切会话瞬间把旧 map 写到新 cid
+    if (foldersCidRef.current !== conversationId) return;
     writeTreeOpen(conversationId, openFolders);
   }, [conversationId, openFolders]);
 
@@ -166,9 +170,10 @@ export function FilesIde({
     inflight.current.clear();
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     const req = ++treeReq.current;
-    setTreeLoading(true);
+    const silent = !!opts?.silent;
+    if (!silent) setTreeLoading(true);
     try {
       setError("");
       const data = await api<{ conversations: ConversationNode[] }>(
@@ -180,19 +185,20 @@ export function FilesIde({
       if (req !== treeReq.current) return;
       setError(e instanceof Error ? e.message : "加载失败");
     } finally {
-      if (req === treeReq.current) setTreeLoading(false);
+      if (req === treeReq.current && !silent) setTreeLoading(false);
     }
   }, []);
 
-  // 切会话：清空 Tab，避免串会话；再刷树
+  // 切会话：清空 Tab，避免串会话；再刷树（首屏可出 loading）
   useEffect(() => {
     resetTabs();
     void refresh();
   }, [conversationId, refresh, resetTabs]);
 
+  // 外部 refreshKey：静默刷新，勿卸掉文件树（折叠态与会话消息不受影响）
   useEffect(() => {
     if (!refreshKey) return;
-    void refresh();
+    void refresh({ silent: true });
   }, [refreshKey, refresh]);
 
   useEffect(() => {
@@ -436,18 +442,18 @@ export function FilesIde({
               {error ? "重试" : "刷新"}
             </button>
           </div>
-          {treeLoading || error ? (
+          {error && !focus ? (
             <LoadingState
               compact
-              loading={treeLoading}
               error={error}
-              loadingLabel="加载中…"
               onRetry={() => void refresh()}
             />
+          ) : treeLoading && !focus ? (
+            <LoadingState compact loading loadingLabel="加载中…" onRetry={() => void refresh()} />
           ) : !focus || fileCount === 0 ? (
             <div className="empty">本会话生成的报告与 run 产物会出现在这里。</div>
           ) : (
-            <div className="tree-host">
+            <div className="tree-host" hidden={false}>
               <FileTree
                 focus={focus}
                 selectedId={selectedId}

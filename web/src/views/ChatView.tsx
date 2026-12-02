@@ -78,7 +78,8 @@ export function ChatView({
   });
 
   useEffect(() => {
-    void refreshSessions();
+    // 切会话只静默同步列表，勿整栏 loading（否则像「折叠重载」）
+    void refreshSessions({ silent: true });
   }, [conversationId, refreshSessions]);
 
   useEffect(() => {

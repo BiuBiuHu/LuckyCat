@@ -123,11 +123,17 @@ export function useChatThread({
     []
   );
 
+  const restoredCidRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (suppressRestoreRef.current) {
       suppressRestoreRef.current = false;
+      restoredCidRef.current = conversationId;
       return;
     }
+    // 同会话不重复拉消息，避免侧栏折叠/父级重渲时线程闪白重载
+    if (restoredCidRef.current === conversationId) return;
+    restoredCidRef.current = conversationId;
     void restore(conversationId);
   }, [conversationId, restore]);
 
