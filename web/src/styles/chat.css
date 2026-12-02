@@ -132,7 +132,7 @@
 
 .session-project-count {
   flex: 0 0 auto;
-  color: var(--muted);
+  color: var(--lc-muted);
   font-size: 0.72rem;
 }
 
@@ -144,7 +144,7 @@
 }
 
 .session-drop-hint {
-  color: var(--muted);
+  color: var(--lc-muted);
   font-size: 0.75rem;
   padding: 8px 10px;
   border: 1px dashed var(--line);
@@ -198,7 +198,7 @@
 
 .session-item .m {
   margin-top: 3px;
-  color: var(--muted);
+  color: var(--lc-muted);
   font-size: 0.72rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -263,7 +263,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--lc-accent);
   display: inline-block;
 }
 
@@ -290,7 +290,7 @@
   display: flex;
   gap: 10px;
   align-items: center;
-  color: var(--muted);
+  color: var(--lc-muted);
   font-size: 0.86rem;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -378,7 +378,7 @@
 }
 
 .msg .meta-line {
-  color: var(--muted);
+  color: var(--lc-muted);
   font-size: 0.78rem;
   margin-bottom: 8px;
 }
@@ -427,7 +427,7 @@
 .exec ol {
   margin: 0;
   padding: 0 12px 12px 16px;
-  color: var(--muted);
+  color: var(--lc-muted);
   font-size: 0.84rem;
   list-style: none;
 }
@@ -489,7 +489,7 @@
   border-radius: 6px;
   padding: 6px 8px;
   font-size: 0.78rem;
-  color: var(--muted);
+  color: var(--lc-muted);
   white-space: pre-wrap;
   line-height: 1.45;
 }
@@ -507,7 +507,7 @@
   padding: 0;
   font-weight: 500;
   font-size: 0.78rem;
-  color: var(--muted);
+  color: var(--lc-muted);
 }
 
 .conclusion-first {
@@ -521,7 +521,7 @@
 
 .conclusion-first .kicker {
   font-size: 0.75rem;
-  color: var(--accent);
+  color: var(--lc-accent);
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -551,7 +551,7 @@
 }
 
 .report-card .sub {
-  color: var(--muted);
+  color: var(--lc-muted);
   font-size: 0.82rem;
   margin: 0 0 10px;
 }
@@ -575,14 +575,14 @@
 }
 
 .btn.primary {
-  background: var(--accent);
+  background: var(--lc-accent);
   color: #fff;
   border-color: transparent;
 }
 
 .disclaimer {
   margin-top: 8px;
-  color: var(--muted);
+  color: var(--lc-muted);
   font-size: 0.78rem;
   line-height: 1.4;
 }
@@ -646,14 +646,14 @@
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: var(--muted);
+  color: var(--lc-muted);
   font: 700 1.2rem var(--font-sans);
   cursor: pointer;
   line-height: 1;
 }
 
 .attach-btn:hover {
-  color: var(--accent);
+  color: var(--lc-accent);
   background: rgba(14, 107, 92, 0.08);
 }
 
@@ -720,7 +720,7 @@
 .composer-capsule .send {
   appearance: none;
   border: 0;
-  background: var(--accent);
+  background: var(--lc-accent);
   color: #fff;
   border-radius: 14px;
   width: 42px;
@@ -739,6 +739,6 @@
 .composer-foot {
   margin: 8px 0 2px;
   text-align: center;
-  color: var(--muted);
+  color: var(--lc-muted);
   font-size: 0.72rem;
 }

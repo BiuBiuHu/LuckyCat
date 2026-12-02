@@ -2,7 +2,7 @@
 .head-meta .send,
 .daily-card .send,
 .follow-add .send {
-  appearance: none; border: 0; background: var(--accent); color: #fff;
+  appearance: none; border: 0; background: var(--lc-accent); color: #fff;
   border-radius: 14px; padding: 10px 16px; font: 700 0.9rem var(--font-sans);
   cursor: pointer; min-height: 40px; width: auto;
 }
@@ -91,7 +91,7 @@
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
-.stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; color: var(--muted); font-size: 0.88rem; }
+.stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; color: var(--lc-muted); font-size: 0.88rem; }
 .hold-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; min-width: 920px; }
 .hold-table th, .hold-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
 .up { color: var(--bad); }
@@ -131,7 +131,7 @@
 .daily-card-head h2 { margin: 0; font-size: 1rem; font-family: var(--font-display); }
 .daily-meta {
   display: flex; flex-wrap: wrap; gap: 8px 12px;
-  color: var(--muted); font-size: 0.82rem; margin-bottom: 10px;
+  color: var(--lc-muted); font-size: 0.82rem; margin-bottom: 10px;
 }
 .daily-meta .kv strong { color: var(--ink); font-weight: 600; }
 .daily-list { display: flex; flex-direction: column; gap: 8px; }
@@ -140,7 +140,7 @@
   padding: 10px 12px;
 }
 .daily-item .t { font-weight: 600; font-size: 0.9rem; color: var(--ink); }
-.daily-item .m { margin-top: 4px; color: var(--muted); font-size: 0.78rem; line-height: 1.4; }
+.daily-item .m { margin-top: 4px; color: var(--lc-muted); font-size: 0.78rem; line-height: 1.4; }
 .daily-item.warn { border-color: rgba(154,103,0,0.28); background: #fffaf0; }
 .daily-item.ok { border-color: rgba(24,120,80,0.2); }
 .daily-table-wrap {
@@ -154,7 +154,7 @@
 .pill {
   font-size: 0.75rem; font-weight: 600;
   padding: 4px 8px; border-radius: 999px;
-  background: var(--accent-soft); color: var(--accent);
+  background: var(--lc-accent-soft); color: var(--lc-accent);
 }
 .pill.warn { background: #fff1e0; color: #9a6700; }
 .pill.ok { background: #e6f6ee; color: var(--good); }
@@ -244,7 +244,7 @@
   box-shadow: var(--shadow);
   min-width: 0;
 }
-.dash-stats .label { color: var(--muted); font-size: 0.75rem; margin-bottom: 6px; }
+.dash-stats .label { color: var(--lc-muted); font-size: 0.75rem; margin-bottom: 6px; }
 .dash-stats .value {
   font-family: var(--font-display);
   font-size: 1.15rem;
@@ -292,12 +292,12 @@
   opacity: 0.92;
   white-space: nowrap;
 }
-.dash-meta { color: var(--muted); font-size: 0.82rem; margin-bottom: 10px; }
-.dash-table th { white-space: nowrap; font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+.dash-meta { color: var(--lc-muted); font-size: 0.82rem; margin-bottom: 10px; }
+.dash-table th { white-space: nowrap; font-size: 0.78rem; color: var(--lc-muted); font-weight: 600; }
 .dash-table td { vertical-align: top; }
 .dash-table .name { font-weight: 600; }
-.dash-table .code { color: var(--muted); font-size: 0.75rem; margin-top: 2px; }
-.dash-table .one-liner { color: var(--muted); font-size: 0.75rem; margin-top: 4px; max-width: 11rem; }
+.dash-table .code { color: var(--lc-muted); font-size: 0.75rem; margin-top: 2px; }
+.dash-table .one-liner { color: var(--lc-muted); font-size: 0.75rem; margin-top: 4px; max-width: 11rem; }
 .pill.sell { background: #fde8e6; color: var(--bad); }
 .pill.add { background: #e6f6ee; color: var(--good); }
 .pill.hold { background: #eef1ef; color: #3d4a44; }
@@ -308,7 +308,7 @@
 .why-btn {
   appearance: none; border: 1px solid var(--line); background: #fff;
   border-radius: 10px; padding: 6px 10px;
-  font: 600 0.8rem var(--font-sans); cursor: pointer; color: var(--accent);
+  font: 600 0.8rem var(--font-sans); cursor: pointer; color: var(--lc-accent);
 }
 .why-btn:hover { border-color: rgba(14,107,92,0.4); }
 .row-active { background: rgba(14, 107, 92, 0.06); }
@@ -324,12 +324,12 @@
 }
 .why-card .sec { margin-top: 12px; }
 .why-card .sec h4 {
-  margin: 0 0 6px; font-size: 0.78rem; color: var(--muted);
+  margin: 0 0 6px; font-size: 0.78rem; color: var(--lc-muted);
   text-transform: uppercase; letter-spacing: 0.04em;
 }
 .why-card ul { margin: 0; padding-left: 1.1rem; font-size: 0.86rem; line-height: 1.45; }
 .why-card li { margin: 4px 0; }
-.why-card .src { color: var(--muted); font-size: 0.75rem; }
+.why-card .src { color: var(--lc-muted); font-size: 0.75rem; }
 .hidden { display: none !important; }
 
 .why-side .why-panel,
@@ -349,7 +349,7 @@
   font-size: 0.68rem;
   font-weight: 600;
   background: rgba(14, 107, 92, 0.12);
-  color: var(--accent);
+  color: var(--lc-accent);
   vertical-align: middle;
 }
 .watch-tabs { margin-bottom: 4px; }
@@ -357,6 +357,6 @@
   display: block;
   margin-top: 4px;
   font-size: 0.78rem;
-  color: var(--muted);
+  color: var(--lc-muted);
   font-weight: 500;
 }
