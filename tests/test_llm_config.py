@@ -40,6 +40,14 @@ class TestLlmConfig(unittest.TestCase):
         self.assertEqual(cfg["api_key"], "sk-test-deepseek")
         self.assertEqual(cfg["provider"], "deepseek")
 
+    def test_llm_api_key_ds_preferred(self):
+        os.environ["LLM_BASE_URL"] = "https://api.deepseek.com"
+        os.environ["LLM_API_KEY_DS"] = "sk-from-cursor-secret"
+        os.environ["DEEPSEEK_API_KEY"] = "sk-legacy-name"
+        cfg = llm_client.llm_config()
+        self.assertTrue(cfg["ready"])
+        self.assertEqual(cfg["api_key"], "sk-from-cursor-secret")
+
     def test_deepseek_does_not_use_dashscope_key(self):
         os.environ["LLM_BASE_URL"] = "https://api.deepseek.com"
         os.environ.pop("DEEPSEEK_API_KEY", None)

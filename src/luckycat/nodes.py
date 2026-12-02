@@ -357,7 +357,7 @@ def bull_bear_judge(state: PipelineState) -> dict[str, Any]:
 
             if llm_ready():
                 return _bull_bear_judge_llm(state)
-            err = "llm 模式但未配置 DEEPSEEK_API_KEY/LLM_API_KEY，回退 dry_run"
+            err = "llm 模式但未配置 LLM_API_KEY_DS/DEEPSEEK_API_KEY，回退 dry_run"
         except Exception as e:  # noqa: BLE001
             err = f"llm bull_bear_judge 失败，回退 dry_run: {e}"
         out = _bull_bear_judge_dry(state)
@@ -593,7 +593,7 @@ def trader(state: PipelineState) -> dict[str, Any]:
 
             if llm_ready():
                 return _trader_llm(state)
-            err = "llm 模式但未配置 DEEPSEEK_API_KEY/LLM_API_KEY，回退 dry_run"
+            err = "llm 模式但未配置 LLM_API_KEY_DS/DEEPSEEK_API_KEY，回退 dry_run"
         except Exception as e:  # noqa: BLE001
             err = f"llm trader 失败，回退 dry_run: {e}"
         out = _trader_dry(state)

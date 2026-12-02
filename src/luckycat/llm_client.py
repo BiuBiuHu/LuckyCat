@@ -58,7 +58,12 @@ def llm_config() -> dict[str, Any]:
     """解析 Key / base / model。DeepSeek 站不回退到百炼 Key。"""
     base = _base_url()
     if _is_deepseek(base):
-        deepseek = (os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+        # Cursor Secrets 实际名：LLM_API_KEY_DS（用户确认）；兼读 DEEPSEEK_API_KEY / LLM_API_KEY
+        deepseek = (
+            os.environ.get("LLM_API_KEY_DS")
+            or os.environ.get("DEEPSEEK_API_KEY")
+            or ""
+        ).strip()
         generic = (os.environ.get("LLM_API_KEY") or "").strip()
         qwen_keys = {
             (os.environ.get("LLM_API_KEY_QWen") or "").strip(),
@@ -67,7 +72,7 @@ def llm_config() -> dict[str, Any]:
             (os.environ.get("DASHSCOPE_API_KEY") or "").strip(),
         }
         qwen_keys.discard("")
-        # 优先 DEEPSEEK_API_KEY；LLM_API_KEY 仅在「不是百炼同款 Key」时兼用，避免旧 Qwen 钥误报 ready
+        # 优先 LLM_API_KEY_DS / DEEPSEEK_API_KEY；LLM_API_KEY 仅在非百炼同款时兼用
         if deepseek:
             key = deepseek
         elif generic and generic not in qwen_keys:
@@ -162,7 +167,7 @@ def chat_json(
     cfg = llm_config()
     if not cfg["ready"]:
         raise RuntimeError(
-            "未配置 LLM Key：DeepSeek 请设 DEEPSEEK_API_KEY（或 LLM_API_KEY）；"
+            "未配置 LLM Key：DeepSeek 请设 LLM_API_KEY_DS（或 DEEPSEEK_API_KEY）；"
             "百炼请设 DASHSCOPE_API_KEY / LLM_API_KEY_QWen"
         )
 
