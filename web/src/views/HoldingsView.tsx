@@ -26,11 +26,7 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
       const d = await api<DashboardData>("/api/dashboard");
       setData(d);
       setStatusKind("live");
-      const nHold = (d.rows || []).length;
-      const nFollow = (d.followed_rows || []).length;
-      setStatusText(
-        nFollow ? `已更新 · 持仓 ${nHold} · 关注 ${nFollow}` : `已更新 · ${nHold} 只`
-      );
+      setStatusText(`已更新 · ${(d.rows || []).length} 只`);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setLoadError(msg);
@@ -80,7 +76,6 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
 
   const t = data?.totals || {};
   const rows = data?.rows || [];
-  const followed = data?.followed_rows || [];
   const c = data?.board_counts || {};
 
   return (
@@ -242,71 +237,6 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
           </tbody>
         </table>
       </div>
-
-      {followed.length ? (
-        <>
-          <div className="dash-meta" style={{ marginTop: 16 }}>
-            关注标的（未持仓 · 参与分析范围）· {followed.length} 只
-          </div>
-          <div className="hold-panel dash-panel">
-            <table className="hold-table dash-table">
-              <thead>
-                <tr>
-                  <th>名称</th>
-                  <th>类型</th>
-                  <th>现价</th>
-                  <th>今日信号</th>
-                  <th>价位 · 止盈/止损</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {followed.map((row, idx) => {
-                  const sig = row.signal || {};
-                  const action = sig.action || "观望";
-                  const dig = row.is_etf ? 3 : 2;
-                  const active = whyRow?.code === row.code;
-                  return (
-                    <tr
-                      key={row.code || `f-${idx}`}
-                      className={active ? "row-active" : ""}
-                    >
-                      <td>
-                        <div className="name">{row.name || ""}</div>
-                        <div className="code">{row.code || ""}</div>
-                      </td>
-                      <td>{row.kind || (row.is_etf ? "etf" : "stock")}</td>
-                      <td>{money(row.last, dig as 2 | 3)}</td>
-                      <td>
-                        <span className={`pill ${actionClass(action)}`}>{action}</span>
-                        <div className="one-liner">{sig.one_liner || ""}</div>
-                      </td>
-                      <td>
-                        <div>{priceBandText(sig.price_band)}</div>
-                        <div className="code">
-                          止盈 {sig.take_profit != null ? String(sig.take_profit) : "—"}
-                        </div>
-                        <div className="code">
-                          止损 {sig.stop_loss != null ? String(sig.stop_loss) : "—"}
-                        </div>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="why-btn"
-                          onClick={() => setWhyRow(active ? null : row)}
-                        >
-                          为何
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
-      ) : null}
 
       {whyRow ? (
         <div className="why-drawer-backdrop" onClick={() => setWhyRow(null)}>
