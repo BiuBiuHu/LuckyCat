@@ -541,12 +541,16 @@
       } catch {
         return;
       }
+      // SSE 主路径已消费 step/llm；勿再叠 WS 广播，否则思考/正文会双倍拼接
+      const sseActive = !!(abortCtrl || window.__lcChatWait);
       if (msg.type === "chat_step" && msg.data) {
+        if (sseActive) return;
         const d = msg.data;
         if (conversationId && d.conversation_id && d.conversation_id !== conversationId) return;
         if (activePanel) activePanel.upsertStep(d);
       }
       if (msg.type === "chat_llm" && msg.data) {
+        if (sseActive) return;
         const d = msg.data;
         if (conversationId && d.conversation_id && d.conversation_id !== conversationId) return;
         if (activePanel) activePanel.appendStream(d);

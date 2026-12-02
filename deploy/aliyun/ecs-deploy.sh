@@ -78,6 +78,10 @@ find docs/signals docs/portfolio internal -type f 2>/dev/null \
   | head -200 > /var/tmp/luckycat-deploy-audit/before.txt || true
 tar -xzf /tmp/luckycat.tgz
 mkdir -p docs/signals docs/portfolio internal/runs internal/conversations data
+# nginx 用户需穿越 $REMOTE_DIR 才能读 frontend；tar 可能把顶层收成 700 → 公网 404
+chmod 755 '$REMOTE_DIR'
+chmod -R a+rX '$REMOTE_DIR/frontend' || true
+if [[ -f '$REMOTE_DIR/.env' ]]; then chmod 600 '$REMOTE_DIR/.env'; fi
 if [[ ! -f configs/portfolio.yaml ]]; then
   cp configs/portfolio.example.yaml configs/portfolio.yaml
 fi
@@ -91,6 +95,9 @@ elif command -v docker >/dev/null 2>&1; then
   docker compose ps
 fi
 curl -fsS "http://127.0.0.1:${HTTP_PORT}/healthz" || curl -fsS "http://127.0.0.1/api/status" || curl -fsS "http://127.0.0.1:${HTTP_PORT}/api/status" || true
+# 静态首页可达性（本机 nginx → frontend）
+curl -fsS -o /dev/null -w 'origin_/:%{http_code}\n' -H 'Host: ecardaily.top' http://127.0.0.1/ || true
+curl -fsS -o /dev/null -w 'origin_console:%{http_code}\n' -H 'Host: ecardaily.top' http://127.0.0.1/console/ || true
 EOF
 
 echo "==> DONE（请用 ECS 公网 IP:${HTTP_PORT} 访问；本脚本不修改安全组）"
