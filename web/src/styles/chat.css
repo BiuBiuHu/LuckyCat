@@ -436,6 +436,119 @@
   color: var(--bad);
 }
 
+.signal-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.signal-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #fff;
+}
+
+.signal-card header {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  font-size: 0.84rem;
+}
+
+.signal-card header .code,
+.signal-card header em {
+  color: var(--lc-muted);
+  font-style: normal;
+  font-size: 0.75rem;
+}
+
+.signal-card .signal-action {
+  margin-top: 6px;
+  font-weight: 650;
+}
+
+.signal-card.act-买入,
+.signal-card.act-加仓 {
+  border-color: var(--good);
+}
+
+.signal-card.act-卖出,
+.signal-card.act-减仓 {
+  border-color: var(--bad);
+}
+
+.signal-card p {
+  margin: 6px 0 0;
+  color: var(--lc-muted);
+  font-size: 0.8rem;
+}
+
+.lanes {
+  padding: 0 12px 12px;
+}
+
+.lane {
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+}
+
+.lane-title {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.84rem;
+}
+
+.lane-title span,
+.lane-title em {
+  color: var(--lc-muted);
+  font-style: normal;
+  font-size: 0.75rem;
+}
+
+.lane-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.role-cell {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  display: flex;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.role-cell.running {
+  border-color: #c98500;
+  color: #9a6700;
+}
+
+.role-cell.done {
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.role-cell.failed {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.lane-detail {
+  margin-top: 8px;
+  font-size: 0.8rem;
+}
+
 .exec ol {
   margin: 0;
   padding: 0 12px 12px 16px;

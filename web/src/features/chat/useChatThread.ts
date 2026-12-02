@@ -84,6 +84,8 @@ export function useChatThread({
             }
             const id = uid("a");
             let steps: AssistantMessage["steps"] = [];
+            let lanes: AssistantMessage["lanes"] = [];
+            let cards: AssistantMessage["cards"] = {};
             let elapsedLabel = "";
             if (m.run_id) {
               try {
@@ -91,7 +93,10 @@ export function useChatThread({
                   steps?: unknown[];
                   meta?: { elapsed_s?: number | string };
                 }>(`/api/runs/${encodeURIComponent(m.run_id)}`);
-                steps = replaySteps(run.steps || []);
+                const replayed = replaySteps(run.steps || []);
+                steps = replayed.steps;
+                lanes = replayed.lanes;
+                cards = replayed.cards;
                 if (run.meta?.elapsed_s != null) {
                   elapsedLabel = `耗时 ${run.meta.elapsed_s}s`;
                 }
@@ -105,6 +110,8 @@ export function useChatThread({
               runId: m.run_id,
               live: false,
               steps,
+              lanes,
+              cards,
               stepsOpen: false,
               elapsedLabel,
               bodyText: "",
@@ -184,6 +191,8 @@ export function useChatThread({
           role: "assistant",
           live: true,
           steps: [],
+          lanes: [],
+          cards: {},
           stepsOpen: true,
           elapsedLabel: "计时中…",
           bodyText: "正在执行…",
@@ -235,6 +244,21 @@ export function useChatThread({
         if (resp.status === 401) throw new Error("未登录");
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 
+        const llmBuf: Record<string, unknown>[] = [];
+        let llmFrame = 0;
+        const flushLlm = () => {
+          llmFrame = 0;
+          const batch = llmBuf.splice(0);
+          if (!batch.length) return;
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.role !== "assistant" || m.id !== assistantId) return m;
+              let steps = m.steps;
+              for (const item of batch) steps = appendStream(steps, item);
+              return { ...m, steps };
+            })
+          );
+        };
         await readSseStream(
           resp,
           (ev, raw) => {
@@ -250,25 +274,38 @@ export function useChatThread({
               stream_type?: string;
               text?: string;
               elapsed_ms?: number;
+              code?: string;
+              card?: AssistantMessage["cards"][string];
+              data?: { lanes?: AssistantMessage["lanes"] };
             };
             if (payload.conversation_id) {
               setConversationFromStream(payload.conversation_id);
             }
             if (ev === "step") {
               if (firstTokenMs == null) firstTokenMs = Date.now() - t0;
+              const lanes = payload.step === "plan" ? payload.data?.lanes : undefined;
               setMessages((prev) =>
                 prev.map((m) =>
                   m.role === "assistant" && m.id === assistantId
-                    ? { ...m, steps: upsertStep(m.steps, payload) }
+                    ? {
+                        ...m,
+                        steps: upsertStep(m.steps, payload),
+                        lanes: lanes?.length ? lanes : m.lanes,
+                      }
                     : m
                 )
               );
             } else if (ev === "llm") {
               if (firstTokenMs == null) firstTokenMs = Date.now() - t0;
+              llmBuf.push(payload);
+              if (!llmFrame) llmFrame = window.requestAnimationFrame(flushLlm);
+            } else if (ev === "card" && payload.card && payload.code) {
+              const code = payload.code;
+              const card = payload.card;
               setMessages((prev) =>
                 prev.map((m) =>
                   m.role === "assistant" && m.id === assistantId
-                    ? { ...m, steps: appendStream(m.steps, payload) }
+                    ? { ...m, cards: { ...m.cards, [code]: card } }
                     : m
                 )
               );
@@ -295,6 +332,8 @@ export function useChatThread({
           },
           abort.signal
         );
+        if (llmFrame) window.cancelAnimationFrame(llmFrame);
+        flushLlm();
 
         clearTimer();
         const wall = ((Date.now() - t0) / 1000).toFixed(1);

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import shutil
 import threading
@@ -111,7 +112,16 @@ class RunRecorder:
             (self.dir / "llm").mkdir(exist_ok=True)
         self._llm_seq = 0
         self._llm_buf: dict[int, dict[str, Any]] = {}
+        self._seq_lock = threading.Lock()
+        self._pending: dict[tuple, dict[str, Any]] = {}
+        self._q: queue.Queue = queue.Queue()
         self._started = time.monotonic()
+        self._writer = threading.Thread(
+            target=self._write_loop,
+            name=f"run-writer-{self.run_id}",
+            daemon=True,
+        )
+        self._writer.start()
         self.meta: dict[str, Any] = {
             "run_id": self.run_id,
             "source": source,
@@ -151,63 +161,115 @@ class RunRecorder:
             "kind": "step",
             **{k: v for k, v in evt.items() if k != "kind"},
         }
-        if write_files_enabled():
-            with _lock:
-                _append_ndjson(self.steps_path, row)
-        run_id = self.run_id
-        db_write(lambda s: db_repos.append_run_step(s, run_id, row))
+        self._q.put(("step", row))
         return row
 
+    def _write_loop(self) -> None:
+        while True:
+            item = self._q.get()
+            if item is None:
+                return
+            batch = [item]
+            while True:
+                try:
+                    nxt = self._q.get_nowait()
+                except queue.Empty:
+                    break
+                if nxt is None:
+                    self._flush_batch(batch)
+                    return
+                batch.append(nxt)
+            self._flush_batch(batch)
+
+    def _flush_batch(self, batch: list[tuple[str, dict[str, Any]]]) -> None:
+        rows = [row for kind, row in batch if kind == "step"]
+        if not rows:
+            return
+        if write_files_enabled():
+            with _lock:
+                for row in rows:
+                    _append_ndjson(self.steps_path, row)
+        run_id = self.run_id
+
+        def _db(session: Any) -> None:
+            for row in rows:
+                db_repos.append_run_step(session, run_id, row)
+
+        db_write(_db)
+
+    def _coalesce_delta(self, row: dict[str, Any]) -> None:
+        key = (row.get("seq"), row.get("type"))
+        now = time.monotonic()
+        flushed: dict[str, Any] | None = None
+        with self._seq_lock:
+            cur = self._pending.get(key)
+            text = row.get("text") or ""
+            if cur is None:
+                self._pending[key] = {"row": dict(row), "n": len(text), "t": now}
+                return
+            cur["row"]["text"] = (cur["row"].get("text") or "") + text
+            cur["n"] += len(text)
+            if cur["n"] >= 600 or now - cur["t"] >= 0.5:
+                flushed = self._pending.pop(key)["row"]
+        if flushed is not None:
+            self._q.put(("step", flushed))
+
+    def _flush_pending(self) -> None:
+        with self._seq_lock:
+            items = [item["row"] for item in self._pending.values()]
+            self._pending.clear()
+        for row in items:
+            self._q.put(("step", row))
+
     def emit_llm_delta(self, evt: dict[str, Any]) -> dict[str, Any]:
-        """流式增量：边推边累计到 llm/{seq}.json。"""
+        """流式增量：边推边累计到 llm/{seq}.json。落盘的增量按段合并，返回给前端的仍是单次增量。"""
         seq = int(evt.get("seq") or self._llm_seq or 1)
-        buf = self._llm_buf.setdefault(
-            seq,
-            {
-                "seq": seq,
-                "role": evt.get("role") or "assistant",
-                "step": evt.get("step"),
-                "system_prompt": evt.get("system_prompt"),
-                "user_prompt": evt.get("user_prompt"),
-                "reasoning": "",
-                "content": "",
-                "model": evt.get("model") or self.meta.get("model"),
-                "started_at": _ts(),
-                "finished_at": None,
-                "elapsed_ms": None,
-                "usage": {},
-            },
-        )
         typ = evt.get("type") or evt.get("stream_type")
         text = evt.get("text") or ""
-        if typ == "reasoning_delta" and text:
-            buf["reasoning"] += text
-        elif typ == "content_delta" and text:
-            buf["content"] += text
-        elif typ == "done":
-            if evt.get("raw") and not buf["content"]:
-                buf["content"] = str(evt.get("raw"))
-            if evt.get("json") is not None:
-                buf["parsed_json"] = evt.get("json")
-            buf["finished_at"] = _ts()
-            if evt.get("elapsed_ms") is not None:
-                buf["elapsed_ms"] = evt.get("elapsed_ms")
-            if evt.get("usage"):
-                buf["usage"] = evt.get("usage")
+        with self._seq_lock:
+            buf = self._llm_buf.setdefault(
+                seq,
+                {
+                    "seq": seq,
+                    "role": evt.get("role") or "assistant",
+                    "step": evt.get("step"),
+                    "system_prompt": evt.get("system_prompt"),
+                    "user_prompt": evt.get("user_prompt"),
+                    "reasoning": "",
+                    "content": "",
+                    "model": evt.get("model") or self.meta.get("model"),
+                    "started_at": _ts(),
+                    "finished_at": None,
+                    "elapsed_ms": None,
+                    "usage": {},
+                },
+            )
+            if typ == "reasoning_delta" and text:
+                buf["reasoning"] += text
+            elif typ == "content_delta" and text:
+                buf["content"] += text
+            elif typ == "restart":
+                buf["reasoning"] = ""
+                buf["content"] = ""
+            elif typ == "done":
+                if evt.get("raw") and not buf["content"]:
+                    buf["content"] = str(evt.get("raw"))
+                if evt.get("json") is not None:
+                    buf["parsed_json"] = evt.get("json")
+                buf["finished_at"] = _ts()
+                if evt.get("elapsed_ms") is not None:
+                    buf["elapsed_ms"] = evt.get("elapsed_ms")
+                if evt.get("usage"):
+                    buf["usage"] = evt.get("usage")
+            elif typ == "error":
+                buf["error"] = evt.get("error") or text
+                buf["finished_at"] = _ts()
+            snap = dict(buf)
+        if typ in ("done", "error"):
             if write_files_enabled():
                 with _lock:
-                    _write_json(self.dir / "llm" / f"{seq:03d}.json", buf)
+                    _write_json(self.dir / "llm" / f"{seq:03d}.json", snap)
             run_id = self.run_id
-            snap = dict(buf)
-            db_write(lambda s: db_repos.upsert_run_llm(s, run_id, snap))
-        elif typ == "error":
-            buf["error"] = evt.get("error") or text
-            buf["finished_at"] = _ts()
-            if write_files_enabled():
-                with _lock:
-                    _write_json(self.dir / "llm" / f"{seq:03d}.json", buf)
-            run_id = self.run_id
-            snap = dict(buf)
             db_write(lambda s: db_repos.upsert_run_llm(s, run_id, snap))
 
         row = {
@@ -217,7 +279,6 @@ class RunRecorder:
             "seq": seq,
             **{k: v for k, v in evt.items() if k not in ("system_prompt", "user_prompt")},
         }
-        # 增量也记入 steps 流，便于回放；prompt 全文只在 llm/*.json
         step_row = {
             "ts": row["ts"],
             "run_id": self.run_id,
@@ -225,13 +286,15 @@ class RunRecorder:
             "seq": seq,
             "type": typ,
             "step": evt.get("step"),
+            "lane": evt.get("lane") or "",
+            "role": evt.get("role") or "",
             "text": text,
         }
-        if write_files_enabled():
-            with _lock:
-                _append_ndjson(self.steps_path, step_row)
-        run_id = self.run_id
-        db_write(lambda s: db_repos.append_run_step(s, run_id, step_row))
+        if typ in ("reasoning_delta", "content_delta"):
+            self._coalesce_delta(step_row)
+        else:
+            self._flush_pending()
+            self._q.put(("step", step_row))
         return row
 
     def begin_llm_call(
@@ -242,9 +305,10 @@ class RunRecorder:
         user_prompt: str | None = None,
         model: str | None = None,
     ) -> int:
-        self._llm_seq += 1
-        seq = self._llm_seq
-        self._llm_buf[seq] = {
+        with self._seq_lock:
+            self._llm_seq += 1
+            seq = self._llm_seq
+            self._llm_buf[seq] = {
             "seq": seq,
             "role": "assistant",
             "step": step,
@@ -256,13 +320,13 @@ class RunRecorder:
             "started_at": _ts(),
             "finished_at": None,
             "elapsed_ms": None,
-            "usage": {},
-        }
+                "usage": {},
+            }
+            snap = dict(self._llm_buf[seq])
         if write_files_enabled():
             with _lock:
-                _write_json(self.dir / "llm" / f"{seq:03d}.json", self._llm_buf[seq])
+                _write_json(self.dir / "llm" / f"{seq:03d}.json", snap)
         run_id = self.run_id
-        snap = dict(self._llm_buf[seq])
         db_write(lambda s: db_repos.upsert_run_llm(s, run_id, snap))
         return seq
 
@@ -288,6 +352,9 @@ class RunRecorder:
         error: str | None = None,
         artifacts: dict[str, Any] | None = None,
     ) -> None:
+        self._flush_pending()
+        self._q.put(None)
+        self._writer.join(timeout=15)
         if artifacts:
             arts = dict(self.meta.get("artifacts") or {})
             arts.update(artifacts)

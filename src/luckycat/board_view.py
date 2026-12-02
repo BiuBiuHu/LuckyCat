@@ -132,6 +132,8 @@ def build_action_board(
             "name": card.get("name") or code,
             "action": card.get("action"),
             "confidence": card.get("confidence"),
+            "depth": card.get("depth"),
+            "generated_at": card.get("generated_at"),
             "pnl_pct": ctx.get("pnl_pct"),
             "max_weight_pct": ctx.get("max_weight_pct"),
             "reason": evidence0[:80],

@@ -24,8 +24,23 @@ def _llm_json(state: PipelineState, *, system: str, user: str, step: str | None 
 
     on_delta = state.get("_on_llm_delta")
     recorder = state.get("_run_recorder")
+    lane = str(state.get("_llm_lane") or "")
+    role = str(state.get("_llm_role") or "")
+    if lane and step and ":" not in str(step):
+        step = f"{lane}:{role or step}"
+    spec = None
+    profile = state.get("_llm_profile")
+    if profile and role:
+        from .llm_roles import resolve
+
+        spec = resolve(role, str(profile))
     seq = None
     t0 = _time.monotonic()
+    model_used = None
+    if spec is not None:
+        from .llm_roles import model_name
+
+        model_used = model_name(spec)
     if recorder is not None:
         try:
             from .llm_client import llm_config
@@ -34,13 +49,25 @@ def _llm_json(state: PipelineState, *, system: str, user: str, step: str | None 
                 step=step or state.get("current_code"),
                 system_prompt=system,
                 user_prompt=user,
-                model=llm_config().get("model"),
+                model=model_used or llm_config().get("model"),
             )
         except Exception:  # noqa: BLE001
             seq = None
 
     def _fanout(ev: dict[str, Any]) -> None:
-        payload = {**ev, "seq": seq, "step": step}
+        payload = {**ev, "seq": seq, "step": step, "lane": lane, "role": role}
+        if ev.get("type") == "done":
+            holder = state.get("_llm_meta_out")
+            if isinstance(holder, dict):
+                holder.update(
+                    {
+                        "model": model_used,
+                        "degraded": bool(ev.get("degraded")),
+                        "attempts": ev.get("attempts"),
+                        "usage": ev.get("usage") or {},
+                        "elapsed_ms": int((_time.monotonic() - t0) * 1000),
+                    }
+                )
         if on_delta:
             on_delta(payload)
         if recorder is not None and seq is not None:
@@ -54,21 +81,39 @@ def _llm_json(state: PipelineState, *, system: str, user: str, step: str | None 
             except Exception:  # noqa: BLE001
                 pass
 
+    stream_kwargs: dict[str, Any] = {}
+    if spec is not None:
+        stream_kwargs = {
+            "model": model_used,
+            "reasoning_effort": spec.effort,
+            "thinking": spec.thinking,
+            "timeout": spec.timeout_s,
+            "temperature": spec.temperature,
+        }
+    cancel = state.get("_should_cancel")
+    if cancel:
+        stream_kwargs["should_cancel"] = cancel
+
     if on_delta or recorder is not None:
-        from .llm_client import chat_stream
+        from .llm_client import LlmCancelled, chat_stream
 
         data: dict[str, Any] | None = None
         err: str | None = None
-        for ev in chat_stream(system=system, user=user):
-            typ = ev.get("type")
-            if typ in ("reasoning_delta", "content_delta", "done", "error"):
-                _fanout(ev)
-            if typ == "done":
-                data = ev.get("json")
-                if not data and ev.get("error"):
-                    err = str(ev.get("error"))
-            elif typ == "error":
-                err = str(ev.get("error") or "llm stream error")
+        try:
+            for ev in chat_stream(system=system, user=user, **stream_kwargs):
+                typ = ev.get("type")
+                if typ in ("reasoning_delta", "content_delta", "done", "error", "restart"):
+                    _fanout(ev)
+                if typ == "done":
+                    data = ev.get("json")
+                    if not data and ev.get("error"):
+                        err = str(ev.get("error"))
+                elif typ == "error":
+                    err = str(ev.get("error") or "llm stream error")
+        except LlmCancelled as e:
+            from .runtime import PipelineCancelled
+
+            raise PipelineCancelled(str(e)) from e
         if data is not None:
             return data
         if err:
@@ -116,20 +161,107 @@ _INTENT_ALLOWED = frozenset(
     }
 )
 
-_INTENT_SYSTEM = """你是 LuckyCat 的意图分类器。根据用户一句话，决定调用哪块能力。
+_INTENT_SYSTEM = """你是 LuckyCat 的意图分类器。根据用户一句话和给出的持仓/关注列表，决定调用哪块能力。
 只输出一个 JSON 对象，字段：
 - intent: 枚举之一
   - chat：闲聊/身份/能力/用法/感谢问候，不需要跑持仓分析流水线
-  - portfolio_review：持仓复盘、该卖/加仓、买卖信号总览
-  - deep_research 或 deep_symbol：单票/单基深研（通常含 6 位代码）
+  - portfolio_review：持仓复盘、该卖/加仓、买卖信号总览、询问关注列表
+  - deep_research 或 deep_symbol：点名某几只票做判断（可以只有名称，没有代码）
   - watch：盯盘、盘中跟踪
   - macro_only：宏观/流动性/门控/大盘环境（不针对单票持仓）
   - out_of_scope：无约束荐股、收益承诺、违法违规
 - reason: 简短中文理由
-- symbols: 字符串数组，能抽出的 6 位代码（可带 .SH/.SZ）；没有则 []
+- symbols: 字符串数组。只填写 universe 里出现过的代码，或用户原文里的 6 位代码。用名称对应到 universe 的代码。没有则 []
+- decision: 布尔。用户是在做买卖决定（该不该卖、怎么操作、能不能买）为 true；只是了解情况（表现怎么样、涨了多少）为 false。拿不准为 true
+- scope: named / holdings / watchlist / all。点名的票、持仓、关注列表，或全部
 
-硬约束：不确定时选 chat，绝不要为了「有用」而选 portfolio_review。
+硬约束：不确定 intent 时选 chat，绝不要为了「有用」而选 portfolio_review。
 闲聊示例：「你是谁」「你好」「你能做什么」→ chat。"""
+
+
+_SCOPES = frozenset({"named", "holdings", "watchlist", "all"})
+
+
+def _as_bool(value: Any, default: bool = True) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in ("true", "1", "yes"):
+            return True
+        if s in ("false", "0", "no"):
+            return False
+    return default
+
+
+def _intent_universe() -> list[dict[str, Any]]:
+    try:
+        portfolio = (load_portfolio({}) or {}).get("portfolio") or {}
+    except Exception:  # noqa: BLE001
+        portfolio = {}
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for pos in portfolio.get("positions") or []:
+        code = str((pos or {}).get("code") or "").strip()
+        if code and code not in seen:
+            seen.add(code)
+            rows.append({"code": code, "name": (pos or {}).get("name") or code, "held": True})
+    try:
+        from .follow_symbols import list_follow_symbols
+
+        for row in list_follow_symbols():
+            code = str((row or {}).get("code") or "").strip()
+            if code and code not in seen:
+                seen.add(code)
+                rows.append(
+                    {"code": code, "name": (row or {}).get("name") or code, "held": False}
+                )
+    except Exception:  # noqa: BLE001
+        pass
+    return rows
+
+
+def _resolve_symbols(raw: Any, query: str, universe: list[dict[str, Any]]) -> list[str]:
+    allowed = {str(u.get("code")): u for u in universe if u.get("code")}
+    by_name = {
+        str(u.get("name")): str(u.get("code"))
+        for u in universe
+        if u.get("name") and u.get("code")
+    }
+    query_codes = set(_extract_symbol_codes(query))
+    out: list[str] = []
+
+    def add(code: str) -> None:
+        if code and code not in out:
+            out.append(code)
+
+    items = raw if isinstance(raw, list) else []
+    for item in items:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        found = _extract_symbol_codes(text)
+        if found:
+            for code in found:
+                if code in allowed or code in query_codes:
+                    add(code)
+            continue
+        upper = text.upper()
+        if upper in allowed or upper in query_codes:
+            add(upper)
+            continue
+        if text in by_name:
+            add(by_name[text])
+    for code in _extract_symbol_codes(query):
+        add(code)
+    return out
+
+
+def _scope_of(raw: Any, symbols: list[str]) -> str:
+    scope = str(raw or "").strip().lower()
+    if scope in _SCOPES:
+        return scope
+    return "named" if symbols else "holdings"
 
 
 def _normalize_intent(raw: str | None) -> str:
@@ -180,60 +312,79 @@ def intent_router(state: PipelineState) -> dict[str, Any]:
         intent = _normalize_intent(str(state.get("intent")))
         if intent == "watch":
             intent = "portfolio_review"
+        resolved = symbols or _extract_symbol_codes(q)
         return {
             "intent": intent,
-            "symbols": symbols or _extract_symbol_codes(q),
+            "symbols": resolved,
             "reason": state.get("reason") or "调用方指定意图",
+            "decision": _as_bool(state.get("decision"), True),
+            "scope": _scope_of(state.get("scope"), resolved),
         }
 
     if not symbols:
         symbols = _extract_symbol_codes(q)
+    universe = _intent_universe()
 
     # 模型决定能力；无 Key / 失败时安全落到 chat（不进图）
     try:
         from .llm_client import chat_json, llm_ready
+        from .llm_roles import model_name, resolve
 
         if llm_ready():
+            profile = str(state.get("_llm_profile") or "interactive")
+            spec = resolve("intent", profile)
             out = chat_json(
                 system=_INTENT_SYSTEM,
-                user=f"用户消息：{q or '（空）'}",
+                user=json.dumps(
+                    {"message": q or "（空）", "universe": universe},
+                    ensure_ascii=False,
+                ),
+                model=model_name(spec),
                 temperature=0.0,
-                timeout=45.0,
-                reasoning_effort="low",
+                timeout=spec.timeout_s,
+                reasoning_effort=spec.effort,
+                thinking=spec.thinking,
             )
             intent = _normalize_intent(str(out.get("intent") or "chat"))
             reason = str(out.get("reason") or "模型意图分类").strip() or "模型意图分类"
-            raw_syms = out.get("symbols") if isinstance(out.get("symbols"), list) else []
-            model_syms: list[str] = []
-            for s in raw_syms:
-                model_syms.extend(_extract_symbol_codes(str(s)))
-            if not model_syms and isinstance(out.get("symbols"), list):
-                for s in raw_syms:
-                    t = str(s or "").strip().upper()
-                    if t and t not in model_syms:
-                        model_syms.append(t)
-            merged = list(dict.fromkeys([*symbols, *model_syms]))
-            # watch → 分析图（与复盘同路径），但 reason 保留盯盘
+            merged = _resolve_symbols(out.get("symbols"), q, universe)
+            for code in symbols:
+                if code not in merged:
+                    merged.append(code)
+            decision = _as_bool(out.get("decision"), True)
+            scope = _scope_of(out.get("scope"), merged)
             if intent == "watch":
                 return {
                     "intent": "portfolio_review",
                     "symbols": merged,
                     "reason": reason or "盯盘/盘中跟踪",
+                    "decision": decision,
+                    "scope": scope,
                 }
             if intent == "deep_research":
                 intent = "deep_symbol"
-            return {"intent": intent, "symbols": merged, "reason": reason}
+            return {
+                "intent": intent,
+                "symbols": merged,
+                "reason": reason,
+                "decision": decision,
+                "scope": scope,
+            }
     except Exception as e:  # noqa: BLE001
         return {
             "intent": "chat",
             "symbols": symbols,
             "reason": f"意图分类失败，默认闲聊（{type(e).__name__}）",
+            "decision": True,
+            "scope": _scope_of(None, symbols),
         }
 
     return {
         "intent": "chat",
         "symbols": symbols,
         "reason": "无 LLM，默认闲聊（不进分析图）",
+        "decision": True,
+        "scope": _scope_of(None, symbols),
     }
 
 
@@ -314,7 +465,12 @@ def _resolve_name(code: str, pos: dict[str, Any] | None, quote: dict[str, Any] |
     return code
 
 
-def _analyst_news_for_code(code: str, *, mode: str) -> dict[str, Any]:
+def _analyst_news_for_code(
+    code: str,
+    *,
+    mode: str,
+    state: PipelineState | None = None,
+) -> dict[str, Any]:
     """拉取公开新闻；llm 模式下用提示词润色 summary（禁止无来源编造）。"""
     try:
         from a_share_data.news import fetch_news_for_code
@@ -343,10 +499,16 @@ def _analyst_news_for_code(code: str, *, mode: str) -> dict[str, Any]:
             "gaps": news.get("gaps") or [],
             "rule": "只能基于 items 中已有 title/source/url 写 summary 与 sentiment；禁止新增无来源事件",
         }
-        out = chat_json(
-            system=load_prompt("analyst-news"),
-            user=json.dumps(packed, ensure_ascii=False),
-        )
+        user = json.dumps(packed, ensure_ascii=False)
+        if state is not None and state.get("_llm_profile"):
+            enriched = dict(state)
+            enriched["_llm_role"] = "analyst_news"
+            out = _llm_json(enriched, system=load_prompt("analyst-news"), user=user, step="news")
+        else:
+            out = chat_json(
+                system=load_prompt("analyst-news"),
+                user=user,
+            )
         # 只允许覆盖 summary / items.sentiment；items 本体仍以工具结果为准
         if isinstance(out.get("summary"), str) and out["summary"].strip():
             news["summary"] = out["summary"].strip()
@@ -372,6 +534,7 @@ def _analyst_fund_for_code(
     *,
     mode: str,
     pos: dict[str, Any] | None,
+    state: PipelineState | None = None,
 ) -> dict[str, Any]:
     """拉取估值/财报可算事实；llm 可选润色 summary（禁止编造数字）。"""
     try:
@@ -407,10 +570,21 @@ def _analyst_fund_for_code(
             "as_of": fund.get("as_of"),
             "rule": "只能复述 metrics 中已有 value/source/as_of；禁止预测点位与编造数字",
         }
-        out = chat_json(
-            system=load_prompt("analyst-fundamentals"),
-            user=json.dumps(packed, ensure_ascii=False),
-        )
+        user = json.dumps(packed, ensure_ascii=False)
+        if state is not None and state.get("_llm_profile"):
+            enriched = dict(state)
+            enriched["_llm_role"] = "analyst_fund"
+            out = _llm_json(
+                enriched,
+                system=load_prompt("analyst-fundamentals"),
+                user=user,
+                step="fund",
+            )
+        else:
+            out = chat_json(
+                system=load_prompt("analyst-fundamentals"),
+                user=user,
+            )
         if isinstance(out.get("summary"), str) and out["summary"].strip():
             fund["summary"] = out["summary"].strip()
         fund["llm_enriched"] = True
@@ -699,6 +873,7 @@ def _trader_llm(state: PipelineState) -> dict[str, Any]:
             "bull": bull,
             "bear": bear,
             "judge": judge,
+            "depth": state.get("analysis_depth") or "full",
             "required_schema_keys": list(base.keys()),
             "allowed_actions": ["买入", "加仓", "持有", "减仓", "卖出", "观望"],
             "allowed_confidence": ["低", "中", "高"],
@@ -802,6 +977,22 @@ def auditor(state: PipelineState) -> dict[str, Any]:
     return {"audit": result}
 
 
+def persist_signal(code: str, card: dict[str, Any], as_of: str) -> None:
+    """单票信号落盘。Postgres 为主，文件双写过渡。"""
+    from .db import repos as db_repos
+    from .db.config import write_files_enabled
+    from .db.safe import db_write
+
+    payload = dict(card)
+    if write_files_enabled():
+        out_dir = paths.SIGNALS / code.replace(".", "_")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"{as_of}.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    db_write(lambda s: db_repos.upsert_signal(s, code=code, as_of=as_of, payload=payload))
+
+
 def accumulate_signal(state: PipelineState) -> dict[str, Any]:
     code = state["current_code"]
     signals = dict(state.get("signals") or {})
@@ -812,20 +1003,7 @@ def accumulate_signal(state: PipelineState) -> dict[str, Any]:
         card["run_id"] = getattr(rec, "run_id", None)
     signals[code] = card
     audits[code] = state.get("audit") or {}
-    # 落盘单票（Postgres 为主，文件双写过渡）
-    as_of = state.get("as_of") or _today()
-    from .db.config import write_files_enabled
-    from .db import repos as db_repos
-    from .db.safe import db_write
-
-    payload = dict(signals[code])
-    if write_files_enabled():
-        out_dir = paths.SIGNALS / code.replace(".", "_")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / f"{as_of}.json").write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-    db_write(lambda s: db_repos.upsert_signal(s, code=code, as_of=as_of, payload=payload))
+    persist_signal(code, card, state.get("as_of") or _today())
     return {"signals": signals, "audits": audits, "signal": card}
 
 

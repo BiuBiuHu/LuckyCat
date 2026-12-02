@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -119,6 +122,65 @@ def llm_ready() -> bool:
     return llm_config()["ready"]
 
 
+class LlmCancelled(Exception):
+    """调用方取消了正在进行或排队中的模型调用。"""
+
+
+class LlmTimeout(Exception):
+    """超过该角色的总时限（含排队）。"""
+
+
+_sem_lock = threading.Lock()
+_sem: threading.BoundedSemaphore | None = None
+_sem_size = -1
+_usage_lock = threading.Lock()
+_include_usage = True
+
+
+def _concurrency() -> int:
+    raw = (os.environ.get("LLM_MAX_CONCURRENCY") or "16").strip()
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 16
+
+
+def _semaphore() -> threading.BoundedSemaphore:
+    global _sem, _sem_size
+    n = _concurrency()
+    with _sem_lock:
+        if _sem is None or _sem_size != n:
+            _sem = threading.BoundedSemaphore(n)
+            _sem_size = n
+        return _sem
+
+
+def _acquire_llm(
+    should_cancel: Callable[[], bool] | None,
+    deadline: float,
+) -> threading.BoundedSemaphore:
+    sem = _semaphore()
+    while True:
+        if should_cancel and should_cancel():
+            raise LlmCancelled("用户取消")
+        if time.monotonic() >= deadline:
+            raise LlmTimeout("LLM 等待超时")
+        if sem.acquire(timeout=0.5):
+            return sem
+
+
+def _retry_sleep(attempt: int, headers: dict[str, str] | None = None) -> None:
+    retry_after = 0.0
+    if headers:
+        raw = headers.get("Retry-After") or headers.get("retry-after") or ""
+        try:
+            retry_after = min(20.0, float(raw))
+        except ValueError:
+            retry_after = 0.0
+    base = 2.0 if attempt <= 1 else 6.0
+    time.sleep(max(base, retry_after) + random.random())
+
+
 def load_prompt(name: str) -> str:
     p = paths.PROMPTS / f"{name}.md"
     if not p.exists():
@@ -163,6 +225,8 @@ def _build_chat_payload(
     temperature: float,
     stream: bool,
     reasoning_effort: str | None = None,
+    thinking: bool | None = None,
+    json_mode: bool = True,
 ) -> tuple[dict[str, Any], dict[str, str], str]:
     cfg = llm_config()
     if not cfg["ready"]:
@@ -179,7 +243,11 @@ def _build_chat_payload(
             {
                 "role": "user",
                 "content": user
-                + "\n\n请只输出一个 JSON 对象，不要 Markdown 解释。",
+                + (
+                    "\n\n请只输出一个 JSON 对象，不要 Markdown 解释。"
+                    if json_mode
+                    else ""
+                ),
             },
         ],
     }
@@ -189,7 +257,10 @@ def _build_chat_payload(
         reasoning_effort or os.environ.get("LLM_REASONING_EFFORT") or ""
     ).strip().lower()
     if _is_deepseek(base):
-        if thinking_env in ("disabled", "0", "false", "off", "none"):
+        disabled = thinking is False or (
+            thinking is None and thinking_env in ("disabled", "0", "false", "off", "none")
+        )
+        if disabled:
             payload["thinking"] = {"type": "disabled"}
         else:
             payload["thinking"] = {"type": "enabled"}
@@ -207,6 +278,12 @@ def _build_chat_payload(
     return payload, headers, url
 
 
+def _strip_thinking(payload: dict[str, Any]) -> None:
+    payload.pop("enable_thinking", None)
+    payload.pop("thinking", None)
+    payload.pop("reasoning_effort", None)
+
+
 def chat_json(
     *,
     system: str,
@@ -215,6 +292,7 @@ def chat_json(
     temperature: float = 0.2,
     timeout: float = 180.0,
     reasoning_effort: str | None = None,
+    thinking: bool | None = None,
 ) -> dict[str, Any]:
     payload, headers, url = _build_chat_payload(
         system=system,
@@ -223,18 +301,47 @@ def chat_json(
         temperature=temperature,
         stream=False,
         reasoning_effort=reasoning_effort,
+        thinking=thinking,
     )
-    with httpx.Client(timeout=timeout, trust_env=False) as client:
-        resp = client.post(url, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            payload.pop("enable_thinking", None)
-            payload.pop("thinking", None)
-            payload.pop("reasoning_effort", None)
-            resp = client.post(url, headers=headers, json=payload)
+    deadline = time.monotonic() + timeout
+    degraded = False
+    attempt = 0
+    while True:
+        attempt += 1
+        sem = _acquire_llm(None, deadline)
+        try:
+            with httpx.Client(timeout=min(60.0, timeout), trust_env=False) as client:
+                resp = client.post(url, headers=headers, json=payload)
+        except LlmCancelled:
+            raise
+        except LlmTimeout:
+            raise
+        except Exception:
+            sem.release()
+            if attempt > 3:
+                raise
+            _retry_sleep(attempt)
+            continue
+        code = resp.status_code
+        if code == 400 and not degraded:
+            sem.release()
+            degraded = True
+            _strip_thinking(payload)
+            continue
+        if code in (401, 403):
+            sem.release()
+            resp.raise_for_status()
+        if code == 429 or code >= 500:
+            sem.release()
+            if attempt > 3:
+                resp.raise_for_status()
+            _retry_sleep(attempt, dict(resp.headers))
+            continue
+        sem.release()
         resp.raise_for_status()
         body = resp.json()
-    message = ((body.get("choices") or [{}])[0].get("message") or {})
-    return _extract_json(_message_text(message))
+        message = ((body.get("choices") or [{}])[0].get("message") or {})
+        return _extract_json(_message_text(message))
 
 
 def chat_text(
@@ -362,6 +469,17 @@ def chat_vision(
     return text
 
 
+def _usage_enabled() -> bool:
+    with _usage_lock:
+        return _include_usage
+
+
+def _disable_usage() -> None:
+    global _include_usage
+    with _usage_lock:
+        _include_usage = False
+
+
 def chat_stream(
     *,
     system: str,
@@ -369,62 +487,144 @@ def chat_stream(
     model: str | None = None,
     temperature: float = 0.2,
     timeout: float = 300.0,
+    reasoning_effort: str | None = None,
+    thinking: bool | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+    json_mode: bool = True,
 ) -> Iterator[dict[str, Any]]:
-    """流式产出事件：reasoning_delta / content_delta / done{json|raw} / error。
+    """流式产出事件：reasoning_delta / content_delta / restart / done / error。
 
-    不回传密钥；reasoning 仅含模型思考文本。
+    取消和总时限以异常抛出（LlmCancelled / LlmTimeout），方便调用方中断整条流水线。
+    其余失败仍产出 error 事件，保持原有调用方的行为。
+    done 额外带 usage、degraded、attempts。不回传密钥。
     """
+    global _include_usage
     payload, headers, url = _build_chat_payload(
-        system=system, user=user, model=model, temperature=temperature, stream=True
+        system=system,
+        user=user,
+        model=model,
+        temperature=temperature,
+        stream=True,
+        reasoning_effort=reasoning_effort,
+        thinking=thinking,
+        json_mode=json_mode,
     )
+    if _usage_enabled():
+        payload["stream_options"] = {"include_usage": True}
+    deadline = time.monotonic() + timeout
+    degraded = False
+    attempt = 0
+    saw_delta = False
     reasoning_parts: list[str] = []
     content_parts: list[str] = []
+    usage: dict[str, Any] = {}
+    client_timeout = httpx.Timeout(60.0, connect=20.0)
+
+    def _done(raw: str) -> dict[str, Any]:
+        event: dict[str, Any] = {
+            "type": "done",
+            "raw": raw,
+            "usage": usage,
+            "degraded": degraded,
+            "attempts": attempt,
+        }
+        if json_mode:
+            try:
+                event["json"] = _extract_json(raw)
+            except Exception as e:  # noqa: BLE001
+                event["error"] = str(e)
+        return event
+
     try:
-        with httpx.Client(timeout=timeout, trust_env=False) as client:
-            with client.stream("POST", url, headers=headers, json=payload) as resp:
-                if resp.status_code >= 400:
-                    # 非流式回退
-                    payload["stream"] = False
-                    payload.pop("thinking", None)
-                    payload.pop("reasoning_effort", None)
-                    payload.pop("enable_thinking", None)
-                    r2 = client.post(url, headers=headers, json=payload)
-                    r2.raise_for_status()
-                    message = ((r2.json().get("choices") or [{}])[0].get("message") or {})
-                    text = _message_text(message)
-                    yield {"type": "content_delta", "text": text}
-                    try:
-                        yield {"type": "done", "json": _extract_json(text), "raw": text}
-                    except Exception as e:  # noqa: BLE001
-                        yield {"type": "done", "raw": text, "error": str(e)}
-                    return
-                resp.raise_for_status()
-                for line in resp.iter_lines():
-                    if not line:
-                        continue
-                    if line.startswith("data:"):
-                        data = line[5:].strip()
-                    else:
-                        continue
-                    if data == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data)
-                    except Exception:  # noqa: BLE001
-                        continue
-                    delta = ((chunk.get("choices") or [{}])[0].get("delta") or {})
-                    r = delta.get("reasoning_content") or ""
-                    c = delta.get("content") or ""
-                    if r:
-                        reasoning_parts.append(r)
-                        yield {"type": "reasoning_delta", "text": r}
-                    if c:
-                        content_parts.append(c)
-                        yield {"type": "content_delta", "text": c}
-        raw = "".join(content_parts).strip() or "".join(reasoning_parts).strip()
-        try:
-            yield {"type": "done", "json": _extract_json(raw), "raw": raw}
-        except Exception as e:  # noqa: BLE001
-            yield {"type": "done", "raw": raw, "error": str(e)}
+        while True:
+            attempt += 1
+            sem = _acquire_llm(should_cancel, deadline)
+            sleep_headers: dict[str, str] | None = None
+            retry_same = False
+            try:
+                with httpx.Client(timeout=client_timeout, trust_env=False) as client:
+                    with client.stream("POST", url, headers=headers, json=payload) as resp:
+                        code = resp.status_code
+                        if code == 400 and payload.get("stream_options") is not None:
+                            _disable_usage()
+                            payload.pop("stream_options", None)
+                            retry_same = True
+                        elif code == 400 and not degraded and (
+                            payload.get("thinking") is not None or payload.get("reasoning_effort") is not None
+                        ):
+                            degraded = True
+                            _strip_thinking(payload)
+                            retry_same = True
+                        elif code in (401, 403):
+                            resp.raise_for_status()
+                        elif code == 429 or code >= 500:
+                            if attempt > 3:
+                                resp.raise_for_status()
+                            sleep_headers = dict(resp.headers)
+                        elif code >= 400:
+                            payload["stream"] = False
+                            _strip_thinking(payload)
+                            payload.pop("stream_options", None)
+                            degraded = True
+                            r2 = client.post(url, headers=headers, json=payload)
+                            r2.raise_for_status()
+                            message = ((r2.json().get("choices") or [{}])[0].get("message") or {})
+                            text = _message_text(message)
+                            if text:
+                                yield {"type": "content_delta", "text": text}
+                            yield _done(text)
+                            return
+                        else:
+                            resp.raise_for_status()
+                            for line in resp.iter_lines():
+                                if should_cancel and should_cancel():
+                                    raise LlmCancelled("用户取消")
+                                if time.monotonic() >= deadline:
+                                    raise LlmTimeout("LLM 超时")
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                data = line[5:].strip()
+                                if data == "[DONE]":
+                                    break
+                                try:
+                                    chunk = json.loads(data)
+                                except Exception:  # noqa: BLE001
+                                    continue
+                                if chunk.get("usage"):
+                                    usage = chunk["usage"]
+                                delta = ((chunk.get("choices") or [{}])[0].get("delta") or {})
+                                r = delta.get("reasoning_content") or ""
+                                c = delta.get("content") or ""
+                                if r or c:
+                                    saw_delta = True
+                                if r:
+                                    reasoning_parts.append(r)
+                                    yield {"type": "reasoning_delta", "text": r}
+                                if c:
+                                    content_parts.append(c)
+                                    yield {"type": "content_delta", "text": c}
+                            raw = "".join(content_parts).strip() or "".join(reasoning_parts).strip()
+                            yield _done(raw)
+                            return
+            except (LlmCancelled, LlmTimeout):
+                raise
+            except Exception:
+                if attempt > 3:
+                    raise
+                sleep_headers = {}
+                if saw_delta:
+                    reasoning_parts = []
+                    content_parts = []
+                    saw_delta = False
+                    yield {"type": "restart"}
+            finally:
+                sem.release()
+            if retry_same:
+                continue
+            if sleep_headers is not None:
+                _retry_sleep(attempt, sleep_headers)
+                continue
+    except (LlmCancelled, LlmTimeout):
+        raise
     except Exception as e:  # noqa: BLE001
         yield {"type": "error", "error": str(e)}

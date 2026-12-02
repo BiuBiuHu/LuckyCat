@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { ProcessPanel } from "./ProcessPanel";
+import { SignalCardList } from "./SignalCardList";
 import { ReportCard } from "./ReportCard";
 import type { ThreadMessage } from "./types";
 
@@ -47,10 +48,15 @@ export function Thread({
                   <div>{m.conclusion}</div>
                 </div>
               ) : null}
-              {(m.steps.length > 0 || m.live) && (
+              <SignalCardList
+                cards={m.cards}
+                order={m.lanes.map((lane) => lane.code)}
+              />
+              {(m.steps.length > 0 || m.lanes.length > 0 || m.live) && (
                 <div className="exec-wrap">
                   <ProcessPanel
                     steps={m.steps}
+                    lanes={m.lanes}
                     open={m.stepsOpen}
                     onOpenChange={(open) => onToggleSteps(m.id, open)}
                     elapsedLabel={m.elapsedLabel}
