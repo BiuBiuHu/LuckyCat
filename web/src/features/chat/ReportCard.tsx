@@ -8,6 +8,18 @@ type Props = {
 
 export function ReportCard({ result, onOpenSide, onVerify }: Props) {
   const report = result.report || {};
+  const hasReport = !!(report.filename || report.markdown || report.title);
+  // 闲聊/无报告：不展示空「研究报告」卡
+  if (!hasReport || result.intent === "chat") {
+    if (result.signal_update_note) {
+      return (
+        <div className="report-card">
+          <div className="signal-banner">{result.signal_update_note}</div>
+        </div>
+      );
+    }
+    return null;
+  }
   return (
     <div className="report-card">
       {result.signal_update_note ? (
