@@ -55,13 +55,28 @@ def _env_bool(name: str, default: bool) -> bool:
 
 
 def buy_config_knobs() -> dict[str, Any]:
+    from .watch_settings import get_effective
+
+    def _num(key: str, fallback: float) -> float:
+        try:
+            return float(get_effective(key, fallback))
+        except (TypeError, ValueError):
+            return fallback
+
+    def _bool(key: str, fallback: bool) -> bool:
+        v = get_effective(key, fallback)
+        return bool(v) if isinstance(v, bool) else _env_bool(
+            "WATCH_LLM_BUY_ENABLED" if key == "llm_buy_enabled" else "WATCH_BUY_PUSH",
+            fallback,
+        )
+
     return {
-        "no_chase_pct": _env_float("WATCH_NO_CHASE_PCT", 10.0),
-        "no_chase_pct_20cm": _env_float("WATCH_NO_CHASE_PCT_20CM", 15.0),
-        "open_max_weight_pct": _env_float("WATCH_OPEN_MAX_WEIGHT_PCT", 5.0),
-        "step_pct": _env_float("WATCH_SIZING_STEP_PCT", 2.0),
-        "llm_buy_enabled": _env_bool("WATCH_LLM_BUY_ENABLED", True),
-        "buy_push": _env_bool("WATCH_BUY_PUSH", True),
+        "no_chase_pct": _num("no_chase_pct", 10.0),
+        "no_chase_pct_20cm": _num("no_chase_pct_20cm", 15.0),
+        "open_max_weight_pct": _num("open_max_weight_pct", 5.0),
+        "step_pct": _num("step_pct", 2.0),
+        "llm_buy_enabled": _bool("llm_buy_enabled", True),
+        "buy_push": _bool("buy_push", True),
     }
 
 

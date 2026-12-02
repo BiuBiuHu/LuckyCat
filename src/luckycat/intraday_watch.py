@@ -95,28 +95,41 @@ def _env_float(name: str, default: float, *, minimum: float = 0.0) -> float:
 
 def load_config() -> WatchConfig:
     d = WatchConfig()
+    # 安全子集：env > settings.json/PG 覆盖 > 代码默认（见 watch_settings）
+    from .watch_settings import get_effective
+
+    def _num(key: str, fallback: float) -> float:
+        try:
+            return float(get_effective(key, fallback))
+        except (TypeError, ValueError):
+            return fallback
+
+    def _bool(key: str, fallback: bool) -> bool:
+        v = get_effective(key, fallback)
+        if isinstance(v, bool):
+            return v
+        return _env_bool(f"WATCH_{key.upper()}", fallback)
+
     return WatchConfig(
         enabled=_env_bool("WATCH_ENABLED", d.enabled),
-        interval_sec=max(
-            MIN_INTERVAL_SEC, int(_env_float("WATCH_INTERVAL_SEC", d.interval_sec))
-        ),
-        stop_loss_pct=_env_float("WATCH_STOP_LOSS_PCT", d.stop_loss_pct),
-        day_drop_pct=_env_float("WATCH_DAY_DROP_PCT", d.day_drop_pct),
-        day_drop_pct_20cm=_env_float("WATCH_DAY_DROP_PCT_20CM", d.day_drop_pct_20cm),
-        volume_ratio=_env_float("WATCH_VOLUME_RATIO", d.volume_ratio),
-        volume_drop_pct=_env_float("WATCH_VOLUME_DROP_PCT", d.volume_drop_pct),
-        volume_warmup_min=int(_env_float("WATCH_VOLUME_WARMUP_MIN", d.volume_warmup_min)),
-        sector_move_pct=_env_float("WATCH_SECTOR_MOVE_PCT", d.sector_move_pct),
-        llm_enabled=_env_bool("WATCH_LLM_ENABLED", d.llm_enabled),
-        llm_daily_max=int(_env_float("WATCH_LLM_DAILY_MAX", d.llm_daily_max)),
+        interval_sec=max(MIN_INTERVAL_SEC, int(_num("interval_sec", d.interval_sec))),
+        stop_loss_pct=_num("stop_loss_pct", d.stop_loss_pct),
+        day_drop_pct=_num("day_drop_pct", d.day_drop_pct),
+        day_drop_pct_20cm=_num("day_drop_pct_20cm", d.day_drop_pct_20cm),
+        volume_ratio=_num("volume_ratio", d.volume_ratio),
+        volume_drop_pct=_num("volume_drop_pct", d.volume_drop_pct),
+        volume_warmup_min=int(_num("volume_warmup_min", d.volume_warmup_min)),
+        sector_move_pct=_num("sector_move_pct", d.sector_move_pct),
+        llm_enabled=_bool("llm_enabled", d.llm_enabled),
+        llm_daily_max=int(_num("llm_daily_max", d.llm_daily_max)),
         llm_model=(os.environ.get("WATCH_LLM_MODEL") or "").strip(),
         llm_reasoning_effort=(os.environ.get("WATCH_LLM_REASONING_EFFORT") or "")
         .strip()
         .lower(),
         llm_timeout_sec=_env_float("WATCH_LLM_TIMEOUT_SEC", d.llm_timeout_sec, minimum=5),
-        push_without_llm=_env_bool("WATCH_PUSH_WITHOUT_LLM", d.push_without_llm),
-        notify=_env_bool("WATCH_NOTIFY", d.notify),
-        gate_refresh_min=int(_env_float("WATCH_GATE_REFRESH_MIN", d.gate_refresh_min)),
+        push_without_llm=_bool("push_without_llm", d.push_without_llm),
+        notify=_bool("notify", d.notify),
+        gate_refresh_min=int(_num("gate_refresh_min", d.gate_refresh_min)),
         push_max_attempts=d.push_max_attempts,
     )
 

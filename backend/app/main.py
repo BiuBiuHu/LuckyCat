@@ -490,6 +490,38 @@ def api_watch_status(history: bool = False) -> dict[str, Any]:
         raise HTTPException(500, str(e)) from e
 
 
+class WatchSettingsBody(BaseModel):
+    overrides: dict[str, Any] = Field(default_factory=dict)
+
+
+@app.get("/api/watch/settings")
+def api_watch_settings_get() -> dict[str, Any]:
+    """盯盘安全子集阈值：默认 / 覆盖 / env / 生效值（不含密钥）。"""
+    from luckycat.watch_settings import effective_settings
+
+    try:
+        return effective_settings()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.put("/api/watch/settings")
+def api_watch_settings_put(body: WatchSettingsBody) -> dict[str, Any]:
+    """更新盯盘安全子集覆盖值；env 仍优先于覆盖。"""
+    from luckycat.watch_settings import effective_settings, save_overrides
+
+    try:
+        cleaned = save_overrides(body.overrides or {})
+        out = effective_settings()
+        out["saved"] = cleaned
+        out["ok"] = True
+        return out
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
 class WatchRunBody(BaseModel):
     force: bool = False
     notify: bool = True
