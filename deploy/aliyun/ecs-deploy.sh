@@ -97,7 +97,7 @@ fi
 curl -fsS "http://127.0.0.1:${HTTP_PORT}/healthz" || curl -fsS "http://127.0.0.1/api/status" || curl -fsS "http://127.0.0.1:${HTTP_PORT}/api/status" || true
 # 静态首页可达性（本机 nginx → frontend）
 curl -fsS -o /dev/null -w 'origin_/:%{http_code}\n' -H 'Host: ecardaily.top' http://127.0.0.1/ || true
-curl -fsS -o /dev/null -w 'origin_console:%{http_code}\n' -H 'Host: ecardaily.top' http://127.0.0.1/console/ || true
+curl -fsS -o /dev/null -w 'origin_console_redirect:%{http_code}\n' -H 'Host: ecardaily.top' http://127.0.0.1/console/ || true
 EOF
 
 echo "==> DONE（请用 ECS 公网 IP:${HTTP_PORT} 访问；本脚本不修改安全组）"
