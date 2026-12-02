@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -21,6 +21,8 @@ type Props = {
   focus: ConversationNode;
   selectedId?: string;
   onOpen: (target: TreeOpenTarget) => void;
+  openFolders: Record<string, boolean>;
+  onToggleFolder: (key: string) => void;
 };
 
 function shortId(id: string): string {
@@ -127,16 +129,14 @@ function Row({
   );
 }
 
-export function FileTree({ focus, selectedId, onOpen }: Props) {
+export function FileTree({
+  focus,
+  selectedId,
+  onOpen,
+  openFolders,
+  onToggleFolder,
+}: Props) {
   const cid = focus.conversation_id;
-  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>(() => ({
-    [`runs:${cid}`]: true,
-  }));
-
-  const toggle = (key: string) => {
-    setOpenFolders((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
-
   const runs = focus.runs || [];
   const files = focus.files || [];
 
@@ -176,7 +176,7 @@ export function FileTree({ focus, selectedId, onOpen }: Props) {
                 <ChevronRight size={15} strokeWidth={2} />
               )
             }
-            onClick={() => toggle(`runs:${cid}`)}
+            onClick={() => onToggleFolder(`runs:${cid}`)}
           />
           {openFolders[`runs:${cid}`]
             ? runs.map((run) => {
@@ -212,7 +212,7 @@ export function FileTree({ focus, selectedId, onOpen }: Props) {
                           <ChevronRight size={15} strokeWidth={2} />
                         )
                       }
-                      onClick={() => toggle(runKey)}
+                      onClick={() => onToggleFolder(runKey)}
                     />
                     {open
                       ? (run.files || []).map((f) => {

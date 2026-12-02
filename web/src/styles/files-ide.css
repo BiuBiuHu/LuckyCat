@@ -93,6 +93,10 @@
   flex-direction: column;
 }
 
+.ide-panel[hidden] {
+  display: none !important;
+}
+
 .files-toolbar {
   display: flex;
   justify-content: space-between;

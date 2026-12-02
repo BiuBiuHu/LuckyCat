@@ -64,6 +64,31 @@ function tabIcon(title: string, nameHint?: string) {
   return <FileCode2 size={14} strokeWidth={1.75} />;
 }
 
+function treeOpenKey(cid: string): string {
+  return `luckycat.file-tree-open:${cid || "_"}`;
+}
+
+function readTreeOpen(cid: string): Record<string, boolean> {
+  const fallback = cid ? { [`runs:${cid}`]: true } : {};
+  try {
+    const raw = localStorage.getItem(treeOpenKey(cid));
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? { ...fallback, ...parsed } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeTreeOpen(cid: string, map: Record<string, boolean>) {
+  if (!cid) return;
+  try {
+    localStorage.setItem(treeOpenKey(cid), JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
 export function FilesIde({
   conversationId,
   refreshKey = 0,
@@ -80,12 +105,41 @@ export function FilesIde({
   const [lightbox, setLightbox] = useState<{ url: string; title: string } | null>(
     null
   );
+  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>(() =>
+    readTreeOpen(conversationId)
+  );
   const contentCache = useRef(new Map<string, string>());
   const inflight = useRef(new Map<string, Promise<string>>());
   const treeReq = useRef(0);
   const tabEpoch = useRef(0);
   const openTabsRef = useRef<OpenTab[]>([]);
   openTabsRef.current = openTabs;
+
+  useEffect(() => {
+    setOpenFolders(readTreeOpen(conversationId));
+  }, [conversationId]);
+
+  useEffect(() => {
+    writeTreeOpen(conversationId, openFolders);
+  }, [conversationId, openFolders]);
+
+  const toggleFolder = useCallback((key: string) => {
+    setOpenFolders((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+
+  const ensureFolderOpen = useCallback((...keys: string[]) => {
+    setOpenFolders((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const k of keys) {
+        if (!next[k]) {
+          next[k] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
 
   const focus = useMemo(
     () => conversations.find((c) => c.conversation_id === conversationId) || null,
@@ -194,6 +248,12 @@ export function FilesIde({
       };
 
       setSelectedId(target.id);
+      // 打开文件时保持父目录展开（避免切 Tab 卸载后丢失展开态）
+      if (target.kind === "rfile") {
+        ensureFolderOpen(`runs:${conversationId}`, `run:${target.rid}`);
+      } else if (conversationId) {
+        ensureFolderOpen(`runs:${conversationId}`);
+      }
 
       // 已开 Tab / 有缓存：瞬间切过去，不重复请求
       if (
@@ -292,7 +352,7 @@ export function FilesIde({
         });
       }
     },
-    [loadTextCached]
+    [conversationId, ensureFolderOpen, loadTextCached]
   );
 
   return (
@@ -356,71 +416,82 @@ export function FilesIde({
       </div>
 
       <div className="ide-body">
-        {activeTabId === "files" ? (
-          <div className="ide-panel">
-            <div className="files-toolbar">
-              <span>
-                本对话文件 · <strong>{fileCount}</strong>
-              </span>
-              <button type="button" className="ghost" onClick={() => void refresh()}>
-                刷新
-              </button>
+        <div
+          className="ide-panel"
+          hidden={activeTabId !== "files"}
+          aria-hidden={activeTabId !== "files"}
+        >
+          <div className="files-toolbar">
+            <span>
+              本对话文件 · <strong>{fileCount}</strong>
+            </span>
+            <button type="button" className="ghost" onClick={() => void refresh()}>
+              刷新
+            </button>
+          </div>
+          {error ? <div className="empty">{error}</div> : null}
+          {!focus || fileCount === 0 ? (
+            <div className="empty">本会话生成的报告与 run 产物会出现在这里。</div>
+          ) : (
+            <div className="tree-host">
+              <FileTree
+                focus={focus}
+                selectedId={selectedId}
+                openFolders={openFolders}
+                onToggleFolder={toggleFolder}
+                onOpen={(t) => void onTreeOpen(t)}
+              />
             </div>
-            {error ? <div className="empty">{error}</div> : null}
-            {!focus || fileCount === 0 ? (
-              <div className="empty">本会话生成的报告与 run 产物会出现在这里。</div>
-            ) : (
-              <div className="tree-host">
-                <FileTree focus={focus} selectedId={selectedId} onOpen={(t) => void onTreeOpen(t)} />
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="ide-panel">
-            {activeTab?.kind === "image" ? (
-              <div className="editor-host ide-image-host">
-                <img
-                  className="ide-image-preview"
-                  src={activeTab.url}
-                  alt={activeTab.title}
-                  title="点击查看大图"
-                  onClick={() =>
-                    setLightbox({ url: activeTab.url, title: activeTab.title })
-                  }
-                />
-              </div>
-            ) : activeTab?.kind === "text" && isMarkdownName(activeTab.nameHint) ? (
-              <div className="editor-host">
-                <MarkdownViewer text={activeTab.text} title={activeTab.title} />
-              </div>
-            ) : (
-              <div className="editor-host">
-                <Editor
-                  height="100%"
-                  theme="vs"
-                  language={languageFor(
-                    activeTab?.kind === "text" ? activeTab.nameHint : ""
-                  )}
-                  value={activeTab?.kind === "text" ? activeTab.text : ""}
-                  options={{
-                    readOnly: true,
-                    minimap: { enabled: false },
-                    wordWrap: "on",
-                    fontSize: 13,
-                    lineNumbers: "on",
-                    scrollBeyondLastLine: false,
-                    renderLineHighlight: "none",
-                    domReadOnly: true,
-                    unicodeHighlight: {
-                      ambiguousCharacters: false,
-                      invisibleCharacters: false,
-                    },
-                  }}
-                />
-              </div>
-            )}
-          </div>
-        )}
+          )}
+        </div>
+        <div
+          className="ide-panel"
+          hidden={activeTabId === "files"}
+          aria-hidden={activeTabId === "files"}
+        >
+          {activeTab?.kind === "image" ? (
+            <div className="editor-host ide-image-host">
+              <img
+                className="ide-image-preview"
+                src={activeTab.url}
+                alt={activeTab.title}
+                title="点击查看大图"
+                onClick={() =>
+                  setLightbox({ url: activeTab.url, title: activeTab.title })
+                }
+              />
+            </div>
+          ) : activeTab?.kind === "text" && isMarkdownName(activeTab.nameHint) ? (
+            <div className="editor-host">
+              <MarkdownViewer text={activeTab.text} title={activeTab.title} />
+            </div>
+          ) : (
+            <div className="editor-host">
+              <Editor
+                height="100%"
+                theme="vs"
+                language={languageFor(
+                  activeTab?.kind === "text" ? activeTab.nameHint : ""
+                )}
+                value={activeTab?.kind === "text" ? activeTab.text : ""}
+                options={{
+                  readOnly: true,
+                  minimap: { enabled: false },
+                  wordWrap: "on",
+                  fontSize: 13,
+                  lineNumbers: "on",
+                  scrollBeyondLastLine: false,
+                  renderLineHighlight: "none",
+                  domReadOnly: true,
+                  unicodeHighlight: {
+                    ambiguousCharacters: false,
+                    invisibleCharacters: false,
+                  },
+                }}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       <Dialog
