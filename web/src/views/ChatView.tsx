@@ -91,18 +91,36 @@ export function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingChat]);
 
-  const selectConversation = (cid: string) => {
-    if (cid === conversationId) return;
-    onClearFileTabs();
-    onConversationId(cid);
-    localStorage.setItem("luckycat.conversation_id", cid);
-  };
+  const selectConversation = useCallback(
+    (cid: string) => {
+      if (cid === conversationId) return;
+      onClearFileTabs();
+      onConversationId(cid);
+      localStorage.setItem("luckycat.conversation_id", cid);
+    },
+    [conversationId, onClearFileTabs, onConversationId]
+  );
 
-  const handleNew = () => {
+  const handleNew = useCallback(() => {
     chat.newConversation();
     onClearFileTabs();
     onFilesRefresh();
-  };
+  }, [chat.newConversation, onClearFileTabs, onFilesRefresh]);
+
+  const handleSessionsChanged = useCallback(() => {
+    void refreshSessions({ silent: true });
+  }, [refreshSessions]);
+
+  const handleSessionDeleted = useCallback(
+    (cid: string) => {
+      if (cid === conversationId) handleNew();
+    },
+    [conversationId, handleNew]
+  );
+
+  const handleSessionsRetry = useCallback(() => {
+    void refreshSessions();
+  }, [refreshSessions]);
 
   const openReport = (msgId: string) => {
     const msg = chat.messages.find((m) => m.id === msgId);
@@ -153,11 +171,9 @@ export function ChatView({
           onNew={handleNew}
           loading={sessionsLoading}
           error={sessionsError}
-          onRetry={() => void refreshSessions()}
-          onChanged={() => void refreshSessions()}
-          onDeleted={(cid) => {
-            if (cid === conversationId) handleNew();
-          }}
+          onRetry={handleSessionsRetry}
+          onChanged={handleSessionsChanged}
+          onDeleted={handleSessionDeleted}
         />
       </Panel>
       <Separator className="panel-sep" title="拖拽调整会话列表与对话区宽度" />

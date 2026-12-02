@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -36,6 +45,9 @@ type Props = {
 
 const COLLAPSE_KEY = "luckycat.chat-project-collapsed";
 
+/** 跨 remount 保活，避免折叠时若父级重挂载把项目列表闪空再 fetch */
+let projectsCache: ChatProject[] | null = null;
+
 function shortId(id: string): string {
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
 }
@@ -58,7 +70,15 @@ function readCollapsed(): Record<string, boolean> {
   }
 }
 
-export function SessionList({
+function writeCollapsed(map: Record<string, boolean>) {
+  try {
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
+export const SessionList = memo(function SessionList({
   conversations,
   conversationId,
   onSelect,
@@ -69,32 +89,41 @@ export function SessionList({
   error = "",
   onRetry,
 }: Props) {
-  const [projects, setProjects] = useState<ChatProject[]>([]);
-  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projects, setProjects] = useState<ChatProject[]>(
+    () => projectsCache || []
+  );
+  const [projectsLoading, setProjectsLoading] = useState(() => !projectsCache);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const fetchGen = useRef(0);
 
   const refreshProjects = useCallback(async (opts?: { silent?: boolean }) => {
-    if (!opts?.silent) setProjectsLoading(true);
+    const silent = !!opts?.silent || !!projectsCache;
+    const gen = ++fetchGen.current;
+    if (!silent) setProjectsLoading(true);
     try {
       const data = await api<{ projects: ChatProject[] }>("/api/chat-projects");
-      setProjects(data.projects || []);
+      if (gen !== fetchGen.current) return;
+      const next = data.projects || [];
+      projectsCache = next;
+      setProjects(next);
     } catch {
       /* keep list; sessions may still show */
     } finally {
-      if (!opts?.silent) setProjectsLoading(false);
+      if (gen === fetchGen.current && !silent) setProjectsLoading(false);
     }
   }, []);
 
-  // 仅挂载时拉项目；勿依赖 conversations，避免折叠/会话刷新时整栏重载
+  // 仅首次无缓存时拉项目；折叠绝不能触发此路径
   useEffect(() => {
+    if (projectsCache) {
+      setProjects(projectsCache);
+      setProjectsLoading(false);
+      return;
+    }
     void refreshProjects();
   }, [refreshProjects]);
-
-  useEffect(() => {
-    localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed));
-  }, [collapsed]);
 
   const byProject = useMemo(() => {
     const map = new Map<string, ConversationNode[]>();
@@ -117,9 +146,16 @@ export function SessionList({
     return { map, ungrouped };
   }, [conversations, projects]);
 
-  const toggleCollapse = (id: string) => {
-    setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
+  /** 只改本地 expanded + localStorage；零网络、不调 onChanged */
+  const toggleCollapse = useCallback((id: string, e?: ReactMouseEvent) => {
+    e?.preventDefault();
+    e?.stopPropagation();
+    setCollapsed((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      writeCollapsed(next);
+      return next;
+    });
+  }, []);
 
   const createProject = async () => {
     const name = window.prompt("项目名称", "新项目");
@@ -340,10 +376,8 @@ export function SessionList({
                 <button
                   type="button"
                   className="session-project-toggle"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleCollapse(p.project_id);
-                  }}
+                  aria-expanded={open}
+                  onClick={(e) => toggleCollapse(p.project_id, e)}
                 >
                   {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   {open ? (
@@ -383,13 +417,16 @@ export function SessionList({
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
-              {open ? (
-                <div className="session-project-body">
-                  {items.length ? items.map(renderSession) : (
-                    <div className="session-drop-hint">拖入会话到此项目</div>
-                  )}
-                </div>
-              ) : null}
+              {/* 保活 DOM：折叠只用 hidden，避免会话项卸载/重挂像「重载」 */}
+              <div
+                className="session-project-body"
+                hidden={!open}
+                aria-hidden={!open}
+              >
+                {items.length ? items.map(renderSession) : (
+                  <div className="session-drop-hint">拖入会话到此项目</div>
+                )}
+              </div>
             </div>
           );
         })}
@@ -404,10 +441,8 @@ export function SessionList({
             <button
               type="button"
               className="session-project-toggle"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleCollapse("__ungrouped__");
-              }}
+              aria-expanded={!collapsed.__ungrouped__}
+              onClick={(e) => toggleCollapse("__ungrouped__", e)}
             >
               {!collapsed.__ungrouped__ ? (
                 <ChevronDown size={14} />
@@ -419,17 +454,19 @@ export function SessionList({
               <span className="session-project-count">{byProject.ungrouped.length}</span>
             </button>
           </div>
-          {!collapsed.__ungrouped__ ? (
-            <div className="session-project-body">
-              {byProject.ungrouped.length
-                ? byProject.ungrouped.map(renderSession)
-                : (
-                    <div className="empty">暂无未分组会话</div>
-                  )}
-            </div>
-          ) : null}
+          <div
+            className="session-project-body"
+            hidden={!!collapsed.__ungrouped__}
+            aria-hidden={!!collapsed.__ungrouped__}
+          >
+            {byProject.ungrouped.length
+              ? byProject.ungrouped.map(renderSession)
+              : (
+                  <div className="empty">暂无未分组会话</div>
+                )}
+          </div>
         </div>
       </div>
     </aside>
   );
-}
+});

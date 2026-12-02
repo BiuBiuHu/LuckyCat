@@ -149,6 +149,10 @@
   padding: 0 0 4px 8px;
 }
 
+.session-project-body[hidden] {
+  display: none !important;
+}
+
 .session-drop-hint {
   color: var(--lc-muted);
   font-size: 0.75rem;
