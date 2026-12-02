@@ -1,4 +1,4 @@
-"""阶段 3 日更：交易日 run_portfolio → 纸面台账 → alerts → 可选飞书。"""
+"""阶段 3 日更：交易日 run_portfolio → 纸面台账 → alerts → 微信/飞书通知。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,12 @@ from typing import Any
 
 from .alerts import write_alerts
 from .graph import run_portfolio
-from .notify import format_daily_alert_message, send_feishu_text
+from .notify import (
+    FeishuChannel,
+    format_daily_alert_message,
+    push_sell_upgrades,
+    wechat_configured,
+)
 from .paper_ledger import write_paper_ledger
 from .release_window import record_observation
 from .trading_calendar import is_trading_day
@@ -54,18 +59,38 @@ def run_daily(
     alert = artifacts.get("alerts") or {}
 
     notify_result: dict[str, Any] | None = None
-    should = bool(alert.get("should_notify")) or notify_even_if_unchanged
-    if notify and should:
-        text = format_daily_alert_message(
-            alert,
-            gate=result.get("liquidity_gate"),
-        )
-        notify_result = send_feishu_text(text)
-    elif notify:
+    if notify:
+        # 微信：仅卖出/减仓新出现或升级（内含同日去重）
+        wechat_out = push_sell_upgrades(result)
+        feishu_out = None
+        # 飞书：保留可选摘要（配置了才发；是否长期保留待用户定）
+        should_feishu = bool(alert.get("should_notify")) or notify_even_if_unchanged
+        if should_feishu and FeishuChannel().configured():
+            text = format_daily_alert_message(
+                alert,
+                gate=result.get("liquidity_gate"),
+            )
+            feishu_out = FeishuChannel().send_text(text)
+        elif should_feishu and not FeishuChannel().configured() and not wechat_configured():
+            feishu_out = {
+                "ok": False,
+                "skipped": True,
+                "reason": "未配置飞书或微信推送",
+            }
+        notify_result = {
+            "ok": True,
+            "wechat": wechat_out,
+            "feishu": feishu_out,
+            "wechat_configured": wechat_configured(),
+            "skipped": not wechat_out.get("sent") and not (
+                feishu_out and feishu_out.get("ok")
+            ),
+        }
+    else:
         notify_result = {
             "ok": True,
             "skipped": True,
-            "reason": "无卖出/加仓类变化，跳过推送（可用 --notify-always）",
+            "reason": "已禁用通知（--no-notify）",
         }
 
     actions = {

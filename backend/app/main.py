@@ -60,6 +60,10 @@ class RunDailyBody(BaseModel):
     notify_always: bool = False
 
 
+class NotifyTestBody(BaseModel):
+    channel: str = "wechat"
+
+
 class RunSymbolBody(BaseModel):
     code: str
     mode: str = "dry_run"
@@ -156,10 +160,12 @@ def api_status() -> dict[str, Any]:
         st["default_mode"] = "dry_run"
         st["llm_error"] = str(e)
     try:
-        from luckycat.notify import feishu_webhook_url
+        from luckycat.notify import feishu_webhook_url, wechat_configured, wechat_provider
         from luckycat.release_window import load_window_state
 
         st["feishu_configured"] = bool(feishu_webhook_url())
+        st["wechat_configured"] = bool(wechat_configured())
+        st["wechat_provider"] = wechat_provider() or None
         win = load_window_state()
         st["release_window"] = {
             "trading_day_count": win.get("trading_day_count") or 0,
@@ -168,6 +174,7 @@ def api_status() -> dict[str, Any]:
         }
     except Exception as e:  # noqa: BLE001
         st["feishu_configured"] = False
+        st["wechat_configured"] = False
         st["release_window_error"] = str(e)
     return st
 
@@ -357,7 +364,7 @@ async def api_run_portfolio(body: RunPortfolioBody) -> dict[str, Any]:
 
 @app.post("/api/run-daily")
 async def api_run_daily(body: RunDailyBody) -> dict[str, Any]:
-    """交易日日更：复盘 + 纸面台账 + alerts + 可选飞书。"""
+    """交易日日更：复盘 + 纸面台账 + alerts + 微信/飞书通知。"""
 
     def _do() -> dict[str, Any]:
         from luckycat.daily_job import run_daily
@@ -374,6 +381,24 @@ async def api_run_daily(body: RunDailyBody) -> dict[str, Any]:
         out = await _run_in_thread(_do)
         if out.get("board_path"):
             await _broadcast({"type": "daily", "data": out})
+        return out
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.post("/api/notify/test")
+async def api_notify_test(body: NotifyTestBody | None = None) -> dict[str, Any]:
+    """手动发一条测试推送，验证 WECHAT_PUSH_* / FEISHU_WEBHOOK。"""
+
+    channel = (body.channel if body else "wechat") or "wechat"
+
+    def _do() -> dict[str, Any]:
+        from luckycat.notify import send_test_message
+
+        return send_test_message(channel)
+
+    try:
+        out = await _run_in_thread(_do)
         return out
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e

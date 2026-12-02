@@ -66,6 +66,13 @@ def record_observation(daily_result: dict[str, Any]) -> dict[str, Any]:
             "skipped": (daily_result.get("notify") or {}).get("skipped"),
             "reason": (daily_result.get("notify") or {}).get("reason"),
             "error": (daily_result.get("notify") or {}).get("error"),
+            "wechat_configured": (daily_result.get("notify") or {}).get(
+                "wechat_configured"
+            ),
+            "wechat_sent": len(
+                ((daily_result.get("notify") or {}).get("wechat") or {}).get("sent")
+                or []
+            ),
         },
         "actions": daily_result.get("actions") or {},
         "errors": daily_result.get("errors") or [],

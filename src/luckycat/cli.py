@@ -18,7 +18,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pd = sub.add_parser(
         "run-daily",
-        help="交易日日更：复盘 + 纸面台账 + alerts + 可选飞书",
+        help="交易日日更：复盘 + 纸面台账 + alerts + 微信/飞书通知",
     )
     pd.add_argument("--as-of", default=None)
     pd.add_argument("--gate", default=None, help="覆盖流动性灯：绿|黄|红|数据不足")
@@ -31,12 +31,23 @@ def main(argv: list[str] | None = None) -> int:
     pd.add_argument(
         "--no-notify",
         action="store_true",
-        help="不推飞书（仍写 alerts 文件）",
+        help="不推微信/飞书（仍写 alerts 文件）",
     )
     pd.add_argument(
         "--notify-always",
         action="store_true",
-        help="即使无卖出/加仓变化也推送摘要",
+        help="即使无卖出/加仓变化也推飞书摘要（微信仍仅卖出/减仓升级）",
+    )
+
+    pn = sub.add_parser(
+        "notify-test",
+        help="手动发一条测试通知（wechat|feishu）",
+    )
+    pn.add_argument(
+        "--channel",
+        default="wechat",
+        choices=["wechat", "feishu"],
+        help="默认 wechat",
     )
 
     ps = sub.add_parser("run-symbol", help="单票深研")
@@ -94,6 +105,15 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, ensure_ascii=False, indent=2))
         if out.get("skipped"):
             return 0
+        return 0 if out.get("ok") else 1
+
+    if args.cmd == "notify-test":
+        from .notify import send_test_message
+
+        out = send_test_message(args.channel)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        if out.get("skipped"):
+            return 2
         return 0 if out.get("ok") else 1
 
     if args.cmd == "run-symbol":

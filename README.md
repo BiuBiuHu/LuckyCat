@@ -39,10 +39,12 @@ PYTHONPATH=src python -m luckycat run-portfolio
 PYTHONPATH=src python -m luckycat run-portfolio --gate 红    # 红灯用例
 PYTHONPATH=src python -m luckycat run-symbol 600519.SH
 
-# 交易日日更（台账 + alerts；配置 FEISHU_WEBHOOK 后可推送）
+# 交易日日更（台账 + alerts；卖出/减仓升级推微信，可选飞书）
 PYTHONPATH=src python -m luckycat run-daily --mode dry_run
 PYTHONPATH=src python -m luckycat run-daily --force --no-notify   # 节假日调试
+PYTHONPATH=src python -m luckycat notify-test --channel wechat    # 手动测微信通道
 # ECS：bash deploy/systemd/install-daily-timer.sh  → 工作日 16:05 Asia/Shanghai
+# 微信：.env 填 WECHAT_PUSH_PROVIDER + WECHAT_PUSH_TOKEN（见 .env.example）
 
 # —— 推荐：前后端分离（本地 Docker / 未来阿里云 ECS）——
 docker compose up -d --build
@@ -63,7 +65,8 @@ PYTHONPATH=src python -m luckycat ui
 | **新 · 分离架构** | `:8080` | `frontend/` + `backend/` + Nginx；阿里云目标形态 |
 | **旧 · 一体式** | `:8765` | `luckycat ui`；Mac bootstrap / launchd 仍用此入口 |
 
-分析默认 **dry_run**；LLM / 央行真门控已可接通；飞书需在 `.env` 填 `FEISHU_WEBHOOK`。  
+分析默认 **dry_run**；LLM / 央行真门控已可接通。  
+通知：微信卖出/减仓见 `WECHAT_PUSH_*`；飞书可选 `FEISHU_WEBHOOK`。未配置时跳过，`/api/status` 含 `wechat_configured`。  
 产出补充：`internal/paper-ledger/`、`internal/alerts/`（相对昨日卖出/加仓变化）。  
 **阿里云上线**见 `deploy/aliyun/README.md`；公网域名经 Cloudflare Tunnel。
 
