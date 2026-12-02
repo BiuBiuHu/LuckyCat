@@ -1146,6 +1146,40 @@ def _run_locked(
             alerts_written=alerts_written,
             pushes=pushes,
         )
+
+    # 买侧：规则命中后再 LLM；卖侧已优先占用日额度
+    from .intraday_buy import run_buy_side
+    from .portfolio_view import snapshot as portfolio_snapshot
+
+    try:
+        totals = (portfolio_snapshot().get("totals") or {})
+    except Exception:  # noqa: BLE001
+        totals = {"market_value": 0, "cash_effective": 0, "total_assets": 0}
+
+    buy_out = run_buy_side(
+        positions=positions,
+        follow_codes=follow_codes,
+        signals=signals,
+        quotes=quotes,
+        usable=usable,
+        state=state,
+        cfg=cfg,
+        totals=totals,
+        gate=gate_now,
+        sector_notes=sector_notes,
+        use_llm=use_llm,
+        notify=notify,
+        today=today,
+        now=now,
+        errors=errors,
+    )
+    llm_buy_calls = int(buy_out.get("llm_buy_calls") or 0)
+    llm_calls += llm_buy_calls
+    new_triggers += int(buy_out.get("candidates") or 0)
+    new_notes += int(buy_out.get("blocked_notes") or 0)
+    alerts_written.extend(buy_out.get("alerts") or [])
+    pushes.extend(buy_out.get("pushes") or [])
+
     _retry_pending(
         state,
         cfg,
@@ -1187,6 +1221,7 @@ def _run_locked(
         "new_triggers": new_triggers,
         "new_notes": new_notes,
         "llm_calls": llm_calls,
+        "llm_buy_calls": llm_buy_calls,
         "llm_calls_today": state["llm_calls_today"],
         "alerts": alerts_written,
         "pushes": pushes,
@@ -1207,6 +1242,7 @@ def _run_locked(
         "new_triggers": new_triggers,
         "new_notes": new_notes,
         "llm_calls": llm_calls,
+        "llm_buy_calls": llm_buy_calls,
         "alerts": len(alerts_written),
         "pushes_sent": sum(1 for p in pushes if p.get("ok")),
         "errors": len(errors),
