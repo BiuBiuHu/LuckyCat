@@ -478,6 +478,33 @@ def _save_chat_images(cdir: Path, images: list[dict[str, str]]) -> list[str]:
     return saved
 
 
+_CHAT_SYSTEM = (
+    "你是 LuckyCat，A股持仓研究信号助手（纸面研究，非投资建议）。"
+    "用简洁中文回答身份、能力与用法；不要编造行情或买卖建议；"
+    "若用户要复盘/深研/盯盘，提示他们直接说出具体需求（如「今日复盘」「513310 怎么样」）。"
+)
+
+_CHAT_FALLBACK = (
+    "我是 LuckyCat，帮你做持仓复盘、单票深研与盯盘信号的研究助手（纸面研究，非投资建议）。"
+    "可以说「今日复盘」「流动性门控」「513310 怎么样」来启动分析；闲聊我会直接回答，不会跑完整分析流水线。"
+)
+
+
+def _lightweight_chat_reply(query: str, *, mode: str) -> str:
+    """闲聊/身份直答：不启 LangGraph。dry_run 或无 Key 时用固定文案。"""
+    q = (query or "").strip()
+    if mode != "llm":
+        return _CHAT_FALLBACK
+    try:
+        from .llm_client import chat_text, llm_ready
+
+        if not llm_ready():
+            return _CHAT_FALLBACK
+        return chat_text(system=_CHAT_SYSTEM, user=q or "你好", temperature=0.3, timeout=45.0)
+    except Exception:  # noqa: BLE001
+        return _CHAT_FALLBACK
+
+
 def run_chat(
     message: str,
     *,
@@ -685,7 +712,7 @@ def run_chat(
     emit(step="intent_router", status="running", label="意图路由")
     routed = nodes.intent_router(state)
     state.update(routed)
-    intent = state.get("intent") or "portfolio_review"
+    intent = state.get("intent") or "chat"
     emit(
         step="intent_router",
         status="done",
@@ -697,6 +724,42 @@ def run_chat(
     recorder.update_meta(intent=intent, as_of=state.get("as_of"))
 
     try:
+        if intent == "chat":
+            _guard()
+            emit(step="chat_reply", status="running", label="轻量直答")
+            t_chat = time.monotonic()
+            assistant_text = _lightweight_chat_reply(query, mode=mode)
+            _guard()
+            emit(
+                step="chat_reply",
+                status="done",
+                label="轻量直答",
+                summary="未启分析图",
+                detail=assistant_text[:240],
+                elapsed_ms=int((time.monotonic() - t_chat) * 1000),
+            )
+            elapsed = time.monotonic() - t0
+            emit(step="done", status="done", label="结束", detail="chat")
+            return _finish_ok(
+                {
+                    "ok": True,
+                    "conversation_id": conversation_id,
+                    "intent": intent,
+                    "mode": mode,
+                    "elapsed_s": round(elapsed, 2),
+                    "assistant_text": assistant_text,
+                    "report": None,
+                    "files": list_conversation_files(conversation_id),
+                    "summary": {
+                        "ok": True,
+                        "intent": intent,
+                        "gate": None,
+                        "graph": False,
+                    },
+                    "verify": verify,
+                }
+            )
+
         if intent == "out_of_scope":
             elapsed = time.monotonic() - t0
             report = (
