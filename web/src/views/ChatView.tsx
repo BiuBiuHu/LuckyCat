@@ -41,7 +41,12 @@ export function ChatView({
   onOpenFilesPanel,
 }: Props) {
   const [draft, setDraft] = useState("");
-  const { conversations, refresh: refreshSessions } = useConversations(filesRefreshKey);
+  const {
+    conversations,
+    loading: sessionsLoading,
+    error: sessionsError,
+    refresh: refreshSessions,
+  } = useConversations(filesRefreshKey);
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "luckycat-chat-sessions-thread-v2",
     storage: localStorage,
@@ -145,7 +150,13 @@ export function ChatView({
           conversationId={conversationId}
           onSelect={selectConversation}
           onNew={handleNew}
+          loading={sessionsLoading}
+          error={sessionsError}
+          onRetry={() => void refreshSessions()}
           onChanged={() => void refreshSessions()}
+          onDeleted={(cid) => {
+            if (cid === conversationId) handleNew();
+          }}
         />
       </Panel>
       <Separator className="panel-sep" title="拖拽调整会话列表与对话区宽度" />

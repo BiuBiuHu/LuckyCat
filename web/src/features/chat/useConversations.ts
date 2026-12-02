@@ -5,7 +5,7 @@ import type { ConversationNode } from "@/features/files/types";
 export function useConversations(refreshKey = 0) {
   const [conversations, setConversations] = useState<ConversationNode[]>([]);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     setLoading(true);

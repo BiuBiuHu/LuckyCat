@@ -165,7 +165,10 @@ export default function App() {
     return (
       <div className="login-page">
         <div className="login-card">
-          <p className="hint">检查登录状态…</p>
+          <p className="hint" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span className="dot busy" />
+            检查登录状态…
+          </p>
         </div>
       </div>
     );

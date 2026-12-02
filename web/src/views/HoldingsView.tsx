@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/api/client";
+import { LoadingState } from "@/components/LoadingState";
+import { Spinner } from "@/components/ui/spinner";
 import { WhyPanel } from "@/features/holdings/WhyPanel";
 import type { DashboardData, HoldingRow } from "@/features/holdings/types";
 import { actionClass, money, pct, priceBandText, tone } from "@/lib/format";
@@ -87,7 +89,7 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
         </div>
         <div className="head-meta">
           <span className={`dot ${statusKind}`} />
-          <span>{statusText}</span>
+          {statusKind === "busy" ? <Spinner size={14} label={statusText} /> : <span>{statusText}</span>}
           <button type="button" className="ghost" onClick={() => void load()}>
             重试
           </button>
@@ -141,6 +143,14 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
         } · 卖/减 ${c.sell || 0} · 加仓 ${c.add || 0} · 持有 ${c.hold || 0} · 当日盈亏口径=(最新−昨收)×股数`}
       </div>
       <div className="hold-panel dash-panel">
+        {!data && (statusKind === "busy" || loadError) ? (
+          <LoadingState
+            loading={statusKind === "busy"}
+            error={loadError ? `大盘加载失败：${loadError}` : ""}
+            loadingLabel="加载持仓中…"
+            onRetry={() => void load()}
+          />
+        ) : (
         <table className="hold-table dash-table">
           <thead>
             <tr>
@@ -159,11 +169,7 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
             {!rows.length ? (
               <tr>
                 <td colSpan={9}>
-                  {loadError
-                    ? `大盘加载失败：${loadError}。可点「重试」。`
-                    : statusKind === "busy"
-                      ? "加载持仓中…"
-                      : "暂无持仓行（接口已通但 rows 为空）。请确认 ECS configs/portfolio.yaml 为真实仓，勿用 example 覆盖。"}
+                  暂无持仓行（接口已通但 rows 为空）。请确认 ECS configs/portfolio.yaml 为真实仓，勿用 example 覆盖。
                 </td>
               </tr>
             ) : (
@@ -236,6 +242,7 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
             )}
           </tbody>
         </table>
+        )}
       </div>
 
       {whyRow ? (

@@ -76,6 +76,37 @@ select {
   padding: 12px 4px;
 }
 
+.loading-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 10px;
+  min-height: 120px;
+  padding: 20px 12px;
+  color: var(--lc-muted);
+  font-size: 0.9rem;
+}
+
+.loading-state-compact {
+  min-height: 64px;
+  padding: 12px 8px;
+}
+
+.loading-state-error {
+  color: var(--bad);
+}
+
+.loading-state-error p {
+  margin: 0;
+  max-width: 36rem;
+  line-height: 1.45;
+}
+
+.loading-state-empty {
+  color: var(--lc-muted);
+}
+
 /* Tabular figures for money / pct columns */
 .tabular-nums,
 .hold-table td,

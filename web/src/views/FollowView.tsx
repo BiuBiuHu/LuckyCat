@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { api } from "@/api/client";
+import { LoadingState } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Dialog,
   DialogContent,
@@ -49,12 +51,15 @@ export function FollowView() {
   const [name, setName] = useState("");
   const [kind, setKind] = useState("auto");
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState("加载中…");
   const [error, setError] = useState("");
   const [pendingRemove, setPendingRemove] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    setLoading(true);
     setError("");
+    setStatus("加载关注…");
     try {
       const data = await api<{ symbols: FollowItem[]; universe: string[] }>("/api/follow");
       setItems(data.symbols || []);
@@ -62,6 +67,9 @@ export function FollowView() {
       setStatus(`关注 ${data.symbols?.length || 0} · 分析范围 ${data.universe?.length || 0}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载失败");
+      setStatus("加载失败");
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -118,10 +126,10 @@ export function FollowView() {
           </p>
         </div>
         <div className="head-meta">
-          <span className="dot live" />
-          <span>{status || "—"}</span>
+          <span className={`dot ${error ? "err" : loading ? "busy" : "live"}`} />
+          {loading ? <Spinner size={14} label={status} /> : <span>{status || "—"}</span>}
           <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
-            刷新
+            {error ? "重试" : "刷新"}
           </Button>
         </div>
       </header>
@@ -161,9 +169,15 @@ export function FollowView() {
           <Plus /> 添加
         </Button>
       </form>
-      {error ? <div className="empty" style={{ color: "var(--bad)" }}>{error}</div> : null}
-
       <div className="hold-panel dash-panel">
+        {(loading && !items.length) || (error && !items.length) ? (
+          <LoadingState
+            loading={loading}
+            error={error}
+            loadingLabel="加载关注列表…"
+            onRetry={() => void refresh()}
+          />
+        ) : (
         <Table className="hold-table dash-table min-w-[640px]">
           <TableHeader>
             <TableRow>
@@ -221,6 +235,7 @@ export function FollowView() {
             )}
           </TableBody>
         </Table>
+        )}
       </div>
 
       <div className="dash-meta" style={{ marginTop: 12 }}>

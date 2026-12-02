@@ -261,6 +261,14 @@
   color: var(--ink);
 }
 
+.session-menu button.session-menu-danger {
+  color: var(--bad);
+}
+
+.session-menu button.session-menu-danger:hover {
+  background: rgba(180, 35, 24, 0.08);
+}
+
 .session-menu button:hover {
   background: rgba(14, 107, 92, 0.08);
 }

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/api/client";
+import { LoadingState } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
@@ -223,9 +225,9 @@ export function WatchView({ onAsk }: Props) {
         </div>
         <div className="head-meta">
           <span className={`dot ${statusKind}`} />
-          <span>{statusText}</span>
+          {statusKind === "busy" ? <Spinner size={14} label={statusText} /> : <span>{statusText}</span>}
           <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
-            刷新
+            {error ? "重试" : "刷新"}
           </Button>
         </div>
       </header>
@@ -234,12 +236,15 @@ export function WatchView({ onAsk }: Props) {
         {board?.disclaimer || "研究信号，非投资建议；可能错误；盈亏自负；请优先纸面验证。"}
       </div>
 
-      {error ? (
-        <div className="empty" style={{ color: "var(--bad)" }}>
-          {error}
-        </div>
-      ) : null}
-
+      {!board && (statusKind === "busy" || error) ? (
+        <LoadingState
+          loading={statusKind === "busy"}
+          error={error}
+          loadingLabel="加载盯盘信号…"
+          onRetry={() => void load()}
+        />
+      ) : (
+      <>
       <div className="stats dash-stats watch-status-stats">
         <div className="stat">
           <div className="label">盯盘循环</div>
@@ -371,6 +376,8 @@ export function WatchView({ onAsk }: Props) {
           </Table>
         </div>
       </section>
+      </>
+      )}
     </>
   );
 }

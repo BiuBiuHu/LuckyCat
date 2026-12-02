@@ -151,6 +151,33 @@ def _conversation_title(conversation_id: str, meta: dict[str, Any], files: list[
     return f"会话 {conversation_id[:8]}"
 
 
+def delete_conversation(conversation_id: str) -> dict[str, Any]:
+    """删除会话目录与 DB 行（消息级联）；不删独立 run 产物目录。"""
+    import shutil
+
+    cid = (conversation_id or "").strip()
+    if not cid or "/" in cid or ".." in cid:
+        raise ValueError("无效会话 id")
+
+    from .db.safe import db_write
+
+    def _db(session):  # noqa: ANN001
+        from .db.models import Conversation
+
+        row = session.get(Conversation, cid)
+        if row is not None:
+            session.delete(row)
+
+    db_write(_db)
+
+    cdir = paths.INTERNAL / "conversations" / cid
+    removed_dir = False
+    if cdir.is_dir():
+        shutil.rmtree(cdir, ignore_errors=True)
+        removed_dir = not cdir.exists()
+    return {"conversation_id": cid, "removed": True, "removed_dir": removed_dir}
+
+
 def list_conversations_tree(*, limit: int = 40) -> list[dict[str, Any]]:
     """按会话维度组织报告文件与关联 run 产物，供右侧文件树。"""
     from .run_store import list_run_files, list_runs

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Editor from "@monaco-editor/react";
 import { FileCode2, FileJson, FileText, PanelRightClose, X } from "lucide-react";
 import { api, apiText, apiUrl } from "@/api/client";
+import { LoadingState } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -9,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/spinner";
 import { FileTree, type TreeOpenTarget } from "./FileTree";
 import { MarkdownViewer } from "./MarkdownViewer";
 import type { ConversationNode, OpenTab } from "./types";
@@ -99,6 +101,7 @@ export function FilesIde({
 }: Props) {
   const [conversations, setConversations] = useState<ConversationNode[]>([]);
   const [error, setError] = useState("");
+  const [treeLoading, setTreeLoading] = useState(true);
   const [selectedId, setSelectedId] = useState("");
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("files");
@@ -165,6 +168,7 @@ export function FilesIde({
 
   const refresh = useCallback(async () => {
     const req = ++treeReq.current;
+    setTreeLoading(true);
     try {
       setError("");
       const data = await api<{ conversations: ConversationNode[] }>(
@@ -175,6 +179,8 @@ export function FilesIde({
     } catch (e) {
       if (req !== treeReq.current) return;
       setError(e instanceof Error ? e.message : "加载失败");
+    } finally {
+      if (req === treeReq.current) setTreeLoading(false);
     }
   }, []);
 
@@ -425,12 +431,20 @@ export function FilesIde({
             <span>
               本对话文件 · <strong>{fileCount}</strong>
             </span>
+            {treeLoading ? <Spinner size={14} label="加载中" /> : null}
             <button type="button" className="ghost" onClick={() => void refresh()}>
-              刷新
+              {error ? "重试" : "刷新"}
             </button>
           </div>
-          {error ? <div className="empty">{error}</div> : null}
-          {!focus || fileCount === 0 ? (
+          {treeLoading || error ? (
+            <LoadingState
+              compact
+              loading={treeLoading}
+              error={error}
+              loadingLabel="加载会话文件…"
+              onRetry={() => void refresh()}
+            />
+          ) : !focus || fileCount === 0 ? (
             <div className="empty">本会话生成的报告与 run 产物会出现在这里。</div>
           ) : (
             <div className="tree-host">

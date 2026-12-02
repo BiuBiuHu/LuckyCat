@@ -1094,6 +1094,16 @@ def api_set_conversation_project(
         raise HTTPException(400, str(e)) from e
 
 
+@app.delete("/api/conversations/{conversation_id}")
+def api_delete_conversation(conversation_id: str) -> dict[str, Any]:
+    from luckycat.chat_runner import delete_conversation
+
+    try:
+        return delete_conversation(conversation_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 @app.get("/api/conversations/{conversation_id}/messages")
 def api_conversation_messages(conversation_id: str, limit: int = 200) -> dict[str, Any]:
     from luckycat.run_store import list_messages

@@ -11,6 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "@/api/client";
+import { LoadingState } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,6 +28,10 @@ type Props = {
   onSelect: (id: string) => void;
   onNew: () => void;
   onChanged?: () => void;
+  onDeleted?: (cid: string) => void;
+  loading?: boolean;
+  error?: string;
+  onRetry?: () => void;
 };
 
 const COLLAPSE_KEY = "luckycat.chat-project-collapsed";
@@ -59,19 +64,27 @@ export function SessionList({
   onSelect,
   onNew,
   onChanged,
+  onDeleted,
+  loading = false,
+  error = "",
+  onRetry,
 }: Props) {
   const [projects, setProjects] = useState<ChatProject[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(true);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refreshProjects = useCallback(async () => {
+    setProjectsLoading(true);
     try {
       const data = await api<{ projects: ChatProject[] }>("/api/chat-projects");
       setProjects(data.projects || []);
     } catch {
-      /* keep */
+      /* keep list; sessions may still show */
+    } finally {
+      setProjectsLoading(false);
     }
   }, []);
 
@@ -180,6 +193,25 @@ export function SessionList({
     }
   };
 
+  const deleteConversation = async (c: ConversationNode) => {
+    const title = c.title || shortId(c.conversation_id);
+    const ok = window.confirm(`确认删除会话「${title}」？消息与本会话文件将删除，不可恢复。`);
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await api(`/api/conversations/${encodeURIComponent(c.conversation_id)}`, {
+        method: "DELETE",
+      });
+      setMenuFor(null);
+      onDeleted?.(c.conversation_id);
+      onChanged?.();
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "删除失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onDropTo = async (projectId: string | null, e: DragEvent) => {
     e.preventDefault();
     setDropTarget(null);
@@ -248,6 +280,14 @@ export function SessionList({
                   移到「{p.name}」
                 </button>
               ))}
+              <button
+                type="button"
+                className="session-menu-danger"
+                disabled={busy}
+                onClick={() => void deleteConversation(c)}
+              >
+                删除
+              </button>
             </div>
           ) : null}
         </div>
@@ -276,7 +316,13 @@ export function SessionList({
         </div>
       </div>
       <div className="session-list" onClick={() => setMenuFor(null)}>
-        {!conversations.length && !projects.length ? (
+        {(loading || projectsLoading) && !conversations.length && !projects.length ? (
+          <LoadingState compact loading loadingLabel="加载会话…" onRetry={onRetry} />
+        ) : null}
+        {error && !conversations.length ? (
+          <LoadingState compact error={error} onRetry={onRetry || (() => void refreshProjects())} />
+        ) : null}
+        {!loading && !projectsLoading && !error && !conversations.length && !projects.length ? (
           <div className="empty">暂无会话，发送一条消息开始。也可先建项目分组。</div>
         ) : null}
 
