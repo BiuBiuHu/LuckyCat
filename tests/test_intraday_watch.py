@@ -662,7 +662,11 @@ class TestGateAndStatus(PipelineCase):
         self.assertFalse(st["loop_alive"])
         self.llm_ready = True
         self.run_tick(at(10, 0), {self.A: quote(9.1, 9.3), self.B: quote(20.0, 20.0)})
-        st = iw.status(now=at(10, 1))
+        with patch(
+            "luckycat.follow_symbols.analysis_universe_codes",
+            return_value=[self.A, self.B],
+        ):
+            st = iw.status(now=at(10, 1))
         self.assertEqual(st["last_run_at"], "2026-12-02T10:00:00+0800")
         self.assertTrue(st["last_run_ok"])
         self.assertEqual(st["next_run_at"], "2026-12-02T10:05:00+0800")
@@ -671,6 +675,7 @@ class TestGateAndStatus(PipelineCase):
         self.assertEqual(st["llm_daily_max"], 10)
         self.assertTrue(st["in_session"])
         self.assertEqual(st["interval_sec"], 300)
+        self.assertTrue(st["recent_alerts"])
         self.assertEqual(st["recent_alerts"][-1]["action"], "减仓")
         self.assertEqual(st["disclaimer"], DISCLAIMER)
         json.dumps(st)

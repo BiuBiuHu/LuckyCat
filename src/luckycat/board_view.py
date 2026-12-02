@@ -189,6 +189,171 @@ def action_board_snapshot(as_of: str | None = None) -> dict[str, Any]:
     )
 
 
+def _row_index(board: dict[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+    idx: dict[str, tuple[str, dict[str, Any]]] = {}
+    for bucket in ("sell", "add", "hold"):
+        for row in board.get(bucket) or []:
+            if isinstance(row, dict) and row.get("code"):
+                idx[str(row["code"])] = (bucket, row)
+    return idx
+
+
+def _move_row(board: dict[str, Any], code: str, from_bucket: str, to_bucket: str, row: dict[str, Any]) -> None:
+    src = [r for r in (board.get(from_bucket) or []) if str(r.get("code")) != code]
+    board[from_bucket] = src
+    dst = list(board.get(to_bucket) or [])
+    dst = [r for r in dst if str(r.get("code")) != code]
+    dst.insert(0, row)
+    board[to_bucket] = dst
+
+
+def apply_intraday_overlay(
+    board: dict[str, Any],
+    *,
+    as_of: str | None = None,
+) -> dict[str, Any]:
+    """把今日盘中卖/买升级合并进日更板骨架（不改 signals 存档）。"""
+    from .alerts import load_intraday_alerts
+    from .notify import ACTION_RANK, SELL_ACTIONS
+    from .sizing import coerce_sizing
+
+    day = as_of or _today()
+    alerts = load_intraday_alerts(day)
+    actionable = [
+        a
+        for a in alerts
+        if isinstance(a, dict)
+        and a.get("kind") in ("sell", "buy", "add")
+        and a.get("action") in ("卖出", "减仓", "加仓", "买入")
+        and a.get("code")
+    ]
+    # 同码取最新
+    latest: dict[str, dict[str, Any]] = {}
+    for a in actionable:
+        code = str(a["code"])
+        prev = latest.get(code)
+        if not prev or str(a.get("at") or "") >= str(prev.get("at") or ""):
+            latest[code] = a
+
+    upgraded = 0
+    inserted = 0
+    idx = _row_index(board)
+    held_actions_sell = SELL_ACTIONS
+
+    for code, alert in latest.items():
+        action = str(alert.get("action"))
+        overlay_fields = {
+            "overlay": True,
+            "source": "intraday_llm"
+            if alert.get("judged_by") == "llm"
+            else "intraday_rule",
+            "trigger_price": alert.get("trigger_price") or alert.get("last"),
+            "trigger_rule": alert.get("trigger_rule")
+            or ((alert.get("rules") or [None])[0]),
+            "judged_by": alert.get("judged_by"),
+            "judge_note": alert.get("judge_note"),
+            "model_unchecked": alert.get("model_unchecked"),
+            "push_eligible": alert.get("push_eligible"),
+            "push": alert.get("push"),
+            "invalidation": alert.get("invalidation"),
+            "badge": alert.get("badge"),
+            "sizing": coerce_sizing(alert.get("sizing")),
+        }
+        if code in idx:
+            bucket, row = idx[code]
+            row = dict(row)
+            old_action = row.get("action")
+            # 分侧比较：卖侧与买侧不交叉降级
+            if action in held_actions_sell:
+                if old_action in held_actions_sell:
+                    if ACTION_RANK.get(action, 0) >= ACTION_RANK.get(str(old_action), 0):
+                        row["action"] = action
+                else:
+                    row["action"] = action
+                target = "sell"
+            else:
+                if old_action in ("加仓", "买入"):
+                    if ACTION_RANK.get(action, 0) >= ACTION_RANK.get(str(old_action), 0):
+                        row["action"] = action
+                elif old_action not in held_actions_sell:
+                    row["action"] = action
+                target = "add"
+            if alert.get("reason"):
+                row["reason"] = alert.get("reason")
+            if alert.get("last") is not None:
+                row["last"] = alert.get("last")
+                row["chg"] = alert.get("chg")
+                row["chg_pct"] = alert.get("chg_pct")
+            row.update(overlay_fields)
+            if not row.get("badge") and action == "买入":
+                row["badge"] = "可开仓"
+            _move_row(board, code, bucket, target, row)
+            upgraded += 1
+            idx[code] = (target, row)
+        else:
+            # 关注可开仓：插入买栏
+            if action not in ("买入", "加仓"):
+                continue
+            row = {
+                "code": code,
+                "name": alert.get("name") or code,
+                "action": action,
+                "confidence": alert.get("confidence") or "中",
+                "pnl_pct": None,
+                "reason": alert.get("reason") or alert.get("text"),
+                "trigger": "；".join(alert.get("triggers") or [])[:80],
+                "liquidity_gate": alert.get("liquidity_gate") or board.get("liquidity_gate"),
+                "last": alert.get("last"),
+                "chg": alert.get("chg"),
+                "chg_pct": alert.get("chg_pct"),
+                "in_portfolio": bool(alert.get("in_portfolio")),
+                "followed": True,
+                **overlay_fields,
+            }
+            if action == "买入":
+                row["badge"] = row.get("badge") or "可开仓"
+            board.setdefault("add", []).insert(0, row)
+            inserted += 1
+            idx[code] = ("add", row)
+
+    # 规范化 sizing 对象（日更字符串兼容）
+    for bucket in ("sell", "add", "hold"):
+        for row in board.get(bucket) or []:
+            if isinstance(row, dict) and "sizing" in row:
+                row["sizing"] = coerce_sizing(row.get("sizing"))
+            elif isinstance(row, dict):
+                # 从日更卡未带 sizing 时保持缺省
+                pass
+
+    board["counts"] = {
+        "sell": len(board.get("sell") or []),
+        "add": len(board.get("add") or []),
+        "hold": len(board.get("hold") or []),
+        "signals": board.get("counts", {}).get("signals")
+        or (
+            len(board.get("sell") or [])
+            + len(board.get("add") or [])
+            + len(board.get("hold") or [])
+        ),
+    }
+    board["overlay_meta"] = {
+        "applied": True,
+        "alert_date": day,
+        "upgraded": upgraded,
+        "inserted": inserted,
+    }
+    try:
+        from .portfolio_view import snapshot as portfolio_snapshot
+
+        snap = portfolio_snapshot()
+        board["totals"] = snap.get("totals")
+        board["cash_cny"] = snap.get("cash_cny")
+        board["cash_filled"] = snap.get("cash_filled")
+    except Exception:  # noqa: BLE001
+        pass
+    return board
+
+
 def attach_realtime_quotes(
     board: dict[str, Any],
     *,

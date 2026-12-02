@@ -351,12 +351,14 @@ def api_dashboard() -> dict[str, Any]:
 
 
 @app.get("/api/board")
-def api_board(quotes: bool = True) -> dict[str, Any]:
-    """日更买卖板。默认附带 realtime 现价/涨跌（与关注页同源）；局部行情失败不致整板 500。"""
+def api_board(quotes: bool = True, overlay: bool = True) -> dict[str, Any]:
+    """日更买卖板。默认附带 realtime 现价/涨跌，并合并今日盘中 overlay。"""
     try:
-        from luckycat.board_view import attach_realtime_quotes
+        from luckycat.board_view import apply_intraday_overlay, attach_realtime_quotes
 
         board = action_board_snapshot()
+        if overlay:
+            apply_intraday_overlay(board)
         if quotes:
             attach_realtime_quotes(board)
         return board
@@ -471,12 +473,85 @@ def api_watch_status(history: bool = False) -> dict[str, Any]:
     默认 recent_alerts = 今日 ∩ 当前分析宇宙（无 code 的系统提醒保留）；
     `history=1` 时不过滤宇宙（仍限今日文件）。
     """
+    from luckycat.intraday_buy import buy_config_knobs
     from luckycat.intraday_watch import status
 
     try:
-        return status(history=history)
+        out = status(history=history)
+        knobs = buy_config_knobs()
+        thr = dict(out.get("thresholds") or {})
+        thr["no_chase_pct"] = knobs["no_chase_pct"]
+        thr["no_chase_pct_20cm"] = knobs["no_chase_pct_20cm"]
+        out["thresholds"] = thr
+        out["llm_buy_enabled"] = knobs["llm_buy_enabled"]
+        out["operator"] = {"can_run": True, "can_force": True}
+        return out
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
+
+
+class WatchRunBody(BaseModel):
+    force: bool = False
+    notify: bool = True
+    use_llm: bool = True
+
+
+_WATCH_RUN_GATE = threading.Lock()
+_WATCH_RUN_LAST = 0.0
+_WATCH_RUN_BUSY = False
+
+
+@app.post("/api/watch/run")
+def api_watch_run(body: WatchRunBody) -> dict[str, Any]:
+    """立即跑一轮盘中盯盘。已登录即操作员；盘外可 force。"""
+    import time
+
+    from luckycat.intraday_watch import run_once
+
+    global _WATCH_RUN_LAST, _WATCH_RUN_BUSY
+    now = time.time()
+    with _WATCH_RUN_GATE:
+        if _WATCH_RUN_BUSY:
+            raise HTTPException(409, "已有一轮盯盘在跑")
+        if now - _WATCH_RUN_LAST < 60:
+            raise HTTPException(429, "距上次跑一轮不足 60 秒")
+        _WATCH_RUN_BUSY = True
+        _WATCH_RUN_LAST = now
+    try:
+        result = run_once(
+            force=bool(body.force),
+            notify=bool(body.notify),
+            use_llm=bool(body.use_llm),
+        )
+        if result.get("skipped"):
+            return {
+                "ok": True,
+                "skipped": True,
+                "reason": result.get("reason") or "skipped",
+                "ran_at": result.get("at"),
+                "summary": None,
+            }
+        return {
+            "ok": bool(result.get("ok", True)),
+            "skipped": False,
+            "reason": None,
+            "ran_at": result.get("at"),
+            "summary": {
+                "triggers": result.get("new_triggers"),
+                "alerts": len(result.get("alerts") or []),
+                "pushes_sent": sum(
+                    1 for p in (result.get("pushes") or []) if p.get("ok")
+                ),
+                "llm_calls": result.get("llm_calls"),
+                "llm_buy_calls": result.get("llm_buy_calls"),
+                "errors": result.get("errors") or [],
+            },
+        }
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+    finally:
+        with _WATCH_RUN_GATE:
+            _WATCH_RUN_BUSY = False
 
 
 @app.get("/api/ledger")
