@@ -13,6 +13,8 @@ from . import paths
 TZ = ZoneInfo("Asia/Shanghai")
 STORE = paths.INTERNAL / "follow_symbols.json"
 _CODE_RE = re.compile(r"^\d{6}(\.(SH|SZ|BJ))?$", re.I)
+SOURCE_MANUAL = "manual"
+SOURCE_HOLDINGS = "holdings"
 
 
 def _ts() -> str:
@@ -47,6 +49,33 @@ def infer_kind(code: str) -> str:
     return "stock"
 
 
+def _norm_source(raw: Any) -> str:
+    s = str(raw or SOURCE_MANUAL).strip().lower()
+    return SOURCE_HOLDINGS if s == SOURCE_HOLDINGS else SOURCE_MANUAL
+
+
+def _row_dict(
+    *,
+    code: str,
+    name: str,
+    kind: str,
+    note: str | None,
+    source: str,
+    created_at: str | None = None,
+    updated_at: str | None = None,
+) -> dict[str, Any]:
+    now = _ts()
+    return {
+        "code": code,
+        "name": name,
+        "kind": kind,
+        "note": note,
+        "source": _norm_source(source),
+        "created_at": created_at or now,
+        "updated_at": updated_at or now,
+    }
+
+
 def _read_file() -> list[dict[str, Any]]:
     if not STORE.exists():
         return []
@@ -56,7 +85,17 @@ def _read_file() -> list[dict[str, Any]]:
         out = []
         for r in rows or []:
             if isinstance(r, dict) and r.get("code"):
-                out.append(r)
+                out.append(
+                    _row_dict(
+                        code=str(r["code"]),
+                        name=str(r.get("name") or r["code"])[:80],
+                        kind=str(r.get("kind") or infer_kind(str(r["code"]))),
+                        note=(str(r["note"]).strip() if r.get("note") else None),
+                        source=_norm_source(r.get("source")),
+                        created_at=r.get("created_at"),
+                        updated_at=r.get("updated_at"),
+                    )
+                )
         return out
     except Exception:  # noqa: BLE001
         return []
@@ -83,14 +122,15 @@ def list_follow_symbols() -> list[dict[str, Any]]:
             select(FollowSymbol).order_by(FollowSymbol.updated_at.desc())
         ).all()
         return [
-            {
-                "code": r.code,
-                "name": r.name,
-                "kind": r.kind,
-                "note": r.note,
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-                "updated_at": r.updated_at.isoformat() if r.updated_at else None,
-            }
+            _row_dict(
+                code=r.code,
+                name=r.name,
+                kind=r.kind,
+                note=r.note,
+                source=getattr(r, "source", None) or SOURCE_MANUAL,
+                created_at=r.created_at.isoformat() if r.created_at else None,
+                updated_at=r.updated_at.isoformat() if r.updated_at else None,
+            )
             for r in rows
         ]
 
@@ -107,23 +147,25 @@ def list_follow_symbols() -> list[dict[str, Any]]:
 
 
 def add_follow_symbol(
-    code: str, *, name: str | None = None, kind: str | None = None, note: str | None = None
+    code: str,
+    *,
+    name: str | None = None,
+    kind: str | None = None,
+    note: str | None = None,
+    source: str = SOURCE_MANUAL,
 ) -> dict[str, Any]:
+    """手动添加关注。已存在则更新字段，并把来源标为 manual（不丢用户手动关注）。"""
     code = normalize_code(code)
     kind = (kind or infer_kind(code)).strip().lower()
     if kind not in ("stock", "etf", "fund"):
         kind = infer_kind(code)
     name = (name or "").strip() or code
     note = (note or "").strip() or None
+    source = SOURCE_MANUAL  # 用户主动添加一律视为手动
     now = _ts()
-    row = {
-        "code": code,
-        "name": name[:80],
-        "kind": kind,
-        "note": note,
-        "created_at": now,
-        "updated_at": now,
-    }
+    row = _row_dict(
+        code=code, name=name[:80], kind=kind, note=note, source=source, updated_at=now
+    )
 
     from .db.safe import db_write
 
@@ -133,19 +175,118 @@ def add_follow_symbol(
         existing = session.get(FollowSymbol, code)
         if existing is None:
             session.add(
-                FollowSymbol(code=code, name=row["name"], kind=kind, note=note)
+                FollowSymbol(
+                    code=code,
+                    name=row["name"],
+                    kind=kind,
+                    note=note,
+                    source=SOURCE_MANUAL,
+                )
             )
         else:
             existing.name = row["name"]
             existing.kind = kind
             existing.note = note
+            # 手动添加覆盖「来自持仓」标记，但不反向覆盖为 holdings
+            existing.source = SOURCE_MANUAL
 
     db_write(_write)
 
-    rows = [r for r in _read_file() if str(r.get("code")) != code]
+    file_rows = _read_file()
+    prev = next((r for r in file_rows if str(r.get("code")) == code), None)
+    if prev and prev.get("created_at"):
+        row["created_at"] = prev["created_at"]
+    rows = [r for r in file_rows if str(r.get("code")) != code]
     rows.insert(0, row)
     _write_file(rows)
     return row
+
+
+def _insert_holdings_follow(
+    code: str, *, name: str | None = None, kind: str | None = None
+) -> bool:
+    """仅当代码不存在时插入 source=holdings。已有（含手动）一律跳过。"""
+    try:
+        code = normalize_code(code)
+    except ValueError:
+        return False
+    kind = (kind or infer_kind(code)).strip().lower()
+    if kind not in ("stock", "etf", "fund"):
+        kind = infer_kind(code)
+    name = (name or "").strip() or code
+    now = _ts()
+    row = _row_dict(
+        code=code,
+        name=name[:80],
+        kind=kind,
+        note=None,
+        source=SOURCE_HOLDINGS,
+        created_at=now,
+        updated_at=now,
+    )
+
+    inserted_db = False
+    from .db.safe import db_write
+
+    def _write(session):  # noqa: ANN001
+        nonlocal inserted_db
+        from .db.models import FollowSymbol
+
+        existing = session.get(FollowSymbol, code)
+        if existing is not None:
+            return
+        session.add(
+            FollowSymbol(
+                code=code,
+                name=row["name"],
+                kind=kind,
+                note=None,
+                source=SOURCE_HOLDINGS,
+            )
+        )
+        inserted_db = True
+
+    db_write(_write)
+
+    file_rows = _read_file()
+    if any(str(r.get("code")) == code for r in file_rows):
+        return inserted_db
+    file_rows.insert(0, row)
+    _write_file(file_rows)
+    return True
+
+
+def sync_follow_from_portfolio(portfolio: dict[str, Any] | None = None) -> dict[str, Any]:
+    """启动/读持仓时：把 portfolio 标的同步进 follow；已有则跳过，不覆盖手动关注。"""
+    if portfolio is None:
+        try:
+            from .portfolio_view import load_portfolio
+
+            portfolio = load_portfolio()
+        except Exception:  # noqa: BLE001
+            portfolio = {}
+    existing = {str(r.get("code")) for r in list_follow_symbols()}
+    added: list[str] = []
+    skipped: list[str] = []
+    for pos in (portfolio or {}).get("positions") or []:
+        raw = str((pos or {}).get("code") or "").strip()
+        if not raw:
+            continue
+        name = (pos or {}).get("name")
+        try:
+            code = normalize_code(raw)
+        except ValueError:
+            continue
+        if code in existing:
+            skipped.append(code)
+            continue
+        if _insert_holdings_follow(code, name=str(name) if name else None):
+            added.append(code)
+            existing.add(code)
+        else:
+            skipped.append(code)
+            existing.add(code)
+    return {"added": added, "skipped": skipped, "added_count": len(added)}
 
 
 def remove_follow_symbol(code: str) -> dict[str, Any]:

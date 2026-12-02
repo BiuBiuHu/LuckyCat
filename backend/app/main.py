@@ -135,6 +135,12 @@ def _run_in_thread(fn, *args, **kwargs):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        from luckycat.follow_symbols import sync_follow_from_portfolio
+
+        sync_follow_from_portfolio()
+    except Exception:  # noqa: BLE001
+        pass
     yield
 
 
@@ -297,6 +303,9 @@ def api_status() -> dict[str, Any]:
 @app.get("/api/holdings")
 def api_holdings() -> dict[str, Any]:
     try:
+        from luckycat.follow_symbols import sync_follow_from_portfolio
+
+        sync_follow_from_portfolio()
         return snapshot()
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
@@ -306,6 +315,9 @@ def api_holdings() -> dict[str, Any]:
 def api_dashboard() -> dict[str, Any]:
     """P1 持仓大盘：持仓 + 行内信号 + 为什么字段。"""
     try:
+        from luckycat.follow_symbols import sync_follow_from_portfolio
+
+        sync_follow_from_portfolio()
         return holdings_dashboard_snapshot()
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
@@ -336,11 +348,17 @@ class FollowAddBody(BaseModel):
 
 @app.get("/api/follow")
 def api_list_follow() -> dict[str, Any]:
-    from luckycat.follow_symbols import analysis_universe_codes, list_follow_symbols
+    from luckycat.follow_symbols import (
+        analysis_universe_codes,
+        list_follow_symbols,
+        sync_follow_from_portfolio,
+    )
 
+    sync = sync_follow_from_portfolio()
     return {
         "symbols": list_follow_symbols(),
         "universe": analysis_universe_codes(),
+        "sync": sync,
     }
 
 

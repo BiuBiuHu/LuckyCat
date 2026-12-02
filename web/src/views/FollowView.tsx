@@ -31,6 +31,7 @@ type FollowItem = {
   name?: string;
   kind?: string;
   note?: string | null;
+  source?: string | null;
   updated_at?: string | null;
 };
 
@@ -113,7 +114,7 @@ export function FollowView() {
         <div>
           <h1>关注列表</h1>
           <p className="hint">
-            添加股票 / 基金 / ETF 代码后，复盘与盯盘分析范围 = 持仓 ∪ 关注。
+            持仓标的会自动加入关注（已有则跳过）；也可手动添加。分析范围 = 持仓 ∪ 关注。
           </p>
         </div>
         <div className="head-meta">
@@ -169,6 +170,7 @@ export function FollowView() {
               <TableHead>代码</TableHead>
               <TableHead>名称</TableHead>
               <TableHead>类型</TableHead>
+              <TableHead>来源</TableHead>
               <TableHead>更新</TableHead>
               <TableHead className="w-12" />
             </TableRow>
@@ -176,8 +178,8 @@ export function FollowView() {
           <TableBody>
             {!items.length ? (
               <TableRow>
-                <TableCell colSpan={5}>
-                  暂无关注。添加后会出现在分析范围（与持仓合并）。
+                <TableCell colSpan={6}>
+                  暂无关注。持仓会自动同步；也可手动添加。
                 </TableCell>
               </TableRow>
             ) : (
@@ -190,6 +192,15 @@ export function FollowView() {
                     <div className="name">{it.name || it.code}</div>
                   </TableCell>
                   <TableCell>{it.kind || "stock"}</TableCell>
+                  <TableCell>
+                    {it.source === "holdings" ? (
+                      <span className="follow-tag" title="由持仓同步，未覆盖手动项">
+                        来自持仓
+                      </span>
+                    ) : (
+                      <span className="code">手动</span>
+                    )}
+                  </TableCell>
                   <TableCell className="code">
                     {String(it.updated_at || "").replace("T", " ").slice(0, 16)}
                   </TableCell>

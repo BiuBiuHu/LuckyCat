@@ -28,3 +28,31 @@ def test_analysis_universe_merges_follow(monkeypatch) -> None:  # noqa: ANN001
     }
     codes = analysis_universe_codes(portfolio)
     assert codes == ["002292.SZ", "600519.SH", "513310.SH"]
+
+
+def test_sync_follow_from_portfolio_skips_existing(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    from luckycat import follow_symbols as fs
+    from luckycat.db import safe as db_safe
+
+    store = tmp_path / "follow_symbols.json"
+    monkeypatch.setattr(fs, "STORE", store)
+    monkeypatch.setattr(db_safe, "db_write", lambda fn: False)
+    monkeypatch.setattr(db_safe, "db_read", lambda fn, default=None: default)
+
+    fs.add_follow_symbol("600519.SH", name="茅台手动")
+    assert fs.list_follow_symbols()[0]["source"] == "manual"
+
+    out = fs.sync_follow_from_portfolio(
+        {
+            "positions": [
+                {"code": "600519.SH", "name": "茅台"},
+                {"code": "300750.SZ", "name": "宁德时代"},
+            ]
+        }
+    )
+    assert "300750.SZ" in out["added"]
+    assert "600519.SH" in out["skipped"]
+    rows = {r["code"]: r for r in fs.list_follow_symbols()}
+    assert rows["600519.SH"]["source"] == "manual"
+    assert rows["600519.SH"]["name"] == "茅台手动"
+    assert rows["300750.SZ"]["source"] == "holdings"
