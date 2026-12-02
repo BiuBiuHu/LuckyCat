@@ -177,7 +177,7 @@ export function SettingsView() {
         <div className="settings-grid">
           <section className="settings-card">
             <h2>通知渠道</h2>
-            <p className="hint">飞书 Webhook / 微信推送在 ECS `.env` 配置；主界面不再展示「未配置」。</p>
+            <p className="hint">飞书 / 微信推送在服务器环境变量配置；此处只显示是否已接通。</p>
             <div className="settings-row">
               <div>
                 <div className="settings-label">飞书</div>
@@ -258,28 +258,23 @@ export function SettingsView() {
               <span className="code">环境变量 &gt; 本页覆盖 &gt; 默认</span>
               。不含 API Key / Webhook。
             </p>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-                gap: 10,
-                marginTop: 10,
-              }}
-            >
+            <div className="watch-settings-grid">
               {EDIT_ORDER.map((key) => {
                 const f = fields[key];
                 if (!f) return null;
                 const lockedByEnv = f.env != null;
                 return (
-                  <label key={key} className="settings-row" style={{ display: "block", padding: 8 }}>
+                  <label key={key} className="watch-setting-field">
                     <div className="settings-label">{f.label || key}</div>
-                    <div className="code" style={{ marginBottom: 4 }}>
-                      {f.env_name} · 生效 {String(f.effective)} · 来源 {f.source}
+                    <div className="watch-setting-meta">
+                      <span className="watch-setting-env">{f.env_name}</span>
+                      <span>
+                        生效 {String(f.effective)} · 来源 {f.source}
+                      </span>
                     </div>
                     {f.type === "bool" ? (
                       <select
-                        className="code"
-                        style={{ width: "100%" }}
+                        className="watch-setting-input"
                         disabled={lockedByEnv || saving}
                         value={draft[key] ?? "1"}
                         onChange={(e) =>
@@ -291,8 +286,7 @@ export function SettingsView() {
                       </select>
                     ) : (
                       <input
-                        className="code"
-                        style={{ width: "100%" }}
+                        className="watch-setting-input"
                         inputMode="decimal"
                         disabled={lockedByEnv || saving}
                         value={draft[key] ?? ""}
@@ -302,7 +296,7 @@ export function SettingsView() {
                       />
                     )}
                     {lockedByEnv ? (
-                      <div className="code">已被环境变量锁定，改 .env 后重启服务</div>
+                      <div className="watch-setting-lock">已被环境变量锁定，改服务器配置后重启服务</div>
                     ) : null}
                   </label>
                 );

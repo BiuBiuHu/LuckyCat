@@ -342,6 +342,61 @@
   font-family: var(--font-sans);
 }
 
+.watch-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.watch-setting-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+}
+
+.watch-setting-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--lc-muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.watch-setting-env {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.watch-setting-input {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg, #fff);
+  color: inherit;
+  font: inherit;
+}
+
+.watch-setting-input:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.watch-setting-lock {
+  font-size: 0.72rem;
+  color: var(--lc-muted);
+}
+
 .stage {
   display: flex;
   flex-direction: column;
