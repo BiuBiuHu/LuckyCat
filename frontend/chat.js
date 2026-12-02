@@ -351,8 +351,8 @@
     el.innerHTML = `
       <div class="meta-line">LuckyCat · 研究助手</div>
       <div class="bubble">
-        <div class="conclusion-slot"></div>
         <div class="exec-wrap"></div>
+        <div class="conclusion-slot"></div>
         <div class="body-text">正在执行…</div>
         <div class="report-slot"></div>
         <div class="disclaimer">研究信号 ≠ 投资建议；可能错误或过时；盈亏自负。</div>
@@ -363,6 +363,8 @@
     const panel = createProcessPanel(execWrap, {
       onCancel: opts.onCancel,
     });
+    // 默认折叠过程，跑起来再展开
+    panel.details.open = true;
     activePanel = panel;
     return {
       el,
@@ -371,7 +373,15 @@
       body: el.querySelector(".body-text"),
       conclusion: el.querySelector(".conclusion-slot"),
       reportSlot: el.querySelector(".report-slot"),
-      stopTimer: (s) => panel.stopTimer(s),
+      stopTimer: (s) => {
+        panel.stopTimer(s);
+        // 结束后允许折叠查看正文
+        try {
+          panel.details.open = false;
+        } catch (_) {
+          /* ignore */
+        }
+      },
     };
   }
 
@@ -442,160 +452,173 @@
     return row;
   }
 
+  function renderSessionList(nodes) {
+    const pane = document.getElementById("sessionList");
+    if (!pane) return;
+    const list = nodes || [];
+    if (!list.length) {
+      pane.innerHTML = `<div class="empty">暂无会话，发送一条消息开始。</div>`;
+      return;
+    }
+    pane.innerHTML = "";
+    list.forEach((conv) => {
+      const cid = conv.conversation_id;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "session-item" + (cid === conversationId ? " active" : "");
+      const nFiles = (conv.files || []).length + (conv.runs || []).reduce((n, r) => n + ((r.files || []).length), 0);
+      btn.innerHTML = `<div class="t">${esc(conv.title || shortId(cid))}</div>
+        <div class="m">${esc(shortId(cid))} · ${esc(String(nFiles))} 文件 · ${esc(
+        String(conv.updated_at || "").replace("T", " ").slice(0, 16)
+      )}</div>`;
+      btn.onclick = () => selectConversation(cid, { restore: true });
+      pane.appendChild(btn);
+    });
+  }
+
+  async function selectConversation(cid, opts = {}) {
+    if (!cid) return;
+    conversationId = cid;
+    localStorage.setItem("luckycat.conversation_id", conversationId);
+    expandedKeys.add(`c:${cid}`);
+    expandedKeys.add(`runs:${cid}`);
+    renderSessionList(fileTree);
+    renderFileTree(fileTree);
+    if (opts.restore) {
+      thread.innerHTML = "";
+      await restoreConversation();
+    }
+  }
+
   function renderFileTree(nodes) {
     const list = nodes || [];
     fileTree = list;
     ensureExpandedDefaults(list);
-    fileCount.textContent = String(countTreeFiles(list));
-    if (!list.length) {
-      fileList.innerHTML = `<div class="empty">跑完一轮后，按会话组织的报告与 run 产物会出现在这里。</div>`;
+    renderSessionList(list);
+    const current =
+      list.find((c) => c.conversation_id === conversationId) ||
+      (list.length ? list[0] : null);
+    if (current && !conversationId) {
+      conversationId = current.conversation_id;
+      localStorage.setItem("luckycat.conversation_id", conversationId);
+    }
+    const focus = current || { files: [], runs: [], conversation_id: conversationId || "" };
+    const cid = focus.conversation_id || "";
+    const n =
+      (focus.files || []).length +
+      (focus.runs || []).reduce((acc, r) => acc + ((r.files || []).length), 0);
+    fileCount.textContent = String(n);
+    if (!cid || (!n && !(focus.files || []).length && !(focus.runs || []).length)) {
+      fileList.innerHTML = `<div class="empty">本会话生成的报告与 run 产物会出现在这里。</div>`;
       return;
     }
     fileList.innerHTML = "";
-    list.forEach((conv) => {
-      const cid = conv.conversation_id;
-      const cKey = `c:${cid}`;
-      const open = expandedKeys.has(cKey);
-      const wrap = document.createElement("div");
-      wrap.className = "tree-node";
-      wrap.appendChild(
+    const wrap = document.createElement("div");
+    wrap.className = "tree-node";
+    const kids = document.createElement("div");
+    kids.className = "tree-children";
+
+    (focus.files || []).forEach((f) => {
+      const fKey = `cf:${cid}:${f.name}`;
+      kids.appendChild(
         makeTreeRow({
-          key: cKey,
+          key: fKey,
           depth: 0,
-          twist: open ? "▾" : "▸",
-          icon: "◆",
-          label: conv.title || shortId(cid),
-          meta: shortId(cid),
-          active: selectedKey === cKey,
-          current: cid === conversationId,
-          onToggle: () => {
-            if (expandedKeys.has(cKey)) expandedKeys.delete(cKey);
-            else expandedKeys.add(cKey);
-            renderFileTree(fileTree);
-          },
+          twist: "",
+          icon: f.kind === "md" ? "#" : f.kind === "image" ? "图" : "{}",
+          label: f.title || f.name,
+          meta: f.mtime || f.kind || "",
+          active: selectedKey === fKey,
           onSelect: () => {
-            selectedKey = cKey;
-            if (!expandedKeys.has(cKey)) expandedKeys.add(cKey);
-            if (cid !== conversationId) {
-              conversationId = cid;
-              localStorage.setItem("luckycat.conversation_id", conversationId);
-              restoreConversation();
-            }
+            selectedKey = fKey;
+            openConversationFile(cid, f.name, f.title || f.name, f.kind);
             renderFileTree(fileTree);
           },
         })
       );
-      const kids = document.createElement("div");
-      kids.className = "tree-children" + (open ? "" : " collapsed");
+    });
 
-      const reports = conv.files || [];
-      reports.forEach((f) => {
-        const fKey = `cf:${cid}:${f.name}`;
-        kids.appendChild(
+    const runs = focus.runs || [];
+    if (runs.length) {
+      const rKey = `runs:${cid}`;
+      const rOpen = expandedKeys.has(rKey);
+      kids.appendChild(
+        makeTreeRow({
+          key: rKey,
+          depth: 0,
+          twist: rOpen ? "▾" : "▸",
+          icon: "R",
+          label: `runs（${runs.length}）`,
+          meta: "",
+          active: selectedKey === rKey,
+          onToggle: () => {
+            if (expandedKeys.has(rKey)) expandedKeys.delete(rKey);
+            else expandedKeys.add(rKey);
+            renderFileTree(fileTree);
+          },
+        })
+      );
+      const runKids = document.createElement("div");
+      runKids.className = "tree-children" + (rOpen ? "" : " collapsed");
+      runs.forEach((run) => {
+        const rid = run.run_id;
+        const runKey = `run:${rid}`;
+        const runOpen = expandedKeys.has(runKey);
+        runKids.appendChild(
           makeTreeRow({
-            key: fKey,
+            key: runKey,
             depth: 1,
-            twist: "",
-            icon: f.kind === "md" ? "#" : f.kind === "image" ? "图" : "{}",
-            label: f.title || f.name,
-            meta: f.mtime || f.kind || "",
-            active: selectedKey === fKey,
-            onSelect: () => {
-              selectedKey = fKey;
-              openConversationFile(cid, f.name, f.title || f.name, f.kind);
-              renderFileTree(fileTree);
-            },
-          })
-        );
-      });
-
-      const runs = conv.runs || [];
-      if (runs.length) {
-        const rKey = `runs:${cid}`;
-        const rOpen = expandedKeys.has(rKey);
-        kids.appendChild(
-          makeTreeRow({
-            key: rKey,
-            depth: 1,
-            twist: rOpen ? "▾" : "▸",
-            icon: "R",
-            label: `runs（${runs.length}）`,
-            meta: "",
-            active: selectedKey === rKey,
+            twist: (run.files || []).length ? (runOpen ? "▾" : "▸") : "",
+            icon: ">",
+            label: shortId(rid),
+            meta: statusLabel(run.status),
+            active: selectedKey === runKey,
             onToggle: () => {
-              if (expandedKeys.has(rKey)) expandedKeys.delete(rKey);
-              else expandedKeys.add(rKey);
+              if (expandedKeys.has(runKey)) expandedKeys.delete(runKey);
+              else expandedKeys.add(runKey);
+              renderFileTree(fileTree);
+            },
+            onSelect: () => {
+              selectedKey = runKey;
+              if ((run.files || []).length && !expandedKeys.has(runKey)) {
+                expandedKeys.add(runKey);
+              }
+              openRunSummary(rid, run);
               renderFileTree(fileTree);
             },
           })
         );
-        const runKids = document.createElement("div");
-        runKids.className = "tree-children" + (rOpen ? "" : " collapsed");
-        runs.forEach((run) => {
-          const rid = run.run_id;
-          const runKey = `run:${rid}`;
-          const runOpen = expandedKeys.has(runKey);
-          runKids.appendChild(
+        const fileKids = document.createElement("div");
+        fileKids.className = "tree-children" + (runOpen ? "" : " collapsed");
+        (run.files || []).forEach((f) => {
+          const fKey = `rf:${rid}:${f.name}`;
+          fileKids.appendChild(
             makeTreeRow({
-              key: runKey,
+              key: fKey,
               depth: 2,
-              twist: (run.files || []).length ? (runOpen ? "▾" : "▸") : "",
-              icon: ">",
-              label: shortId(rid),
-              meta: statusLabel(run.status),
-              active: selectedKey === runKey,
-              onToggle: () => {
-                if (expandedKeys.has(runKey)) expandedKeys.delete(runKey);
-                else expandedKeys.add(runKey);
-                renderFileTree(fileTree);
-              },
+              twist: "",
+              icon: "·",
+              label: f.title || f.name,
+              meta: f.kind || "",
+              active: selectedKey === fKey,
               onSelect: () => {
-                selectedKey = runKey;
-                if ((run.files || []).length && !expandedKeys.has(runKey)) {
-                  expandedKeys.add(runKey);
-                }
-                openRunSummary(rid, run);
+                selectedKey = fKey;
+                openRunFile(rid, f.name, f.title || f.name);
                 renderFileTree(fileTree);
               },
             })
           );
-          const fileKids = document.createElement("div");
-          fileKids.className = "tree-children" + (runOpen ? "" : " collapsed");
-          (run.files || []).forEach((f) => {
-            const fKey = `rf:${rid}:${f.name}`;
-            fileKids.appendChild(
-              makeTreeRow({
-                key: fKey,
-                depth: 3,
-                twist: "",
-                icon: "·",
-                label: f.title || f.name,
-                meta: f.kind || "",
-                active: selectedKey === fKey,
-                onSelect: () => {
-                  selectedKey = fKey;
-                  openRunFile(rid, f.name, f.title || f.name);
-                  renderFileTree(fileTree);
-                },
-              })
-            );
-          });
-          runKids.appendChild(fileKids);
         });
-        kids.appendChild(runKids);
-      }
+        runKids.appendChild(fileKids);
+      });
+      kids.appendChild(runKids);
+    }
 
-      if (!reports.length && !runs.length) {
-        const empty = document.createElement("div");
-        empty.className = "empty";
-        empty.style.padding = "4px 8px";
-        empty.textContent = "暂无文件";
-        kids.appendChild(empty);
-      }
-
-      wrap.appendChild(kids);
-      fileList.appendChild(wrap);
-    });
+    if (!(focus.files || []).length && !runs.length) {
+      kids.innerHTML = `<div class="empty">暂无文件</div>`;
+    }
+    wrap.appendChild(kids);
+    fileList.appendChild(wrap);
   }
 
   function renderFiles(files) {
@@ -1003,7 +1026,9 @@
     conversationId = "";
     localStorage.removeItem("luckycat.conversation_id");
     selectedKey = "";
+    thread.innerHTML = "";
     preview.classList.add("hidden");
+    destroyMdReader();
     refreshFileTree();
   };
   const btnRefreshTree = document.getElementById("btnRefreshTree");
@@ -1314,9 +1339,12 @@
     document.getElementById("view-chat").classList.toggle("hidden", view !== "chat");
     document.getElementById("view-holdings").classList.toggle("hidden", view !== "holdings");
     document.getElementById("view-daily").classList.toggle("hidden", view !== "daily");
+    const shell = document.getElementById("shell");
+    if (shell) shell.classList.toggle("chat-mode", view === "chat");
     syncSidePanel(view);
     if (view === "holdings") loadHoldings();
     if (view === "daily") loadDaily();
+    if (view === "chat") refreshFileTree();
     try {
       const url = new URL(location.href);
       if (view === "holdings") url.searchParams.delete("view");

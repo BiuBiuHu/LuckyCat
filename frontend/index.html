@@ -7,14 +7,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,650&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./chat.css?v=20261202-daily-ui2" />
+  <link rel="stylesheet" href="./chat.css?v=20261202-harness" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/easymde@2.18.0/dist/easymde.min.css" />
   <script>
     window.__LUCKYCAT__ = window.__LUCKYCAT__ || { apiBase: "", wsUrl: "" };
   </script>
 </head>
 <body>
-  <div class="shell">
+  <div class="shell" id="shell">
     <aside class="rail" aria-label="导航">
       <div class="rail-brand">
         <div class="mark">LC</div>
@@ -72,41 +72,53 @@
       </div>
     </section>
 
-    <main class="stage hidden" id="view-chat">
-      <header class="stage-head">
-        <div>
-          <h1>对话 · 控制台</h1>
-          <p class="hint">复盘 / 深研过程在此追问；右侧查看报告与文件。研究信号 ≠ 投资建议。</p>
+    <main class="stage chat-harness hidden" id="view-chat">
+      <aside class="session-pane" aria-label="会话列表">
+        <div class="session-pane-head">
+          <strong>会话</strong>
+          <button type="button" class="ghost" id="btnClearConv" title="新开对话">新对话</button>
         </div>
-        <div class="head-meta">
-          <span class="dot live" id="statusDot"></span>
-          <span id="statusText">连接中…</span>
+        <div class="session-list" id="sessionList">
+          <div class="empty">暂无会话，发送一条消息开始。</div>
         </div>
-      </header>
+      </aside>
+      <div class="chat-pane">
+        <header class="stage-head chat-head">
+          <div>
+            <h1>主对话</h1>
+            <p class="hint">复盘 / 深研过程在此追问；右侧浏览本会话文件。</p>
+          </div>
+          <div class="head-meta">
+            <span class="dot live" id="statusDot"></span>
+            <span id="statusText">连接中…</span>
+          </div>
+        </header>
 
-      <div class="suggest" id="suggestBox">
-        结合当前持仓，可先问今日哪些该卖、哪些可加仓。
+        <div class="suggest" id="suggestBox">
+          结合当前持仓，可先问今日哪些该卖、哪些可加仓。
+        </div>
+
+        <div class="thread" id="thread" aria-live="polite"></div>
+
+        <form class="composer" id="composer">
+          <div class="chips" id="chips">
+            <button type="button" data-q="今天持仓哪些该卖、哪些可加仓？">今日复盘</button>
+            <button type="button" data-q="当前流动性门控是什么？MLF/OMO 怎么看？">流动性门控</button>
+            <button type="button" data-q="513310 该不该卖？">513310 深研</button>
+            <button type="button" id="btnDailyChip" data-daily="1">跑日更（台账+告警）</button>
+          </div>
+          <div class="attach-row" id="attachRow" hidden></div>
+          <div class="composer-capsule">
+            <label class="attach-btn" title="上传图片（DeepSeek 识别）">
+              <input type="file" id="imgInput" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden />
+              +
+            </label>
+            <textarea id="input" rows="1" placeholder="分配任务或提出任何问题…" autocomplete="off"></textarea>
+            <button class="send" id="btnSend" type="submit" aria-label="发送">↑</button>
+          </div>
+          <p class="composer-foot">研究信号由模型生成，不构成投资建议；请谨慎参考。</p>
+        </form>
       </div>
-
-      <div class="thread" id="thread" aria-live="polite"></div>
-
-      <form class="composer" id="composer">
-        <div class="chips" id="chips">
-          <button type="button" data-q="今天持仓哪些该卖、哪些可加仓？">今日复盘</button>
-          <button type="button" data-q="当前流动性门控是什么？MLF/OMO 怎么看？">流动性门控</button>
-          <button type="button" data-q="513310 该不该卖？">513310 深研</button>
-          <button type="button" id="btnDailyChip" data-daily="1">跑日更（台账+告警）</button>
-        </div>
-        <div class="attach-row" id="attachRow" hidden></div>
-        <div class="composer-row">
-          <label class="attach-btn" title="上传图片（DeepSeek 识别）">
-            <input type="file" id="imgInput" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden />
-            图片
-          </label>
-          <textarea id="input" rows="1" placeholder="分配任务或提出任何问题…（可附截图）" autocomplete="off"></textarea>
-          <button class="send" id="btnSend" type="submit">发送</button>
-        </div>
-      </form>
     </main>
 
     <section class="stage hidden" id="view-daily">
@@ -182,14 +194,13 @@
         <div class="empty">点持仓行的「为何」查看 FACT、推理与失效条件。</div>
       </div>
       <div class="files-head hidden" id="sideHeadFiles">
-        <h2>文件树 · <span id="fileCount">0</span></h2>
+        <h2>本对话文件 · <span id="fileCount">0</span></h2>
         <div class="files-head-actions">
           <button type="button" class="ghost" id="btnRefreshTree" title="刷新文件树">刷新</button>
-          <button type="button" class="ghost" id="btnClearConv" title="新开对话">新对话</button>
         </div>
       </div>
       <div class="file-list hidden" id="fileList">
-        <div class="empty">跑完一轮后，按会话组织的报告与 run 产物会出现在这里。</div>
+        <div class="empty">本会话生成的报告与 run 产物会出现在这里。</div>
       </div>
       <div class="preview hidden" id="preview">
         <div class="preview-head">
@@ -205,6 +216,6 @@
   </div>
   <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/easymde@2.18.0/dist/easymde.min.js"></script>
-  <script src="./chat.js?v=20261202-daily-ui2"></script>
+  <script src="./chat.js?v=20261202-harness"></script>
 </body>
 </html>
