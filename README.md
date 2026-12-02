@@ -65,8 +65,8 @@ PYTHONPATH=src python -m luckycat ui
 | **新 · 分离架构** | `:8080` | `frontend/` + `backend/` + Nginx；阿里云目标形态 |
 | **旧 · 一体式** | `:8765` | `luckycat ui`；Mac bootstrap / launchd 仍用此入口 |
 
-分析默认 **dry_run**；LLM / 央行真门控已可接通。  
-通知：微信卖出/减仓见 `WECHAT_PUSH_*`；飞书可选 `FEISHU_WEBHOOK`。未配置时跳过，`/api/status` 含 `wechat_configured`。  
+分析默认 **dry_run**；LLM 默认 **DeepSeek `deepseek-v4-pro`**（`DEEPSEEK_API_KEY` + `LLM_BASE_URL=https://api.deepseek.com`）。  
+通知：微信卖出/减仓见 `WECHAT_PUSH_*`；飞书可选 `FEISHU_WEBHOOK`。未配置时跳过，`/api/status` 含 `wechat_configured` / `llm_ready`。  
 产出补充：`internal/paper-ledger/`、`internal/alerts/`（相对昨日卖出/加仓变化）。  
 **阿里云上线**见 `deploy/aliyun/README.md`；公网域名经 Cloudflare Tunnel。
 

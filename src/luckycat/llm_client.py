@@ -1,4 +1,4 @@
-"""OpenAI-compatible LLM client（默认通义千问 Qwen-Flash / 百炼）。"""
+"""OpenAI-compatible LLM client（默认 DeepSeek 官方 API · deepseek-v4-pro）。"""
 
 from __future__ import annotations
 
@@ -11,9 +11,12 @@ import httpx
 
 from . import paths
 
-# 首期默认：阿里云百炼 OpenAI 兼容接口 + qwen-flash
-DEFAULT_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-DEFAULT_MODEL = "qwen-flash"
+# 官方文档（api-docs.deepseek.com，2026-12 查证）：
+# - 现行模型 id：deepseek-flash（V4.1-Flash）、deepseek-v4-pro（更高能力旗舰）
+# - deepseek-chat / deepseek-reasoner 已于 2026-07-24 退役
+# - 最强可用档：deepseek-v4-pro（默认识别/思考模式）
+DEFAULT_BASE = "https://api.deepseek.com"
+DEFAULT_MODEL = "deepseek-v4-pro"
 
 
 def _load_dotenv() -> None:
@@ -37,30 +40,63 @@ def _load_dotenv() -> None:
 _load_dotenv()
 
 
+def _base_url() -> str:
+    return (os.environ.get("LLM_BASE_URL") or DEFAULT_BASE).rstrip("/")
+
+
+def _is_deepseek(base: str | None = None) -> bool:
+    b = (base or _base_url()).lower()
+    return "deepseek" in b
+
+
+def _is_dashscope(base: str | None = None) -> bool:
+    b = (base or _base_url()).lower()
+    return "dashscope" in b
+
+
 def llm_config() -> dict[str, Any]:
-    # 用户 Cursor Secret 约定名：LLM_API_KEY_QWen（大小写变体一并兼容）
-    key = (
-        os.environ.get("LLM_API_KEY_QWen")
-        or os.environ.get("LLM_API_KEY_QWEN")
-        or os.environ.get("LLM_API_KEY_Qwen")
-        or os.environ.get("LLM_API_KEY")
-        or os.environ.get("DASHSCOPE_API_KEY")
-        or os.environ.get("DEEPSEEK_API_KEY")
-        or ""
-    ).strip()
+    """解析 Key / base / model。DeepSeek 站不回退到百炼 Key。"""
+    base = _base_url()
+    if _is_deepseek(base):
+        key = (
+            os.environ.get("DEEPSEEK_API_KEY")
+            or os.environ.get("LLM_API_KEY")
+            or ""
+        ).strip()
+        # 若 LLM_API_KEY 与百炼 Key 相同且未单独配 DEEPSEEK，仍可能误用；
+        # 有 DEEPSEEK_API_KEY 时优先；部署文档要求用户显式填 DeepSeek Key。
+        provider = "deepseek"
+    elif _is_dashscope(base):
+        key = (
+            os.environ.get("LLM_API_KEY_QWen")
+            or os.environ.get("LLM_API_KEY_QWEN")
+            or os.environ.get("LLM_API_KEY_Qwen")
+            or os.environ.get("DASHSCOPE_API_KEY")
+            or os.environ.get("LLM_API_KEY")
+            or ""
+        ).strip()
+        provider = "dashscope"
+    else:
+        key = (
+            os.environ.get("LLM_API_KEY")
+            or os.environ.get("DEEPSEEK_API_KEY")
+            or os.environ.get("DASHSCOPE_API_KEY")
+            or ""
+        ).strip()
+        provider = "openai-compatible"
+
+    model = (
+        os.environ.get("LLM_MODEL")
+        or os.environ.get("LLM_MODEL_STRONG")
+        or os.environ.get("LLM_MODEL_FAST")
+        or DEFAULT_MODEL
+    )
     return {
         "api_key": key,
-        "base_url": (os.environ.get("LLM_BASE_URL") or DEFAULT_BASE).rstrip("/"),
-        "model": (
-            os.environ.get("LLM_MODEL")
-            or os.environ.get("LLM_MODEL_FAST")
-            or os.environ.get("LLM_MODEL_STRONG")
-            or DEFAULT_MODEL
-        ),
+        "base_url": base,
+        "model": model,
         "ready": bool(key),
-        "provider": "dashscope"
-        if "dashscope" in (os.environ.get("LLM_BASE_URL") or DEFAULT_BASE)
-        else "openai-compatible",
+        "provider": provider,
     }
 
 
@@ -97,17 +133,29 @@ def _extract_json(text: str) -> dict[str, Any]:
     raise ValueError(f"LLM 未返回可用 JSON: {last_err}")
 
 
+def _message_text(message: dict[str, Any]) -> str:
+    """优先最终 content；若空则回退 reasoning_content（思考模式）。"""
+    content = (message.get("content") or "").strip()
+    if content:
+        return content
+    reasoning = (message.get("reasoning_content") or "").strip()
+    return reasoning
+
+
 def chat_json(
     *,
     system: str,
     user: str,
     model: str | None = None,
     temperature: float = 0.2,
-    timeout: float = 90.0,
+    timeout: float = 180.0,
 ) -> dict[str, Any]:
     cfg = llm_config()
     if not cfg["ready"]:
-        raise RuntimeError("LLM_API_KEY_QWen / LLM_API_KEY / DASHSCOPE_API_KEY 未配置")
+        raise RuntimeError(
+            "未配置 LLM Key：DeepSeek 请设 DEEPSEEK_API_KEY（或 LLM_API_KEY）；"
+            "百炼请设 DASHSCOPE_API_KEY / LLM_API_KEY_QWen"
+        )
 
     payload: dict[str, Any] = {
         "model": model or cfg["model"],
@@ -121,30 +169,44 @@ def chat_json(
             },
         ],
     }
-    # 控成本：关闭思考链（百炼 / DeepSeek 字段不同，失败则去掉重试）
     base = cfg["base_url"]
-    if "dashscope" in base:
+    # DeepSeek：默认最强思考；设 LLM_THINKING=disabled 可关。JSON 任务仍从 content 取最终答案。
+    thinking_env = (os.environ.get("LLM_THINKING") or "").strip().lower()
+    effort = (os.environ.get("LLM_REASONING_EFFORT") or "").strip().lower()
+    if _is_deepseek(base):
+        if thinking_env in ("disabled", "0", "false", "off", "none"):
+            payload["thinking"] = {"type": "disabled"}
+        else:
+            # 最强档：开启思考；effort 默认 max（可被 env 覆盖）
+            payload["thinking"] = {"type": "enabled"}
+            payload["reasoning_effort"] = effort if effort in (
+                "low",
+                "high",
+                "max",
+            ) else "max"
+    elif _is_dashscope(base):
         payload["enable_thinking"] = False
-    elif "deepseek" in base:
-        payload["thinking"] = {"type": "disabled"}
 
-    url = f"{base}/chat/completions"
+    # DeepSeek OpenAI 兼容：base 可为 https://api.deepseek.com 或 .../v1
+    if base.endswith("/v1"):
+        url = f"{base}/chat/completions"
+    else:
+        url = f"{base}/chat/completions"
     headers = {
         "Authorization": f"Bearer {cfg['api_key']}",
         "Content-Type": "application/json",
     }
-    # ECS 可能有全局 SOCKS/HTTP 代理环境变量，直连百炼时关掉
     with httpx.Client(timeout=timeout, trust_env=False) as client:
         resp = client.post(url, headers=headers, json=payload)
         if resp.status_code >= 400:
-            # 去掉厂商扩展字段再试一次
+            # 去掉厂商扩展字段再试一次（兼容旧代理）
             payload.pop("enable_thinking", None)
             payload.pop("thinking", None)
+            payload.pop("reasoning_effort", None)
             resp = client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         body = resp.json()
 
-    content = (
-        ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-    )
+    message = ((body.get("choices") or [{}])[0].get("message") or {})
+    content = _message_text(message)
     return _extract_json(content)
