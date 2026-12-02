@@ -25,6 +25,7 @@ if str(_SRC) not in sys.path:
 
 from luckycat.board_view import (  # noqa: E402
     action_board_snapshot,
+    holdings_dashboard_snapshot,
     load_latest_pipeline,
     load_signals,
     pipeline_summary,
@@ -183,6 +184,15 @@ def api_status() -> dict[str, Any]:
 def api_holdings() -> dict[str, Any]:
     try:
         return snapshot()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+@app.get("/api/dashboard")
+def api_dashboard() -> dict[str, Any]:
+    """P1 持仓大盘：持仓 + 行内信号 + 为什么字段。"""
+    try:
+        return holdings_dashboard_snapshot()
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
 

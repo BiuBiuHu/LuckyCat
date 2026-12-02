@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>LuckyCat · 主对话</title>
+  <title>LuckyCat · 持仓大盘</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,650&display=swap" rel="stylesheet" />
@@ -23,23 +23,59 @@
         </div>
       </div>
       <nav class="rail-nav">
-        <button type="button" class="nav-item active" data-view="chat">主对话</button>
-        <button type="button" class="nav-item" data-view="holdings">持仓快览</button>
+        <button type="button" class="nav-item active" data-view="holdings">持仓大盘</button>
+        <button type="button" class="nav-item" data-view="chat">对话</button>
         <button type="button" class="nav-item" data-view="daily">日更 · 告警</button>
         <a class="nav-item link" href="/console/">调试控制台</a>
       </nav>
       <div class="rail-foot">
         <div class="cap" id="modeHint">检测中…</div>
         <div class="cap muted" id="feishuHint">飞书检测中…</div>
+        <div class="cap muted" id="wechatHint">微信检测中…</div>
         <div class="cap muted" id="windowHint">观察窗口 —</div>
       </div>
     </aside>
 
-    <main class="stage" id="view-chat">
+    <section class="stage" id="view-holdings">
       <header class="stage-head">
         <div>
-          <h1>主对话</h1>
-          <p class="hint">自然语言触发持仓复盘 / 单票深研；产出为研究信号，不构成投资建议。</p>
+          <h1>持仓大盘</h1>
+          <p class="hint">成本 · 现价 · 盈亏 · 仓位 · 今日买卖信号。点「为何」看判断依据。</p>
+        </div>
+        <div class="head-meta">
+          <span class="dot live" id="boardStatusDot"></span>
+          <span id="boardStatusText">加载中…</span>
+          <button type="button" class="ghost" id="btnRefreshDash">刷新行情</button>
+          <button type="button" class="send" id="btnRunPortfolio">跑持仓复盘</button>
+        </div>
+      </header>
+      <div class="disclaimer-bar" id="dashDisclaimer">研究信号，非投资建议；可能错误；盈亏自负；请优先纸面验证。</div>
+      <div class="stats dash-stats" id="holdStats"></div>
+      <div class="dash-meta" id="dashMeta"></div>
+      <div class="hold-panel dash-panel">
+        <table class="hold-table dash-table">
+          <thead>
+            <tr>
+              <th>名称</th>
+              <th>成本</th>
+              <th>现价</th>
+              <th>盈亏</th>
+              <th>仓位</th>
+              <th>今日信号</th>
+              <th>价位 · 止损</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="holdBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <main class="stage hidden" id="view-chat">
+      <header class="stage-head">
+        <div>
+          <h1>对话</h1>
+          <p class="hint">自然语言触发持仓复盘 / 单票深研；产出为研究信号，不构成投资建议。顾问右栏将在下一期接入 create_agent。</p>
         </div>
         <div class="head-meta">
           <span class="dot live" id="statusDot"></span>
@@ -68,29 +104,11 @@
       </form>
     </main>
 
-    <section class="stage hidden" id="view-holdings">
-      <header class="stage-head">
-        <div>
-          <h1>持仓快览</h1>
-          <p class="hint">只读快照；完整调试表格见控制台。</p>
-        </div>
-      </header>
-      <div class="hold-panel">
-        <div class="stats" id="holdStats"></div>
-        <table class="hold-table">
-          <thead>
-            <tr><th>名称</th><th>现价</th><th>当日</th><th>相对成本</th><th>权重</th></tr>
-          </thead>
-          <tbody id="holdBody"></tbody>
-        </table>
-      </div>
-    </section>
-
     <section class="stage hidden" id="view-daily">
       <header class="stage-head">
         <div>
           <h1>日更 · 告警</h1>
-          <p class="hint">交易日复盘落纸面台账；相对昨日的卖出/加仓变化会出现在这里。飞书需配置 Webhook。</p>
+          <p class="hint">交易日复盘落纸面台账；相对昨日的卖出/加仓变化会出现在这里。</p>
         </div>
         <div class="head-meta">
           <button type="button" class="send" id="btnRunDaily">跑日更</button>
@@ -122,12 +140,18 @@
       <pre class="daily-md mono" id="alertMd"></pre>
     </section>
 
-    <aside class="files" aria-label="本对话文件">
-      <div class="files-head">
+    <aside class="files" aria-label="详情侧栏" id="sidePanel">
+      <div class="files-head" id="sideHeadWhy">
+        <h2>为什么这么判断</h2>
+      </div>
+      <div class="why-panel" id="whyPanel">
+        <div class="empty">点持仓行的「为何」查看 FACT、推理与失效条件。</div>
+      </div>
+      <div class="files-head hidden" id="sideHeadFiles">
         <h2>本对话文件 · <span id="fileCount">0</span></h2>
         <button type="button" class="ghost" id="btnClearConv" title="新开对话">新对话</button>
       </div>
-      <div class="file-list" id="fileList">
+      <div class="file-list hidden" id="fileList">
         <div class="empty">跑完一轮后，报告会出现在这里。</div>
       </div>
       <div class="preview hidden" id="preview">

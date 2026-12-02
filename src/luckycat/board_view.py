@@ -165,6 +165,123 @@ def action_board_snapshot(as_of: str | None = None) -> dict[str, Any]:
     )
 
 
+def _normalize_code(code: str | None) -> str:
+    return (code or "").replace("_", ".").strip().upper()
+
+
+def _signal_for_position(
+    pos: dict[str, Any], signals: dict[str, Any]
+) -> dict[str, Any] | None:
+    code = _normalize_code(pos.get("code"))
+    if not code:
+        return None
+    if code in signals:
+        return signals[code]
+    # try bare 6-digit
+    bare = code.split(".")[0]
+    for k, v in signals.items():
+        if _normalize_code(k) == code or _normalize_code(k).split(".")[0] == bare:
+            return v
+    return None
+
+
+def enrich_signal_display(card: dict[str, Any] | None) -> dict[str, Any]:
+    """为前端行内信号补齐价位/止损/一句话（兼容旧卡缺字段）。"""
+    if not card:
+        return {
+            "action": "观望",
+            "confidence": None,
+            "price_band": None,
+            "stop_loss": None,
+            "sizing": None,
+            "one_liner": "暂无信号卡，待复盘更新",
+            "evidence": [],
+            "invalid_if": [],
+            "exit_rules": [],
+            "add_rules": [],
+            "entry_rules": [],
+            "liquidity_gate": None,
+            "as_of": None,
+            "missing": True,
+        }
+    band = card.get("price_band")
+    if not isinstance(band, dict):
+        band = None
+    stop = card.get("stop_loss")
+    if stop is None:
+        for r in card.get("exit_rules") or []:
+            if "止损" in str(r) or "减仓" in str(r):
+                stop = r
+                break
+    one = card.get("one_liner")
+    if not one:
+        for e in card.get("evidence") or []:
+            if isinstance(e, dict) and e.get("text"):
+                one = str(e["text"])[:80]
+                break
+    one = one or "见证据与规则"
+    return {
+        "action": card.get("action") or "观望",
+        "confidence": card.get("confidence"),
+        "price_band": band,
+        "stop_loss": stop,
+        "sizing": card.get("sizing"),
+        "one_liner": one,
+        "evidence": card.get("evidence") or [],
+        "invalid_if": card.get("invalid_if") or [],
+        "exit_rules": card.get("exit_rules") or [],
+        "add_rules": card.get("add_rules") or [],
+        "entry_rules": card.get("entry_rules") or [],
+        "liquidity_gate": card.get("liquidity_gate"),
+        "as_of": card.get("as_of"),
+        "disclaimer": card.get("disclaimer") or DISCLAIMER,
+        "missing": False,
+        "raw": card,
+    }
+
+
+def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
+    """持仓大盘：持仓行 + 行内信号 + 为何字段（P1）。"""
+    from .portfolio_view import snapshot as holdings_snapshot
+
+    hold = holdings_snapshot()
+    packed = load_signals(as_of)
+    signals = packed["signals"]
+    sig_as_of = packed["as_of"]
+    board = action_board_snapshot(sig_as_of)
+    rows: list[dict[str, Any]] = []
+    for pos in hold.get("positions") or []:
+        card = _signal_for_position(pos, signals)
+        sig = enrich_signal_display(card)
+        rows.append(
+            {
+                "code": pos.get("code"),
+                "name": pos.get("name") or (card or {}).get("name") or pos.get("code"),
+                "shares": pos.get("shares"),
+                "cost": pos.get("cost"),
+                "last": pos.get("last"),
+                "market_value": pos.get("market_value"),
+                "day_pnl": pos.get("day_pnl"),
+                "day_pnl_pct": pos.get("day_pnl_pct"),
+                "pnl_pct_vs_cost": pos.get("pnl_pct_vs_cost"),
+                "weight_pct": pos.get("weight_pct"),
+                "max_weight_pct": pos.get("max_weight_pct"),
+                "signal": sig,
+            }
+        )
+    return {
+        "as_of": hold.get("as_of") or sig_as_of,
+        "signals_as_of": sig_as_of,
+        "fetched_at": hold.get("fetched_at"),
+        "quote_provider": hold.get("quote_provider"),
+        "liquidity_gate": board.get("liquidity_gate"),
+        "totals": hold.get("totals") or {},
+        "rows": rows,
+        "disclaimer": DISCLAIMER,
+        "board_counts": board.get("counts") or {},
+    }
+
+
 def previous_as_of(as_of: str) -> str | None:
     dates = list_board_dates()
     # also include signal-only dates

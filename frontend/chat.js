@@ -289,6 +289,177 @@
   };
   document.getElementById("btnClosePreview").onclick = () => preview.classList.add("hidden");
 
+  let dashCache = null;
+
+  function setBoardStatus(kind, text) {
+    const dot = document.getElementById("boardStatusDot");
+    const el = document.getElementById("boardStatusText");
+    if (dot) dot.className = "dot " + kind;
+    if (el) el.textContent = text;
+  }
+
+  function money(n) {
+    if (n == null || Number.isNaN(Number(n))) return "—";
+    return fmt.format(Number(n));
+  }
+  function pct(n) {
+    if (n == null || Number.isNaN(Number(n))) return "—";
+    const v = Number(n);
+    return (v > 0 ? "+" : "") + fmt.format(v) + "%";
+  }
+  function tone(n) {
+    if (n == null || Number.isNaN(Number(n)) || Number(n) === 0) return "";
+    return Number(n) > 0 ? "up" : "down";
+  }
+  function actionClass(a) {
+    if (a === "卖出" || a === "减仓") return "sell";
+    if (a === "加仓" || a === "买入") return "add";
+    if (a === "观望") return "watch";
+    return "hold";
+  }
+  function priceBandText(band) {
+    if (!band || (band.low == null && band.high == null)) return "—";
+    return `${band.low ?? "—"}–${band.high ?? "—"}`;
+  }
+
+  function renderWhy(row) {
+    const panel = document.getElementById("whyPanel");
+    if (!panel || !row) return;
+    const sig = row.signal || {};
+    const facts = (sig.evidence || []).filter((e) => e && e.type === "FACT");
+    const inferences = (sig.evidence || []).filter((e) => e && e.type === "INFERENCE");
+    const other = (sig.evidence || []).filter(
+      (e) => e && e.type !== "FACT" && e.type !== "INFERENCE"
+    );
+    const list = (items, empty) =>
+      items.length
+        ? `<ul>${items
+            .map(
+              (e) =>
+                `<li>${esc(e.text || "")}${
+                  e.source ? ` <span class="src">⟨${esc(e.source)}⟩</span>` : ""
+                }</li>`
+            )
+            .join("")}</ul>`
+        : `<div class="empty">${empty}</div>`;
+    panel.innerHTML = `
+      <div class="why-card">
+        <h3>${esc(row.name || row.code)} · ${esc(sig.action || "观望")}</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+          <span class="pill ${actionClass(sig.action)}">${esc(sig.action || "观望")}</span>
+          <span class="pill">置信 ${esc(sig.confidence || "—")}</span>
+          <span class="pill gate-${esc(sig.liquidity_gate || "")}">门控 ${esc(sig.liquidity_gate || "—")}</span>
+        </div>
+        <p style="margin:0;font-size:0.9rem">${esc(sig.one_liner || "")}</p>
+        <div class="sec"><h4>价位 / 止损 / 仓位</h4>
+          <div class="mono">价位 ${esc(priceBandText(sig.price_band))}
+止损 ${esc(sig.stop_loss != null ? String(sig.stop_loss) : "—")}
+建议仓位 ${esc(sig.sizing || (row.max_weight_pct != null ? "上限 " + row.max_weight_pct + "%" : "—"))}</div>
+        </div>
+        <div class="sec"><h4>FACT</h4>${list(facts, "暂无 FACT")}</div>
+        <div class="sec"><h4>推理</h4>${list(inferences.concat(other), "暂无推理")}</div>
+        <div class="sec"><h4>失效条件</h4>
+          ${(sig.invalid_if || []).length
+            ? `<ul>${(sig.invalid_if || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
+            : `<div class="empty">—</div>`}
+        </div>
+        <div class="sec"><h4>规则</h4>
+          <div class="mono">出场：${esc((sig.exit_rules || []).join("；") || "—")}
+加仓：${esc((sig.add_rules || []).join("；") || "—")}
+入场：${esc((sig.entry_rules || []).join("；") || "—")}</div>
+        </div>
+        <p class="disclaimer">${esc(sig.disclaimer || "研究信号，非投资建议；可能错误；盈亏自负。")}</p>
+        <div class="report-actions" style="margin-top:10px">
+          <button type="button" class="btn" id="btnAskWhy">问对话：为何这样判断</button>
+          <button type="button" class="btn primary" id="btnVerifyRow">求证</button>
+        </div>
+      </div>`;
+    const ask = document.getElementById("btnAskWhy");
+    if (ask) {
+      ask.onclick = () => {
+        showView("chat");
+        const q = `为什么建议对 ${row.name || row.code}（${row.code}）采取「${sig.action || "观望"}」？请引用信号卡证据说明。`;
+        input.value = q;
+        autoGrow();
+        sendMessage(q);
+      };
+    }
+    const ver = document.getElementById("btnVerifyRow");
+    if (ver) {
+      ver.onclick = () => {
+        showView("chat");
+        const q = `请对 ${row.name || row.code}（${row.code}）的「${sig.action || "观望"}」信号做求证复核。`;
+        sendMessage(q, { verify: true });
+      };
+    }
+  }
+
+  function renderDashboard(data) {
+    dashCache = data;
+    const t = data.totals || {};
+    const stats = document.getElementById("holdStats");
+    stats.innerHTML = `
+      <div class="stat"><div class="label">总市值</div><div class="value">${money(t.market_value)}</div></div>
+      <div class="stat"><div class="label">总成本</div><div class="value">${money(t.cost_value)}</div></div>
+      <div class="stat"><div class="label">相对成本</div><div class="value ${tone(t.pnl_vs_cost_pct)}">${pct(t.pnl_vs_cost_pct)}</div></div>
+      <div class="stat"><div class="label">当日盈亏</div><div class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}</div></div>
+      <div class="stat"><div class="label">门控</div><div class="value"><span class="pill gate-${esc(data.liquidity_gate || "")}">${esc(data.liquidity_gate || "—")}</span></div></div>`;
+    const disc = document.getElementById("dashDisclaimer");
+    if (disc) disc.textContent = data.disclaimer || disc.textContent;
+    const meta = document.getElementById("dashMeta");
+    if (meta) {
+      const c = data.board_counts || {};
+      meta.textContent = `持仓 as_of ${data.as_of || "—"} · 信号 ${data.signals_as_of || "—"} · 行情 ${data.fetched_at || "—"} · 卖/减 ${c.sell || 0} · 加仓 ${c.add || 0} · 持有 ${c.hold || 0}`;
+    }
+    const body = document.getElementById("holdBody");
+    const rows = data.rows || [];
+    if (!rows.length) {
+      body.innerHTML = `<tr><td colspan="8">暂无持仓。请检查 configs/portfolio.yaml。</td></tr>`;
+      return;
+    }
+    body.innerHTML = rows
+      .map((row, idx) => {
+        const sig = row.signal || {};
+        const action = sig.action || "观望";
+        const stop =
+          sig.stop_loss != null ? String(sig.stop_loss) : "—";
+        return `<tr data-idx="${idx}">
+          <td><div class="name">${esc(row.name || "")}</div><div class="code">${esc(row.code || "")}</div></td>
+          <td>${money(row.cost)}</td>
+          <td>${money(row.last)}</td>
+          <td class="${tone(row.pnl_pct_vs_cost)}">${pct(row.pnl_pct_vs_cost)}<div class="code">${money(row.day_pnl)} · 当日 ${pct(row.day_pnl_pct)}</div></td>
+          <td>${row.weight_pct != null ? money(row.weight_pct) + "%" : "—"}</td>
+          <td><span class="pill ${actionClass(action)}">${esc(action)}</span>
+            <div class="one-liner">${esc(sig.one_liner || "")}</div></td>
+          <td><div>${esc(priceBandText(sig.price_band))}</div><div class="code">止损 ${esc(stop)}</div></td>
+          <td><button type="button" class="why-btn" data-why="${idx}">为何</button></td>
+        </tr>`;
+      })
+      .join("");
+    body.querySelectorAll("[data-why]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const i = Number(btn.dataset.why);
+        const row = (dashCache.rows || [])[i];
+        body.querySelectorAll("tr").forEach((tr) => tr.classList.remove("row-active"));
+        const tr = body.querySelector(`tr[data-idx="${i}"]`);
+        if (tr) tr.classList.add("row-active");
+        renderWhy(row);
+      });
+    });
+  }
+
+  function syncSidePanel(view) {
+    const whyHead = document.getElementById("sideHeadWhy");
+    const whyPanel = document.getElementById("whyPanel");
+    const filesHead = document.getElementById("sideHeadFiles");
+    const fileListEl = document.getElementById("fileList");
+    const isChat = view === "chat";
+    if (whyHead) whyHead.classList.toggle("hidden", isChat);
+    if (whyPanel) whyPanel.classList.toggle("hidden", isChat);
+    if (filesHead) filesHead.classList.toggle("hidden", !isChat);
+    if (fileListEl) fileListEl.classList.toggle("hidden", !isChat);
+  }
+
   function showView(view) {
     document.querySelectorAll(".nav-item[data-view]").forEach((b) => {
       b.classList.toggle("active", b.dataset.view === view);
@@ -296,6 +467,7 @@
     document.getElementById("view-chat").classList.toggle("hidden", view !== "chat");
     document.getElementById("view-holdings").classList.toggle("hidden", view !== "holdings");
     document.getElementById("view-daily").classList.toggle("hidden", view !== "daily");
+    syncSidePanel(view);
     if (view === "holdings") loadHoldings();
     if (view === "daily") loadDaily();
   }
@@ -411,31 +583,45 @@
   }
 
   function loadHoldings() {
-    api("/api/holdings")
+    setBoardStatus("busy", "加载大盘…");
+    api("/api/dashboard")
       .then((d) => {
-        const rows = d.positions || d.holdings || [];
-        const body = document.getElementById("holdBody");
-        const stats = document.getElementById("holdStats");
-        stats.textContent = `共 ${rows.length} 只 · 更新 ${d.fetched_at || "—"}`;
-        body.innerHTML = rows
-          .map((p) => {
-            const chg = p.day_pnl_pct ?? p.change_pct ?? p.pct_chg;
-            const pnl = p.pnl_pct_vs_cost ?? p.pnl_pct;
-            const px = p.last ?? p.price;
-            const tone = (n) => (n == null || n === 0 ? "" : n > 0 ? "up" : "down");
-            return `<tr>
-              <td>${esc(p.name || "")} <span style="color:var(--muted)">${esc(p.code || "")}</span></td>
-              <td>${px != null ? fmt.format(px) : "—"}</td>
-              <td class="${tone(chg)}">${chg == null ? "—" : (chg > 0 ? "+" : "") + fmt.format(chg) + "%"}</td>
-              <td class="${tone(pnl)}">${pnl == null ? "—" : (pnl > 0 ? "+" : "") + fmt.format(pnl) + "%"}</td>
-              <td>${p.weight_pct != null ? fmt.format(p.weight_pct) + "%" : "—"}</td>
-            </tr>`;
-          })
-          .join("");
+        renderDashboard(d);
+        setBoardStatus("live", `已更新 · ${(d.rows || []).length} 只`);
       })
       .catch((e) => {
+        setBoardStatus("err", String(e.message || e));
         document.getElementById("holdStats").textContent = String(e.message || e);
       });
+  }
+
+  const btnRefreshDash = document.getElementById("btnRefreshDash");
+  if (btnRefreshDash) {
+    btnRefreshDash.onclick = () => {
+      setBoardStatus("busy", "刷新行情…");
+      api("/api/refresh", { method: "POST" })
+        .then(() => loadHoldings())
+        .catch((e) => setBoardStatus("err", String(e.message || e)));
+    };
+  }
+  const btnRunPortfolio = document.getElementById("btnRunPortfolio");
+  if (btnRunPortfolio) {
+    btnRunPortfolio.onclick = () => {
+      if (busy) return;
+      setBusy(true);
+      setBoardStatus("busy", "持仓复盘中…");
+      api("/api/run-portfolio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: runMode, async: false }),
+      })
+        .then(() => {
+          loadHoldings();
+          setBoardStatus("live", "复盘完成");
+        })
+        .catch((e) => setBoardStatus("err", String(e.message || e)))
+        .finally(() => setBusy(false));
+    };
   }
 
   api("/api/status")
@@ -453,6 +639,12 @@
           ? "飞书 Webhook 已配置"
           : "飞书未配置（.env FEISHU_WEBHOOK 为空）";
       }
+      const wx = document.getElementById("wechatHint");
+      if (wx) {
+        wx.textContent = st.wechat_configured
+          ? `微信已配置 · ${st.wechat_provider || ""}`
+          : "微信未配置（WECHAT_PUSH_*）";
+      }
       const wh = document.getElementById("windowHint");
       const win = st.release_window || {};
       if (wh) {
@@ -468,6 +660,7 @@
     })
     .finally(() => {
       connectWs();
+      showView("holdings");
       if (conversationId) {
         api(`/api/conversations/${encodeURIComponent(conversationId)}/files`)
           .then((d) => renderFiles(d.files || []))

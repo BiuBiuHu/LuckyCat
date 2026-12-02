@@ -415,6 +415,34 @@ def _trader_dry(state: PipelineState) -> dict[str, Any]:
 
     card["action"] = action
     card["confidence"] = conf
+    cost = (pos or {}).get("cost")
+    # 行内信号字段：价位 / 止损 / 一句话（确定性启发式，非承诺）
+    if last is not None:
+        try:
+            last_f = float(last)
+            card["price_band"] = {
+                "low": round(last_f * 0.98, 3),
+                "high": round(last_f * 1.02, 3),
+            }
+        except (TypeError, ValueError):
+            card["price_band"] = {"low": None, "high": None}
+    if cost is not None and in_pf:
+        try:
+            cost_f = float(cost)
+            # 默认止损：成本下 8%（与减仓启发式同向，可被 exit_rules 覆盖）
+            card["stop_loss"] = round(cost_f * 0.92, 3)
+        except (TypeError, ValueError):
+            card["stop_loss"] = None
+    if (pos or {}).get("max_weight_pct") is not None:
+        card["sizing"] = f"上限 {pos.get('max_weight_pct')}% 总资产"
+    card["one_liner"] = {
+        "减仓": f"浮亏偏深或偏空，评估减仓（门控{gate}）",
+        "卖出": f"卖出侧信号触发，复核仓位（门控{gate}）",
+        "加仓": f"偏多且未触红灯，可小额加仓但勿超上限",
+        "持有": f"倾向持有观望，等待更清晰触发（门控{gate}）",
+        "观望": "未持仓或证据不足，观望",
+        "买入": "可选买入关注，非催单",
+    }.get(action, f"动作={action}")
     card["evidence"] = [
         {
             "type": "FACT",

@@ -39,6 +39,10 @@ def empty_card(
         "invalid_if": [],
         "liquidity_gate": "数据不足",
         "evidence": [],
+        "price_band": {"low": None, "high": None},
+        "stop_loss": None,
+        "sizing": None,
+        "one_liner": None,
         "disclaimer": DISCLAIMER,
     }
 
