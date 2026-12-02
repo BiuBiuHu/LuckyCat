@@ -47,9 +47,16 @@ export type DashboardData = {
   fetched_at?: string;
   liquidity_gate?: string;
   disclaimer?: string;
+  cash_cny?: number | null;
+  cash_filled?: boolean;
+  cash_updated_at?: string | null;
   board_counts?: { sell?: number; add?: number; hold?: number };
   totals?: {
     market_value?: number | null;
+    cash_cny?: number | null;
+    cash_effective?: number | null;
+    total_assets?: number | null;
+    weight_basis?: string | null;
     cost_value?: number | null;
     pnl_vs_cost?: number | null;
     pnl_vs_cost_pct?: number | null;

@@ -33,7 +33,11 @@ from luckycat.board_view import (  # noqa: E402
     pipeline_summary,
     save_latest_pipeline,
 )
-from luckycat.portfolio_view import refresh_and_persist, snapshot  # noqa: E402
+from luckycat.portfolio_view import (  # noqa: E402
+    refresh_and_persist,
+    snapshot,
+    update_cash_cny,
+)
 from luckycat.run_lock import pipeline_lock  # noqa: E402
 
 TZ = timezone(timedelta(hours=8))
@@ -307,6 +311,29 @@ def api_holdings() -> dict[str, Any]:
 
         sync_follow_from_portfolio()
         return snapshot()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
+class PortfolioCashBody(BaseModel):
+    cash_cny: float | None = None
+    clear: bool = False
+
+
+@app.patch("/api/portfolio/cash")
+def api_portfolio_cash(body: PortfolioCashBody) -> dict[str, Any]:
+    """纸面现金可填；clear=true 恢复未填写（yaml null）。仓位占比分母含现金。"""
+    try:
+        snap = update_cash_cny(body.cash_cny, clear=bool(body.clear))
+        return {
+            "ok": True,
+            "cash_cny": snap.get("cash_cny"),
+            "cash_filled": snap.get("cash_filled"),
+            "cash_updated_at": snap.get("cash_updated_at"),
+            "totals": snap.get("totals"),
+        }
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
 

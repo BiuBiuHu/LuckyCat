@@ -69,10 +69,23 @@ def summarize_portfolio(portfolio: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    if total_mv > 0:
+    raw_cash = portfolio.get("cash_cny")
+    cash_filled = raw_cash is not None and raw_cash != ""
+    try:
+        cash_cny = float(raw_cash) if cash_filled else None
+    except (TypeError, ValueError):
+        cash_cny = None
+        cash_filled = False
+    if cash_cny is not None and cash_cny < 0:
+        cash_cny = 0.0
+    cash_effective = float(cash_cny or 0.0)
+    total_assets = round(total_mv + cash_effective, 2)
+    weight_basis = total_assets if total_assets > 0 else 0.0
+
+    if weight_basis > 0:
         for r in rows:
             if r["market_value"] is not None:
-                r["weight_pct"] = round(float(r["market_value"]) / total_mv * 100, 2)
+                r["weight_pct"] = round(float(r["market_value"]) / weight_basis * 100, 2)
 
     pnl_vs_cost = None
     pnl_vs_cost_amt = None
@@ -93,9 +106,15 @@ def summarize_portfolio(portfolio: dict[str, Any]) -> dict[str, Any]:
         "fetched_at": portfolio.get("quotes_fetched_at"),
         "quote_provider": portfolio.get("quote_provider") or "akshare",
         "timezone": "Asia/Shanghai",
-        "cash_cny": portfolio.get("cash_cny"),
+        "cash_cny": cash_cny,
+        "cash_filled": cash_filled,
+        "cash_updated_at": portfolio.get("cash_updated_at"),
         "totals": {
             "market_value": round(total_mv, 2),
+            "cash_cny": cash_cny if cash_filled else None,
+            "cash_effective": cash_effective,
+            "total_assets": total_assets,
+            "weight_basis": "total_assets",
             "cost_value": round(total_cost, 2),
             "pnl_vs_cost_pct": pnl_vs_cost,
             "pnl_vs_cost": pnl_vs_cost_amt,
@@ -104,13 +123,47 @@ def summarize_portfolio(portfolio: dict[str, Any]) -> dict[str, Any]:
             "position_count": len(rows),
         },
         "positions": rows,
-        "disclaimer": "研究信号 ≠ 投资建议；纸面台账，非实盘。当日盈亏=(最新−昨收)×股数。",
+        "disclaimer": "研究信号 ≠ 投资建议；纸面台账，非实盘。当日盈亏=(最新−昨收)×股数。仓位占比分母=持股市值+现金（未填现金按 0）。",
         "day_pnl_note": "当日盈亏=(最新价−昨收)×持股数；ETF 行情可能为日线收盘、盘中滞后。",
     }
 
 
 def snapshot(path: Path | None = None) -> dict[str, Any]:
     return summarize_portfolio(load_portfolio(path))
+
+
+def update_cash_cny(
+    cash_cny: float | None,
+    *,
+    clear: bool = False,
+    path: Path | None = None,
+    updated_at: str | None = None,
+) -> dict[str, Any]:
+    """写入纸面现金。clear=True 恢复 yaml null（未填写）；否则要求 cash_cny≥0。"""
+    from datetime import datetime, timedelta, timezone
+
+    p = path or PORTFOLIO
+    if not p.exists():
+        p.write_text(PORTFOLIO_EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    data = load_portfolio(p)
+    tz = timezone(timedelta(hours=8))
+    stamp = updated_at or datetime.now(tz).strftime("%Y-%m-%dT%H:%M:%S%z")
+    if clear:
+        data["cash_cny"] = None
+    else:
+        if cash_cny is None:
+            raise ValueError("cash_cny 必填；清空请传 clear=true")
+        value = float(cash_cny)
+        if value < 0:
+            raise ValueError("cash_cny 不能为负")
+        data["cash_cny"] = round(value, 2)
+    data["cash_updated_at"] = stamp
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    return summarize_portfolio(data)
 
 
 def refresh_and_persist(path: Path | None = None) -> dict[str, Any]:

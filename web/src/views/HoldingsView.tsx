@@ -19,6 +19,9 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
   const [statusText, setStatusText] = useState("加载中…");
   const [busy, setBusy] = useState(false);
   const [whyRow, setWhyRow] = useState<HoldingRow | null>(null);
+  const [cashDraft, setCashDraft] = useState("");
+  const [cashEditing, setCashEditing] = useState(false);
+  const [cashSaving, setCashSaving] = useState(false);
 
   const load = useCallback(async () => {
     setStatusKind("busy");
@@ -27,6 +30,11 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
     try {
       const d = await api<DashboardData>("/api/dashboard");
       setData(d);
+      if (!cashEditing) {
+        setCashDraft(
+          d.cash_filled && d.cash_cny != null ? String(d.cash_cny) : ""
+        );
+      }
       setStatusKind("live");
       setStatusText(`已更新 · ${(d.rows || []).length} 只`);
     } catch (e) {
@@ -35,7 +43,7 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
       setStatusKind("err");
       setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
     }
-  }, []);
+  }, [cashEditing]);
 
   useEffect(() => {
     void load();
@@ -51,6 +59,41 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
       const msg = e instanceof Error ? e.message : String(e);
       setStatusKind("err");
       setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
+    }
+  };
+
+  const saveCash = async () => {
+    if (cashSaving) return;
+    setCashSaving(true);
+    setStatusKind("busy");
+    setStatusText("保存现金…");
+    try {
+      const trimmed = cashDraft.trim();
+      if (!trimmed) {
+        await api("/api/portfolio/cash", {
+          method: "PATCH",
+          body: JSON.stringify({ clear: true }),
+        });
+      } else {
+        const n = Number(trimmed);
+        if (!Number.isFinite(n) || n < 0) {
+          throw new Error("现金须为 ≥0 的数字");
+        }
+        await api("/api/portfolio/cash", {
+          method: "PATCH",
+          body: JSON.stringify({ cash_cny: n }),
+        });
+      }
+      setCashEditing(false);
+      await load();
+      setStatusKind("live");
+      setStatusText("现金已更新");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setStatusKind("err");
+      setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
+    } finally {
+      setCashSaving(false);
     }
   };
 
@@ -114,6 +157,65 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
         <div className="stat">
           <div className="label">总市值</div>
           <div className="value">{money(t.market_value)}</div>
+        </div>
+        <div className="stat">
+          <div className="label">现金（纸面）</div>
+          {cashEditing ? (
+            <div className="value" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <input
+                className="code"
+                style={{ width: "7.5rem" }}
+                inputMode="decimal"
+                value={cashDraft}
+                onChange={(e) => setCashDraft(e.target.value)}
+                placeholder="未填=0"
+                aria-label="纸面现金"
+              />
+              <button
+                type="button"
+                className="ghost"
+                disabled={cashSaving}
+                onClick={() => void saveCash()}
+              >
+                保存
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                disabled={cashSaving}
+                onClick={() => {
+                  setCashEditing(false);
+                  setCashDraft(
+                    data?.cash_filled && data.cash_cny != null ? String(data.cash_cny) : ""
+                  );
+                }}
+              >
+                取消
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="value">
+                {data?.cash_filled ? money(data.cash_cny) : "未填"}
+              </div>
+              <div className="sub">
+                <button
+                  type="button"
+                  className="ghost"
+                  style={{ padding: 0, height: "auto" }}
+                  onClick={() => setCashEditing(true)}
+                >
+                  填写
+                </button>
+                {!data?.cash_filled ? " · 仓位按市值计" : " · 计入总资产"}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="stat">
+          <div className="label">总资产</div>
+          <div className="value">{money(t.total_assets ?? t.market_value)}</div>
+          <div className="sub">市值+现金 · 仓位分母</div>
         </div>
         <div className="stat">
           <div className="label">总成本</div>
