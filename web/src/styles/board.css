@@ -246,7 +246,7 @@
 }
 .dash-stats .label { color: var(--lc-muted); font-size: 0.75rem; margin-bottom: 6px; }
 .dash-stats .value {
-  font-family: var(--font-display);
+  font-family: var(--font-latin);
   font-size: 1.15rem;
   font-weight: 650;
   letter-spacing: -0.02em;
@@ -276,7 +276,7 @@
   min-width: 0;
 }
 .dash-table .pnl-stack .value {
-  font-family: var(--font-display);
+  font-family: var(--font-latin);
   font-size: 0.98rem;
   font-weight: 650;
   line-height: 1.2;
@@ -293,10 +293,21 @@
   white-space: nowrap;
 }
 .dash-meta { color: var(--lc-muted); font-size: 0.82rem; margin-bottom: 10px; }
-.dash-table th { white-space: nowrap; font-size: 0.78rem; color: var(--lc-muted); font-weight: 600; }
-.dash-table td { vertical-align: top; }
-.dash-table .name { font-weight: 600; }
-.dash-table .code { color: var(--lc-muted); font-size: 0.75rem; margin-top: 2px; }
+.dash-table th {
+  white-space: nowrap;
+  font-size: 0.78rem;
+  color: var(--lc-muted);
+  font-weight: 600;
+  font-family: var(--font-sans);
+}
+.dash-table td { vertical-align: top; font-family: var(--font-sans); }
+.dash-table .name { font-weight: 600; font-family: var(--font-sans); }
+.dash-table .code {
+  color: var(--lc-muted);
+  font-size: 0.75rem;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+}
 .dash-table .one-liner { color: var(--lc-muted); font-size: 0.75rem; margin-top: 4px; max-width: 11rem; }
 .pill.sell { background: #fde8e6; color: var(--bad); }
 .pill.add { background: #e6f6ee; color: var(--good); }
@@ -319,7 +330,7 @@
 }
 .why-card h3 {
   margin: 0 0 6px;
-  font-family: var(--font-display);
+  font-family: var(--font-sans);
   font-size: 1.05rem;
 }
 .why-card .sec { margin-top: 12px; }

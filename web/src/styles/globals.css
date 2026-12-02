@@ -26,7 +26,7 @@
 
 @theme inline {
   --font-sans: var(--lc-font-sans);
-  --font-serif: var(--lc-font-display);
+  --font-serif: var(--lc-font-sans);
   --font-mono: var(--lc-font-mono);
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
@@ -63,6 +63,16 @@
   h1,
   h2,
   .font-display {
+    /* 中文走 Noto Sans SC；勿用衬线/Fraunces 渲染汉字 */
     font-family: var(--font-display);
+    font-optical-sizing: auto;
+  }
+  .font-latin,
+  .tabular-nums,
+  .code {
+    font-family: var(--font-latin);
+  }
+  .code {
+    font-variant-numeric: tabular-nums;
   }
 }

@@ -10,12 +10,15 @@
   --rail: #0f1a16;
   --shadow: 0 16px 40px rgba(20, 32, 28, 0.08);
 
-  /* Typography — expressive, CJK-ready; no Inter/Roboto/Arial/system UI stack */
+  /* Typography — Latin: Sora/Fraunces；CJK 一律 Noto Sans SC（勿 Noto Serif / 衬线） */
   --lc-font-sans: "Sora", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", sans-serif;
-  --lc-font-display: "Fraunces", "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --lc-font-latin: "Sora", "Noto Sans SC", "PingFang SC", sans-serif;
+  --lc-font-display: "Fraunces", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
   --lc-font-mono: "IBM Plex Mono", "Noto Sans SC", ui-monospace, monospace;
   --font-sans: var(--lc-font-sans);
+  --font-latin: var(--lc-font-latin);
   --font-display: var(--lc-font-display);
   --font-mono: var(--lc-font-mono);
 }
