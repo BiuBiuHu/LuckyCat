@@ -38,6 +38,11 @@ logs/
 
 *.sqlite
 
+# frontend (Vite / React)
+web/node_modules/
+web/dist/
+frontend/node_modules/
+
 # ide / os
 .DS_Store
 .idea/

@@ -1,0 +1,60 @@
+:root {
+  --ink: #14201c;
+  --muted: #5b6b64;
+  --line: rgba(20, 32, 28, 0.1);
+  --panel: rgba(255, 255, 255, 0.78);
+  --good: #0f7a4c;
+  --bad: #b42318;
+  --accent: #0e6b5c;
+  --accent-soft: #d9efe6;
+  --rail: #0f1a16;
+  --shadow: 0 16px 40px rgba(20, 32, 28, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  font-family: "DM Sans", system-ui, sans-serif;
+  color: var(--ink);
+  background:
+    radial-gradient(1000px 520px at 18% -8%, #d9efe6 0%, transparent 55%),
+    radial-gradient(800px 420px at 100% 0%, #e7efd4 0%, transparent 48%),
+    linear-gradient(180deg, #eef3eb 0%, #f7f8f5 50%, #f2f5f1 100%);
+  overflow: hidden;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+.ghost {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 10px;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+
+.ghost:hover {
+  border-color: rgba(14, 107, 92, 0.35);
+}
+
+.empty {
+  color: var(--muted);
+  font-size: 0.86rem;
+  padding: 12px 4px;
+}

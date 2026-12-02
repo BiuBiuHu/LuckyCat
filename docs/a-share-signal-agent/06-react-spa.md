@@ -142,14 +142,14 @@ location / { try_files $uri $uri/ /index.html; }
 
 ## 7. 里程碑
 
-| # | 里程碑 | 完成标准 |
-|---|--------|----------|
-| M1 | 现网 IDE 文件 Tab | 「文件」Tab 仅树；点文件旁开可关 Tab；编辑器全高；ECS 上线截图 |
-| M2 | 本方案文档 | `06-react-spa.md` 落地（本文件） |
-| M3 | Vite/React 脚手架 | `web/` 可 `npm run dev`，代理到 API；Shell 三视图空壳 |
-| M4 | 迁对话+文件 IDE | Chat 三栏 + 开源树/Monaco Tab 对齐 M1 |
-| M5 | 迁持仓 / 日更 | 功能与现网 parity |
-| M6 | nginx 切 `web/dist` | 公网默认 SPA；`frontend/` 归档 |
+| # | 里程碑 | 状态 | 完成标准 |
+|---|--------|------|----------|
+| M1 | 现网 IDE 文件 Tab | **完成**（`?v=20261202-ide-tabs`） | 「文件」Tab 仅 jsTree；点文件旁开可关 Tab；CodeMirror 全高；ECS 截图 |
+| M2 | 本方案文档 | **完成** | 本文件 |
+| M3 | Vite/React 脚手架 | **完成** | `web/` 可 `npm run build`；代理 `/api`；Shell 三视图 + FilesIde（react-complex-tree + Monaco） |
+| M4 | 迁对话+文件 IDE | 待办 | Chat 三栏 + SSE + 文件 IDE 对齐 M1 |
+| M5 | 迁持仓 / 日更 | 待办 | 功能与现网 parity |
+| M6 | nginx 切 `web/dist` | 待办 | 公网默认 SPA；`frontend/` 归档 |
 
 安全与产品红线全程不变。每完成一里程碑向 T-51 回报。
 
