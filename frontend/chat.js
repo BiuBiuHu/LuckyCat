@@ -829,14 +829,14 @@
           <td>${money(row.last, dig)}</td>
           <td>
             <div class="pnl-stack">
-              <div class="metric-row"><span class="metric-k">比例</span><span class="value ${tone(row.pnl_pct_vs_cost)}">${pct(row.pnl_pct_vs_cost)}</span></div>
-              <div class="metric-row"><span class="metric-k">金额</span><span class="value ${tone(costAmt)}">${money(costAmt)}</span></div>
+              <div class="value ${tone(costAmt)}">${money(costAmt)}</div>
+              <div class="sub ${tone(row.pnl_pct_vs_cost)}">${pct(row.pnl_pct_vs_cost)}</div>
             </div>
           </td>
           <td>
             <div class="pnl-stack">
-              <div class="metric-row"><span class="metric-k">比例</span><span class="value ${tone(row.day_pnl_pct)}">${pct(row.day_pnl_pct)}</span></div>
-              <div class="metric-row"><span class="metric-k">金额</span><span class="value ${tone(row.day_pnl)}">${money(row.day_pnl)}</span></div>
+              <div class="value ${tone(row.day_pnl)}">${money(row.day_pnl)}</div>
+              <div class="sub ${tone(row.day_pnl_pct)}">${pct(row.day_pnl_pct)}</div>
             </div>
           </td>
           <td>${row.weight_pct != null ? money(row.weight_pct) + "%" : "—"}</td>

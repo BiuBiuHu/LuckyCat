@@ -403,28 +403,26 @@ textarea {
 .dash-table .pnl-stack {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-width: 7.5rem;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
 }
-.dash-table .metric-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.dash-table .metric-k {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-.dash-table .metric-row .value {
-  flex: 1 1 auto;
-  text-align: right;
+.dash-table .pnl-stack .value {
   font-family: "Fraunces", Georgia, serif;
-  font-size: 0.92rem;
+  font-size: 0.98rem;
   font-weight: 650;
   line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dash-table .pnl-stack .sub {
+  font-family: "DM Sans", sans-serif;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.92;
+  white-space: nowrap;
 }
 .dash-meta { color: var(--muted); font-size: 0.82rem; margin-bottom: 10px; }
 .dash-table th { white-space: nowrap; font-size: 0.78rem; color: var(--muted); font-weight: 600; }
