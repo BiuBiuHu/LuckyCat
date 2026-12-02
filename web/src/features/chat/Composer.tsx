@@ -1,4 +1,9 @@
 import { useEffect, useRef } from "react";
+import {
+  compressChatImage,
+  OUT_MAX_BYTES,
+  RAW_MAX_BYTES,
+} from "./compressChatImage";
 import type { PendingImage } from "./types";
 
 type Props = {
@@ -20,20 +25,14 @@ const CHIPS = [
 ];
 
 const MAX_IMAGES = 3;
-const MAX_BYTES = 4 * 1024 * 1024;
 const ACCEPT = /^image\/(jpeg|png|gif|webp)$/i;
 
 function fileKey(f: File): string {
   return `${f.type}|${f.size}|${f.lastModified}|${f.name}`;
 }
 
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
+function fmtKb(n: number): string {
+  return `${Math.max(1, Math.round(n / 1024))}KB`;
 }
 
 export function Composer({
@@ -83,22 +82,29 @@ export function Composer({
         break;
       }
       if (!ACCEPT.test(f.type)) continue;
-      if (f.size > MAX_BYTES) {
-        onStatus?.("err", "图片超过 4MB，请压缩后重试");
+      if (f.size > RAW_MAX_BYTES) {
+        onStatus?.("err", "图片超过 12MB，请先缩小后重试");
         continue;
       }
       try {
-        const data_url = await fileToDataUrl(f);
-        if (seenData.has(data_url)) continue;
-        seenData.add(data_url);
+        const compressed = await compressChatImage(f);
+        if (compressed.bytes_after > OUT_MAX_BYTES) {
+          onStatus?.(
+            "err",
+            `压缩后仍超过 4MB（${fmtKb(compressed.bytes_before)}→${fmtKb(compressed.bytes_after)}），请换图`
+          );
+          continue;
+        }
+        if (seenData.has(compressed.data_url)) continue;
+        seenData.add(compressed.data_url);
         const stamp = Date.now().toString(36);
         next.push({
-          name: f.name || `paste-${stamp}.png`,
-          data_url,
-          mime: f.type,
+          name: compressed.file.name || f.name || `paste-${stamp}.jpg`,
+          data_url: compressed.data_url,
+          mime: compressed.mime,
         });
       } catch {
-        onStatus?.("err", "读取图片失败");
+        onStatus?.("err", "读取或压缩图片失败");
       }
     }
     if (next.length !== pendingRef.current.length) {
@@ -182,7 +188,7 @@ export function Composer({
         </div>
       ) : null}
       <div className="composer-capsule">
-        <label className="attach-btn" title="上传图片（DeepSeek 识别）">
+        <label className="attach-btn" title="上传图片（自动压缩后 DeepSeek 识别）">
           <input
             ref={fileRef}
             type="file"
@@ -248,7 +254,9 @@ export function Composer({
           </button>
         )}
       </div>
-      <p className="composer-foot">研究信号由模型生成，不构成投资建议；请谨慎参考。可粘贴图片。</p>
+      <p className="composer-foot">
+        研究信号由模型生成，不构成投资建议；请谨慎参考。可粘贴图片（自动压缩）。
+      </p>
     </form>
   );
 }
