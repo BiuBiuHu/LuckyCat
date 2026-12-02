@@ -850,6 +850,34 @@ def api_get_run(run_id: str) -> dict[str, Any]:
         raise HTTPException(404, "run 不存在") from e
 
 
+@app.get("/api/runs/{run_id}/files")
+def api_run_files(run_id: str) -> dict[str, Any]:
+    from luckycat.run_store import list_run_files
+
+    return {"run_id": run_id, "files": list_run_files(run_id)}
+
+
+@app.get("/api/runs/{run_id}/files/{name:path}")
+def api_run_file(run_id: str, name: str):
+    from fastapi.responses import PlainTextResponse
+    from luckycat.run_store import read_run_file
+
+    try:
+        text, media = read_run_file(run_id, name)
+    except FileNotFoundError as e:
+        raise HTTPException(404, "文件不存在") from e
+    return PlainTextResponse(text, media_type=media)
+
+
+@app.get("/api/conversations")
+def api_list_conversations(limit: int = 40) -> dict[str, Any]:
+    from luckycat.chat_runner import list_conversations_tree
+
+    return {
+        "conversations": list_conversations_tree(limit=min(max(limit, 1), 100)),
+    }
+
+
 @app.get("/api/conversations/{conversation_id}/messages")
 def api_conversation_messages(conversation_id: str, limit: int = 200) -> dict[str, Any]:
     from luckycat.run_store import list_messages

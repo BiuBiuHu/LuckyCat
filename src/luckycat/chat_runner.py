@@ -96,6 +96,100 @@ def read_conversation_file(conversation_id: str, name: str) -> tuple[str, str]:
     return path.read_text(encoding="utf-8"), media
 
 
+def _conversation_title(conversation_id: str, meta: dict[str, Any], files: list[dict[str, Any]]) -> str:
+    titles = meta.get("file_titles") or {}
+    for f in files:
+        if f.get("kind") == "md":
+            t = titles.get(f["name"]) or f.get("title")
+            if t:
+                return str(t)[:60]
+    for f in files:
+        t = titles.get(f.get("name") or "") or f.get("title")
+        if t and t != f.get("name"):
+            return str(t)[:60]
+    msgs_path = paths.INTERNAL / "conversations" / conversation_id / "messages.ndjson"
+    if msgs_path.is_file():
+        try:
+            for line in msgs_path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                row = json.loads(line)
+                if row.get("role") == "user" and row.get("content"):
+                    return str(row["content"]).strip().replace("\n", " ")[:48]
+        except Exception:  # noqa: BLE001
+            pass
+    return f"会话 {conversation_id[:8]}"
+
+
+def list_conversations_tree(*, limit: int = 40) -> list[dict[str, Any]]:
+    """按会话维度组织报告文件与关联 run 产物，供右侧文件树。"""
+    from .run_store import list_run_files, list_runs
+
+    root = paths.INTERNAL / "conversations"
+    if not root.is_dir():
+        return []
+    dirs = [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")]
+    dirs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    out: list[dict[str, Any]] = []
+    for d in dirs[: max(1, min(limit, 100))]:
+        cid = d.name
+        meta: dict[str, Any] = {}
+        meta_path = d / "meta.json"
+        if meta_path.exists():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8")) or {}
+            except Exception:  # noqa: BLE001
+                meta = {}
+        files = list_conversation_files(cid)
+        run_metas = list_runs(limit=30, conversation_id=cid)
+        # meta.run_ids 兜底（DB/文件列表偶发遗漏时）
+        seen = {str(r.get("run_id") or "") for r in run_metas}
+        for rid in reversed(list(meta.get("run_ids") or [])):
+            rid = str(rid)
+            if rid and rid not in seen:
+                try:
+                    from .run_store import load_run
+
+                    bundle = load_run(rid)
+                    run_metas.append(bundle.get("meta") or {"run_id": rid})
+                    seen.add(rid)
+                except Exception:  # noqa: BLE001
+                    run_metas.append({"run_id": rid, "status": "unknown"})
+                    seen.add(rid)
+        runs: list[dict[str, Any]] = []
+        for rm in run_metas:
+            rid = str(rm.get("run_id") or "")
+            if not rid:
+                continue
+            runs.append(
+                {
+                    "run_id": rid,
+                    "status": rm.get("status"),
+                    "started_at": rm.get("started_at"),
+                    "finished_at": rm.get("finished_at"),
+                    "intent": rm.get("intent"),
+                    "query": (rm.get("query") or "")[:80],
+                    "source": rm.get("source"),
+                    "files": list_run_files(rid),
+                }
+            )
+        updated = meta.get("updated_at")
+        if not updated:
+            updated = datetime.fromtimestamp(d.stat().st_mtime, TZ).strftime("%Y-%m-%d %H:%M:%S")
+        out.append(
+            {
+                "conversation_id": cid,
+                "title": _conversation_title(cid, meta, files),
+                "updated_at": updated,
+                "latest_run_id": meta.get("latest_run_id"),
+                "files": files,
+                "runs": runs,
+            }
+        )
+    return out
+
+
 def _portfolio_report_md(summary: dict[str, Any], *, query: str, elapsed_s: float) -> str:
     board = summary.get("board") or {}
     gate = summary.get("gate") or "数据不足"

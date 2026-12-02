@@ -13,6 +13,8 @@
   const preview = document.getElementById("preview");
   const previewTitle = document.getElementById("previewTitle");
   const previewBody = document.getElementById("previewBody");
+  const previewEditor = document.getElementById("previewEditor");
+  const previewMedia = document.getElementById("previewMedia");
 
   let conversationId = localStorage.getItem("luckycat.conversation_id") || "";
   let runMode = "dry_run";
@@ -22,6 +24,74 @@
   let lastReport = null;
   let abortCtrl = null;
   let firstTokenMs = null;
+  let fileTree = [];
+  let expandedKeys = new Set();
+  let selectedKey = "";
+  let treeBootstrapped = false;
+  let mdReader = null;
+
+  function destroyMdReader() {
+    if (mdReader) {
+      try {
+        mdReader.toTextArea();
+      } catch (_) {
+        /* ignore */
+      }
+      mdReader = null;
+    }
+    if (previewEditor) {
+      previewEditor.value = "";
+      previewEditor.classList.add("hidden");
+    }
+  }
+
+  function showMdReader(markdown) {
+    if (previewMedia) {
+      previewMedia.classList.add("hidden");
+      previewMedia.innerHTML = "";
+    }
+    if (!previewEditor || typeof EasyMDE === "undefined") {
+      if (previewBody) {
+        previewBody.innerHTML = renderMarkdown(markdown || "");
+      }
+      return;
+    }
+    previewEditor.classList.remove("hidden");
+    if (mdReader) {
+      mdReader.value(markdown || "");
+      try {
+        if (!mdReader.isPreviewActive()) mdReader.togglePreview();
+      } catch (_) {
+        /* ignore */
+      }
+      return;
+    }
+    previewEditor.value = markdown || "";
+    mdReader = new EasyMDE({
+      element: previewEditor,
+      initialValue: markdown || "",
+      spellChecker: false,
+      status: false,
+      autofocus: false,
+      toolbar: ["preview", "side-by-side", "fullscreen", "|", "guide"],
+      minHeight: "180px",
+      renderingConfig: { singleLineBreaks: false },
+    });
+    try {
+      mdReader.togglePreview();
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  function showPlainPreview(text) {
+    destroyMdReader();
+    if (previewMedia) {
+      previewMedia.classList.remove("hidden");
+      previewMedia.innerHTML = `<pre class="plain-preview"></pre>`;
+      previewMedia.querySelector("pre").textContent = text || "";
+    }
+  }
 
   const fmt = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
   const fmt3 = new Intl.NumberFormat("zh-CN", {
@@ -268,49 +338,333 @@
     activePanel.upsertStep({ step, label, status, detail, summary: detail });
   }
 
-  function renderFiles(files) {
-    const list = files || [];
-    fileCount.textContent = String(list.length);
+  function countTreeFiles(nodes) {
+    let n = 0;
+    (nodes || []).forEach((c) => {
+      n += (c.files || []).length;
+      (c.runs || []).forEach((r) => {
+        n += (r.files || []).length;
+      });
+    });
+    return n;
+  }
+
+  function ensureExpandedDefaults(nodes) {
+    if (!treeBootstrapped) {
+      (nodes || []).slice(0, 3).forEach((c) => {
+        expandedKeys.add(`c:${c.conversation_id}`);
+        if ((c.runs || []).length) expandedKeys.add(`runs:${c.conversation_id}`);
+      });
+      treeBootstrapped = true;
+    }
+    if (conversationId) {
+      expandedKeys.add(`c:${conversationId}`);
+      expandedKeys.add(`runs:${conversationId}`);
+    }
+  }
+
+  function shortId(id) {
+    const s = String(id || "");
+    return s.length > 12 ? `${s.slice(0, 8)}…` : s;
+  }
+
+  function statusLabel(st) {
+    const m = {
+      done: "完成",
+      failed: "失败",
+      cancelled: "取消",
+      running: "运行中",
+      unknown: "未知",
+    };
+    return m[st] || st || "";
+  }
+
+  function makeTreeRow({ key, depth, twist, icon, label, meta, active, current, onToggle, onSelect }) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "tree-row" + (active ? " active" : "") + (current ? " current-session" : "");
+    row.style.paddingLeft = `${6 + depth * 2}px`;
+    row.dataset.key = key;
+    row.innerHTML = `<span class="tree-twist">${twist || ""}</span>
+      <span class="tree-icon">${icon || ""}</span>
+      <span class="tree-label" title="${esc(label)}">${esc(label)}</span>
+      <span class="tree-meta">${esc(meta || "")}</span>`;
+    row.onclick = (ev) => {
+      if (twist && ev.target.closest(".tree-twist") && onToggle) {
+        onToggle();
+        return;
+      }
+      if (onSelect) onSelect();
+      else if (onToggle) onToggle();
+    };
+    return row;
+  }
+
+  function renderFileTree(nodes) {
+    const list = nodes || [];
+    fileTree = list;
+    ensureExpandedDefaults(list);
+    fileCount.textContent = String(countTreeFiles(list));
     if (!list.length) {
-      fileList.innerHTML = `<div class="empty">跑完一轮后，报告会出现在这里。</div>`;
+      fileList.innerHTML = `<div class="empty">跑完一轮后，按会话组织的报告与 run 产物会出现在这里。</div>`;
       return;
     }
     fileList.innerHTML = "";
-    list.forEach((f) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "file-item";
-      btn.innerHTML = `<div class="t">${esc(f.title || f.name)}</div>
-        <div class="m">${esc(f.kind)} · ${esc(String(f.size))} B · ${esc(f.mtime || "")}</div>`;
-      btn.onclick = () => openFile(f.name, f.title || f.name);
-      fileList.appendChild(btn);
+    list.forEach((conv) => {
+      const cid = conv.conversation_id;
+      const cKey = `c:${cid}`;
+      const open = expandedKeys.has(cKey);
+      const wrap = document.createElement("div");
+      wrap.className = "tree-node";
+      wrap.appendChild(
+        makeTreeRow({
+          key: cKey,
+          depth: 0,
+          twist: open ? "▾" : "▸",
+          icon: "◆",
+          label: conv.title || shortId(cid),
+          meta: shortId(cid),
+          active: selectedKey === cKey,
+          current: cid === conversationId,
+          onToggle: () => {
+            if (expandedKeys.has(cKey)) expandedKeys.delete(cKey);
+            else expandedKeys.add(cKey);
+            renderFileTree(fileTree);
+          },
+          onSelect: () => {
+            selectedKey = cKey;
+            if (!expandedKeys.has(cKey)) expandedKeys.add(cKey);
+            if (cid !== conversationId) {
+              conversationId = cid;
+              localStorage.setItem("luckycat.conversation_id", conversationId);
+              restoreConversation();
+            }
+            renderFileTree(fileTree);
+          },
+        })
+      );
+      const kids = document.createElement("div");
+      kids.className = "tree-children" + (open ? "" : " collapsed");
+
+      const reports = conv.files || [];
+      reports.forEach((f) => {
+        const fKey = `cf:${cid}:${f.name}`;
+        kids.appendChild(
+          makeTreeRow({
+            key: fKey,
+            depth: 1,
+            twist: "",
+            icon: f.kind === "md" ? "#" : "{}",
+            label: f.title || f.name,
+            meta: f.mtime || f.kind || "",
+            active: selectedKey === fKey,
+            onSelect: () => {
+              selectedKey = fKey;
+              openConversationFile(cid, f.name, f.title || f.name);
+              renderFileTree(fileTree);
+            },
+          })
+        );
+      });
+
+      const runs = conv.runs || [];
+      if (runs.length) {
+        const rKey = `runs:${cid}`;
+        const rOpen = expandedKeys.has(rKey);
+        kids.appendChild(
+          makeTreeRow({
+            key: rKey,
+            depth: 1,
+            twist: rOpen ? "▾" : "▸",
+            icon: "R",
+            label: `runs（${runs.length}）`,
+            meta: "",
+            active: selectedKey === rKey,
+            onToggle: () => {
+              if (expandedKeys.has(rKey)) expandedKeys.delete(rKey);
+              else expandedKeys.add(rKey);
+              renderFileTree(fileTree);
+            },
+          })
+        );
+        const runKids = document.createElement("div");
+        runKids.className = "tree-children" + (rOpen ? "" : " collapsed");
+        runs.forEach((run) => {
+          const rid = run.run_id;
+          const runKey = `run:${rid}`;
+          const runOpen = expandedKeys.has(runKey);
+          runKids.appendChild(
+            makeTreeRow({
+              key: runKey,
+              depth: 2,
+              twist: (run.files || []).length ? (runOpen ? "▾" : "▸") : "",
+              icon: ">",
+              label: shortId(rid),
+              meta: statusLabel(run.status),
+              active: selectedKey === runKey,
+              onToggle: () => {
+                if (expandedKeys.has(runKey)) expandedKeys.delete(runKey);
+                else expandedKeys.add(runKey);
+                renderFileTree(fileTree);
+              },
+              onSelect: () => {
+                selectedKey = runKey;
+                if ((run.files || []).length && !expandedKeys.has(runKey)) {
+                  expandedKeys.add(runKey);
+                }
+                openRunSummary(rid, run);
+                renderFileTree(fileTree);
+              },
+            })
+          );
+          const fileKids = document.createElement("div");
+          fileKids.className = "tree-children" + (runOpen ? "" : " collapsed");
+          (run.files || []).forEach((f) => {
+            const fKey = `rf:${rid}:${f.name}`;
+            fileKids.appendChild(
+              makeTreeRow({
+                key: fKey,
+                depth: 3,
+                twist: "",
+                icon: "·",
+                label: f.title || f.name,
+                meta: f.kind || "",
+                active: selectedKey === fKey,
+                onSelect: () => {
+                  selectedKey = fKey;
+                  openRunFile(rid, f.name, f.title || f.name);
+                  renderFileTree(fileTree);
+                },
+              })
+            );
+          });
+          runKids.appendChild(fileKids);
+        });
+        kids.appendChild(runKids);
+      }
+
+      if (!reports.length && !runs.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.style.padding = "4px 8px";
+        empty.textContent = "暂无文件";
+        kids.appendChild(empty);
+      }
+
+      wrap.appendChild(kids);
+      fileList.appendChild(wrap);
     });
   }
 
+  function renderFiles(files) {
+    // 兼容旧调用：仅刷新当前会话文件后拉整棵树
+    if (Array.isArray(files) && files.length && conversationId) {
+      const hit = fileTree.find((c) => c.conversation_id === conversationId);
+      if (hit) hit.files = files;
+    }
+    refreshFileTree();
+  }
+
+  async function refreshFileTree() {
+    try {
+      const data = await api("/api/conversations?limit=40");
+      renderFileTree(data.conversations || []);
+    } catch (_) {
+      if (!fileTree.length) {
+        fileList.innerHTML = `<div class="empty">暂无法加载文件树。</div>`;
+      }
+    }
+  }
+
+  function showPreviewText(title, text, nameHint) {
+    preview.classList.remove("hidden");
+    previewTitle.textContent = title || "预览";
+    const looksMd =
+      /\.md$/i.test(nameHint || "") ||
+      nameHint === "summary.md" ||
+      /^# |\n## /.test(text || "") ||
+      /^#/.test(text || "");
+    const looksJson =
+      /\.json$/i.test(nameHint || "") ||
+      /\.ndjson$/i.test(nameHint || "") ||
+      /^\s*[\[{]/.test(text || "");
+    if (looksMd) {
+      showMdReader(text || "");
+    } else if (looksJson) {
+      try {
+        showPlainPreview(JSON.stringify(JSON.parse(text), null, 2));
+      } catch (_) {
+        showPlainPreview(text);
+      }
+    } else {
+      showPlainPreview(text);
+    }
+  }
+
   function showReportInSide(report) {
-    if (!preview || !previewBody || !report) return;
+    if (!preview || !report) return;
     preview.classList.remove("hidden");
     previewTitle.textContent = report.title || report.filename || "报告预览";
-    previewBody.className = "md-body";
-    previewBody.innerHTML = renderMarkdown(report.markdown || "");
+    showMdReader(report.markdown || "");
+  }
+
+  async function openConversationFile(cid, name, title) {
+    const r = await fetch(
+      `${API_BASE}/api/conversations/${encodeURIComponent(cid)}/files/${encodeURIComponent(name)}`
+    );
+    if (!r.ok) throw new Error("读取文件失败");
+    const text = await r.text();
+    showPreviewText(title || name, text, name);
   }
 
   async function openFile(name, title) {
     if (!conversationId) return;
+    await openConversationFile(conversationId, name, title);
+  }
+
+  async function openRunFile(runId, name, title) {
     const r = await fetch(
-      `${API_BASE}/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(name)}`
+      `${API_BASE}/api/runs/${encodeURIComponent(runId)}/files/${encodeURIComponent(name)}`
     );
-    if (!r.ok) throw new Error("读取文件失败");
+    if (!r.ok) throw new Error("读取 run 文件失败");
     const text = await r.text();
-    preview.classList.remove("hidden");
-    previewTitle.textContent = title || name;
-    const looksMd = /\.md$/i.test(name) || /^#|\n## /.test(text);
-    if (looksMd) {
-      previewBody.className = "md-body";
-      previewBody.innerHTML = renderMarkdown(text);
-    } else {
-      previewBody.className = "md-body";
-      previewBody.textContent = text;
+    showPreviewText(title || name, text, name);
+  }
+
+  async function openRunSummary(runId, runMeta) {
+    try {
+      const data = await api(`/api/runs/${encodeURIComponent(runId)}`);
+      const meta = data.meta || runMeta || {};
+      const steps = data.steps || [];
+      const lines = [
+        `# Run ${runId}`,
+        "",
+        `- 状态：${statusLabel(meta.status) || meta.status || "—"}`,
+        `- 意图：${meta.intent || "—"}`,
+        `- 来源：${meta.source || "—"}`,
+        `- 提问：${meta.query || "—"}`,
+        `- 开始：${meta.started_at || "—"}`,
+        `- 结束：${meta.finished_at || "—"}`,
+        `- 耗时：${meta.elapsed_s != null ? meta.elapsed_s + "s" : "—"}`,
+        meta.error ? `- 错误：${meta.error}` : "",
+        "",
+        `## 步骤（${steps.length}）`,
+        "",
+      ].filter(Boolean);
+      steps.slice(-40).forEach((s) => {
+        lines.push(
+          `- [${s.status || s.kind || "step"}] ${s.label || s.step || ""}${
+            s.detail || s.summary ? " — " + String(s.detail || s.summary).slice(0, 120) : ""
+          }`
+        );
+      });
+      showPreviewText(`run · ${shortId(runId)}`, lines.join("\n"), "summary.md");
+    } catch (_) {
+      showPreviewText(
+        `run · ${shortId(runId)}`,
+        JSON.stringify(runMeta || { run_id: runId }, null, 2),
+        "meta.json"
+      );
     }
   }
 
@@ -592,10 +946,20 @@
   document.getElementById("btnClearConv").onclick = () => {
     conversationId = "";
     localStorage.removeItem("luckycat.conversation_id");
-    renderFiles([]);
+    selectedKey = "";
     preview.classList.add("hidden");
+    refreshFileTree();
   };
-  document.getElementById("btnClosePreview").onclick = () => preview.classList.add("hidden");
+  const btnRefreshTree = document.getElementById("btnRefreshTree");
+  if (btnRefreshTree) btnRefreshTree.onclick = () => refreshFileTree();
+  document.getElementById("btnClosePreview").onclick = () => {
+    preview.classList.add("hidden");
+    destroyMdReader();
+    if (previewMedia) {
+      previewMedia.classList.add("hidden");
+      previewMedia.innerHTML = "";
+    }
+  };
 
   async function restoreConversation() {
     if (!conversationId) return;
@@ -1100,11 +1464,7 @@
         /* ignore */
       }
       showView(initial);
-      if (conversationId) {
-        api(`/api/conversations/${encodeURIComponent(conversationId)}/files`)
-          .then((d) => renderFiles(d.files || []))
-          .catch(() => renderFiles([]));
-        restoreConversation();
-      }
+      refreshFileTree();
+      if (conversationId) restoreConversation();
     });
 })();

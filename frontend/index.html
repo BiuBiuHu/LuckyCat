@@ -7,7 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,650&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./chat.css?v=20261202-console-layout" />
+  <link rel="stylesheet" href="./chat.css?v=20261202-file-tree" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/easymde@2.18.0/dist/easymde.min.css" />
   <script>
     window.__LUCKYCAT__ = window.__LUCKYCAT__ || { apiBase: "", wsUrl: "" };
   </script>
@@ -149,22 +150,29 @@
         <div class="empty">点持仓行的「为何」查看 FACT、推理与失效条件。</div>
       </div>
       <div class="files-head hidden" id="sideHeadFiles">
-        <h2>报告 · 文件 · <span id="fileCount">0</span></h2>
-        <button type="button" class="ghost" id="btnClearConv" title="新开对话">新对话</button>
+        <h2>文件树 · <span id="fileCount">0</span></h2>
+        <div class="files-head-actions">
+          <button type="button" class="ghost" id="btnRefreshTree" title="刷新文件树">刷新</button>
+          <button type="button" class="ghost" id="btnClearConv" title="新开对话">新对话</button>
+        </div>
       </div>
       <div class="file-list hidden" id="fileList">
-        <div class="empty">跑完一轮后，报告会出现在这里，可继续在左侧追问。</div>
+        <div class="empty">跑完一轮后，按会话组织的报告与 run 产物会出现在这里。</div>
       </div>
       <div class="preview hidden" id="preview">
         <div class="preview-head">
           <strong id="previewTitle">报告预览</strong>
           <button type="button" class="ghost" id="btnClosePreview">关闭</button>
         </div>
-        <div id="previewBody" class="md-body"></div>
+        <div id="previewBody" class="md-body">
+          <textarea id="previewEditor" aria-label="Markdown 预览"></textarea>
+        </div>
+        <div id="previewMedia" class="preview-media hidden"></div>
       </div>
     </aside>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"></script>
-  <script src="./chat.js?v=20261202-console-layout"></script>
+  <script src="https://cdn.jsdelivr.net/npm/easymde@2.18.0/dist/easymde.min.js"></script>
+  <script src="./chat.js?v=20261202-file-tree"></script>
 </body>
 </html>

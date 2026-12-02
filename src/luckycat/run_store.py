@@ -516,3 +516,69 @@ def link_run_to_conversation(conversation_id: str, run_id: str) -> None:
         meta["latest_run_id"] = run_id
         _write_json(meta_path, meta)
     db_write(lambda s: db_repos.link_run_conversation(s, conversation_id, run_id, ts=ts))
+
+
+def _safe_rel(name: str) -> str:
+    rel = (name or "").strip().replace("\\", "/")
+    if not rel or rel.startswith("/") or ".." in rel.split("/"):
+        raise FileNotFoundError(name)
+    return rel
+
+
+def list_run_files(run_id: str) -> list[dict[str, Any]]:
+    """列出某次 run 的可预览产物（顶层文本 + nodes/llm 下 json）。"""
+    if "/" in run_id or "\\" in run_id or ".." in run_id:
+        return []
+    d = runs_root() / run_id
+    if not d.is_dir():
+        return []
+    files: list[dict[str, Any]] = []
+
+    def _add(path: Path, *, title: str | None = None) -> None:
+        if not path.is_file():
+            return
+        rel = str(path.relative_to(d)).replace("\\", "/")
+        kind = "md" if path.suffix == ".md" else ("json" if path.suffix == ".json" else "file")
+        if path.suffix == ".ndjson":
+            kind = "ndjson"
+        st = path.stat()
+        files.append(
+            {
+                "name": rel,
+                "title": title or path.name,
+                "kind": kind,
+                "size": st.st_size,
+                "mtime": datetime.fromtimestamp(st.st_mtime, TZ).strftime("%Y-%m-%d %H:%M:%S"),
+                "path": str(path.relative_to(paths.REPO_ROOT)),
+            }
+        )
+
+    for name in ("meta.json", "steps.ndjson"):
+        _add(d / name)
+    for sub in ("nodes", "llm"):
+        sd = d / sub
+        if not sd.is_dir():
+            continue
+        for p in sorted(sd.glob("*.json")):
+            _add(p, title=f"{sub}/{p.name}")
+    return files
+
+
+def read_run_file(run_id: str, name: str) -> tuple[str, str]:
+    if "/" in run_id or "\\" in run_id or ".." in run_id:
+        raise FileNotFoundError(run_id)
+    rel = _safe_rel(name)
+    path = (runs_root() / run_id / rel).resolve()
+    root = (runs_root() / run_id).resolve()
+    if not str(path).startswith(str(root) + "/") and path != root:
+        raise FileNotFoundError(name)
+    if not path.is_file():
+        raise FileNotFoundError(name)
+    if path.suffix not in {".md", ".json", ".txt", ".ndjson"}:
+        raise FileNotFoundError(name)
+    media = "application/json; charset=utf-8"
+    if path.suffix == ".md":
+        media = "text/markdown; charset=utf-8"
+    elif path.suffix in {".txt", ".ndjson"}:
+        media = "text/plain; charset=utf-8"
+    return path.read_text(encoding="utf-8"), media

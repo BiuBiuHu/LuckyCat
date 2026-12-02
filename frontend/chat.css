@@ -251,10 +251,38 @@ textarea {
 }
 .files-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex: 0 0 auto; }
 .files-head h2 { margin: 0; font-size: 0.95rem; }
+.files-head-actions { display: flex; gap: 4px; align-items: center; }
 .file-list {
-  margin-top: 12px; display: flex; flex-direction: column; gap: 8px;
-  overflow: auto; flex: 0 1 auto; max-height: 28%;
+  margin-top: 12px; display: flex; flex-direction: column; gap: 2px;
+  overflow: auto; flex: 0 1 auto; max-height: 36%;
+  font-size: 0.82rem;
 }
+.tree-node { display: flex; flex-direction: column; gap: 1px; }
+.tree-row {
+  display: flex; align-items: center; gap: 4px;
+  width: 100%; border: 0; background: transparent;
+  padding: 5px 6px; border-radius: 8px; cursor: pointer;
+  text-align: left; color: var(--ink); min-height: 30px;
+}
+.tree-row:hover { background: rgba(14,107,92,0.08); }
+.tree-row.active { background: rgba(14,107,92,0.14); }
+.tree-row.current-session { outline: 1px solid rgba(14,107,92,0.25); }
+.tree-twist {
+  flex: 0 0 16px; width: 16px; text-align: center;
+  color: var(--muted); font-size: 0.7rem; line-height: 1;
+}
+.tree-icon { flex: 0 0 auto; color: var(--muted); font-size: 0.75rem; }
+.tree-label {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 550;
+}
+.tree-meta {
+  flex: 0 0 auto; color: var(--muted); font-size: 0.7rem;
+  max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tree-children { margin-left: 12px; border-left: 1px dashed rgba(20,40,36,0.12); padding-left: 4px; }
+.tree-children.collapsed { display: none; }
 .file-item {
   border: 1px solid var(--line); background: #fff; border-radius: 12px;
   padding: 10px 12px; cursor: pointer; text-align: left;
@@ -273,9 +301,36 @@ textarea {
   margin: 0; overflow: auto; flex: 1 1 auto; min-height: 0;
   word-break: break-word;
   font-size: 0.84rem; line-height: 1.5; color: var(--ink);
-  background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px;
 }
 #previewBody.md-body { white-space: normal; }
+#previewEditor.hidden { display: none; }
+.preview-media {
+  margin-top: 8px; flex: 1 1 auto; min-height: 0; overflow: auto;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+}
+.preview-media.hidden { display: none; }
+.plain-preview {
+  margin: 0; white-space: pre-wrap; word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem; line-height: 1.45; color: var(--ink);
+}
+.files .EasyMDEContainer { display: flex; flex-direction: column; height: 100%; }
+.files .EasyMDEContainer .CodeMirror {
+  border: 0; border-radius: 8px; font-size: 0.84rem; min-height: 160px;
+}
+.files .EasyMDEContainer .editor-toolbar {
+  border: 0; border-bottom: 1px solid var(--line); background: transparent; opacity: 1;
+}
+.files .EasyMDEContainer .editor-preview,
+.files .EasyMDEContainer .editor-preview-side {
+  background: #fff; font-family: "DM Sans", sans-serif; font-size: 0.86rem; line-height: 1.55;
+}
+.files .EasyMDEContainer .editor-preview h1,
+.files .EasyMDEContainer .editor-preview h2,
+.files .EasyMDEContainer .editor-preview h3 {
+  font-family: Fraunces, Georgia, serif; margin: 0.6em 0 0.35em;
+}
 
 .hold-panel, .dash-panel {
   background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
