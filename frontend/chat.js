@@ -1331,16 +1331,36 @@
     btn.addEventListener("click", () => showView(btn.dataset.view));
   });
 
+  function dailyMetaHtml(items) {
+    return (items || [])
+      .filter((x) => x && x.label)
+      .map(
+        (x) =>
+          `<span class="kv">${esc(x.label)} <strong>${esc(String(x.value ?? "—"))}</strong></span>`
+      )
+      .join("");
+  }
+
+  function actionClass(action) {
+    const a = String(action || "");
+    if (/卖|减仓/.test(a)) return "warn";
+    if (/加仓|买入/.test(a)) return "ok";
+    return "";
+  }
+
   function loadDaily() {
     const alertBox = document.getElementById("alertBox");
-    const ledgerBox = document.getElementById("ledgerBox");
+    const alertMeta = document.getElementById("alertMeta");
     const alertPill = document.getElementById("alertPill");
     const ledgerPill = document.getElementById("ledgerPill");
+    const ledgerMeta = document.getElementById("ledgerMeta");
+    const ledgerBody = document.getElementById("ledgerBody");
     const alertMd = document.getElementById("alertMd");
     const windowBox = document.getElementById("windowBox");
+    const windowMeta = document.getElementById("windowMeta");
     const windowPill = document.getElementById("windowPill");
     alertBox.textContent = "加载中…";
-    ledgerBox.textContent = "加载中…";
+    if (ledgerBody) ledgerBody.innerHTML = `<tr><td colspan="7" class="empty">加载中…</td></tr>`;
     if (windowBox) windowBox.textContent = "加载中…";
     Promise.all([api("/api/alerts"), api("/api/ledger"), api("/api/release-window")])
       .then(([alerts, ledger, windowRes]) => {
@@ -1348,49 +1368,94 @@
         if (!a) {
           alertPill.textContent = "暂无";
           alertPill.className = "pill";
-          alertBox.textContent = "还没有 alerts 文件。点「跑日更」生成。";
+          if (alertMeta) alertMeta.innerHTML = "";
+          alertBox.innerHTML = `<div class="empty">还没有 alerts。点「跑日更」生成。</div>`;
         } else {
           const n = a.n_changes != null ? a.n_changes : (a.changes || []).length;
           const notify = !!a.should_notify;
           alertPill.textContent = notify ? `${n} 条需关注` : "无卖/加仓变化";
           alertPill.className = "pill " + (notify ? "warn" : "ok");
-          const lines = (a.lines || []).join("\n") || "—";
-          const md =
-            `as_of ${a.as_of || alerts.as_of}\n\n门控 **${a.liquidity_gate || "—"}** · 推送 ${
-              notify ? "是" : "否"
-            }\n\n${lines}`;
-          alertBox.className = "mono md-body";
-          alertBox.innerHTML = renderMarkdown(md);
+          if (alertMeta) {
+            alertMeta.innerHTML = dailyMetaHtml([
+              { label: "日期", value: a.as_of || alerts.as_of },
+              { label: "门控", value: a.liquidity_gate || "—" },
+              { label: "推送", value: notify ? "是" : "否" },
+              { label: "落盘", value: (a.saved_at || "").replace("T", " ").slice(0, 19) },
+            ]);
+          }
+          const lines = a.lines || [];
+          if (!lines.length) {
+            alertBox.innerHTML = `<div class="daily-item ok"><div class="t">今日无卖出/加仓类变化</div><div class="m">${esc(
+              a.gate_note || a.disclaimer || ""
+            )}</div></div>`;
+          } else {
+            alertBox.innerHTML = lines
+              .map((line) => {
+                const cls = /卖|减仓|加仓|买入/.test(line) ? "warn" : "ok";
+                return `<div class="daily-item ${cls}"><div class="t">${esc(
+                  line
+                )}</div></div>`;
+              })
+              .join("");
+            if (a.gate_note) {
+              alertBox.innerHTML += `<div class="daily-item"><div class="m">${esc(
+                a.gate_note
+              )}</div></div>`;
+            }
+          }
         }
         if (alertMd) {
           alertMd.className = "daily-md md-body";
-          alertMd.innerHTML = renderMarkdown(alerts.latest_md || "");
+          alertMd.innerHTML = renderMarkdown(alerts.latest_md || "_暂无告警原文_");
         }
 
         const L = ledger.ledger;
         if (!L) {
           ledgerPill.textContent = "暂无";
           ledgerPill.className = "pill";
-          ledgerBox.textContent = "还没有纸面台账。点「跑日更」生成。";
+          if (ledgerMeta) ledgerMeta.innerHTML = "";
+          if (ledgerBody) {
+            ledgerBody.innerHTML = `<tr><td colspan="7" class="empty">还没有纸面台账。点「跑日更」生成。</td></tr>`;
+          }
         } else {
           const rows = L.rows || [];
           ledgerPill.textContent = `${rows.length} 行`;
           ledgerPill.className = "pill ok";
-          const summary = rows
-            .map((r) => {
-              const pnl =
-                r.pnl_pct != null && !Number.isNaN(Number(r.pnl_pct))
-                  ? Number(r.pnl_pct).toFixed(2)
-                  : "—";
-              return `- ${r.name || r.code}: ${r.action || "—"} · 浮盈亏 ${pnl}%`;
-            })
-            .join("\n");
-          ledgerBox.className = "mono md-body";
-          ledgerBox.innerHTML = renderMarkdown(
-            `as_of ${L.as_of || ledger.as_of}\n\n门控 **${L.liquidity_gate || "—"}** · 模式 ${
-              L.mode || "—"
-            }\n\n${summary || "（空）"}`
-          );
+          if (ledgerMeta) {
+            ledgerMeta.innerHTML = dailyMetaHtml([
+              { label: "日期", value: L.as_of || ledger.as_of },
+              { label: "门控", value: L.liquidity_gate || "—" },
+              { label: "模式", value: L.mode || "—" },
+            ]);
+          }
+          if (ledgerBody) {
+            if (!rows.length) {
+              ledgerBody.innerHTML = `<tr><td colspan="7" class="empty">（空台账）</td></tr>`;
+            } else {
+              ledgerBody.innerHTML = rows
+                .map((r) => {
+                  const pnl =
+                    r.pnl_pct != null && !Number.isNaN(Number(r.pnl_pct))
+                      ? Number(r.pnl_pct)
+                      : null;
+                  const pnlCls = pnl == null ? "" : pnl >= 0 ? "up" : "down";
+                  const pnlTxt = pnl == null ? "—" : `${pnl.toFixed(2)}%`;
+                  const act = r.action || "—";
+                  return `<tr>
+                    <td><div>${esc(r.name || r.code || "—")}</div><div class="m" style="color:var(--muted);font-size:0.75rem">${esc(
+                      r.code || ""
+                    )}</div></td>
+                    <td><span class="pill ${actionClass(act)}">${esc(act)}</span></td>
+                    <td>${esc(r.cost != null ? Number(r.cost).toFixed(3) : "—")}</td>
+                    <td>${esc(r.last != null ? Number(r.last).toFixed(3) : "—")}</td>
+                    <td class="${pnlCls}">${esc(pnlTxt)}</td>
+                    <td>${esc(r.shares != null ? String(r.shares) : "—")}</td>
+                    <td>${esc(r.confidence || "—")}</td>
+                  </tr>`;
+                })
+                .join("");
+            }
+          }
         }
 
         const st = (windowRes && windowRes.state) || {};
@@ -1400,18 +1465,46 @@
           windowPill.textContent = st.complete ? `完成 ${count}/${target}` : `${count}/${target} 交易日`;
           windowPill.className = "pill " + (st.complete ? "ok" : "warn");
         }
+        if (windowMeta) {
+          windowMeta.innerHTML = dailyMetaHtml([
+            { label: "目标", value: `${target} 交易日` },
+            { label: "已记录", value: String(count) },
+            {
+              label: "更新",
+              value: String(st.updated_at || "").replace("T", " ").slice(0, 19) || "—",
+            },
+          ]);
+        }
         if (windowBox) {
-          windowBox.className = "mono md-body";
-          windowBox.innerHTML = renderMarkdown(
-            windowRes.readme ||
-              (st.days ? "```\n" + JSON.stringify(st.days, null, 2) + "\n```" : "尚无观察记录")
-          );
+          const days = st.days || [];
+          if (!days.length) {
+            windowBox.innerHTML = `<div class="empty">尚无观察记录</div>`;
+          } else {
+            windowBox.innerHTML = days
+              .map((d) => {
+                const c = d.checks || {};
+                const flags = [
+                  c.board_ok ? "board✓" : "board✗",
+                  c.ledger_ok ? "ledger✓" : "ledger✗",
+                  c.alerts_ok ? "alerts✓" : "alerts✗",
+                ].join(" · ");
+                return `<div class="daily-item ${d.n_alert_changes ? "warn" : "ok"}">
+                  <div class="t">${esc(d.as_of || "—")} · 门控 ${esc(d.gate || "—")}</div>
+                  <div class="m">变化 ${esc(String(d.n_alert_changes ?? 0))} · ${esc(flags)}</div>
+                </div>`;
+              })
+              .join("");
+          }
         }
       })
       .catch((e) => {
-        alertBox.textContent = String(e.message || e);
-        ledgerBox.textContent = String(e.message || e);
-        if (windowBox) windowBox.textContent = String(e.message || e);
+        alertBox.innerHTML = `<div class="empty">${esc(String(e.message || e))}</div>`;
+        if (ledgerBody) {
+          ledgerBody.innerHTML = `<tr><td colspan="7" class="empty">${esc(
+            String(e.message || e)
+          )}</td></tr>`;
+        }
+        if (windowBox) windowBox.innerHTML = `<div class="empty">${esc(String(e.message || e))}</div>`;
       });
   }
 
@@ -1448,6 +1541,8 @@
 
   const btnRunDaily = document.getElementById("btnRunDaily");
   if (btnRunDaily) btnRunDaily.onclick = () => runDaily();
+  const btnRefreshDaily = document.getElementById("btnRefreshDaily");
+  if (btnRefreshDaily) btnRefreshDaily.onclick = () => loadDaily();
   const btnDailyChip = document.getElementById("btnDailyChip");
   if (btnDailyChip) {
     btnDailyChip.onclick = (e) => {
