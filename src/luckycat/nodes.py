@@ -507,9 +507,11 @@ def _trader_dry(state: PipelineState) -> dict[str, Any]:
     if cost is not None and in_pf:
         try:
             cost_f = float(cost)
-            # 默认止损：成本下 8%（与减仓启发式同向，可被 exit_rules 覆盖）
+            # 默认止盈/止损：成本 ±8%（研究启发式，可被 exit_rules 覆盖）
+            card["take_profit"] = round(cost_f * 1.08, 3)
             card["stop_loss"] = round(cost_f * 0.92, 3)
         except (TypeError, ValueError):
+            card["take_profit"] = None
             card["stop_loss"] = None
     if (pos or {}).get("max_weight_pct") is not None:
         card["sizing"] = f"上限 {pos.get('max_weight_pct')}% 总资产"
@@ -605,7 +607,7 @@ def _trader_llm(state: PipelineState) -> dict[str, Any]:
     card = {**base, **{k: raw[k] for k in raw if k in base or k in (
         "action", "confidence", "horizon", "entry_rules", "exit_rules",
         "add_rules", "invalid_if", "evidence", "position_context",
-        "one_liner", "price_band", "stop_loss", "sizing",
+        "one_liner", "price_band", "take_profit", "stop_loss", "sizing",
     )}}
     card["code"] = code
     card["name"] = name
@@ -707,13 +709,20 @@ def accumulate_signal(state: PipelineState) -> dict[str, Any]:
         card["run_id"] = getattr(rec, "run_id", None)
     signals[code] = card
     audits[code] = state.get("audit") or {}
-    # 落盘单票
+    # 落盘单票（Postgres 为主，文件双写过渡）
     as_of = state.get("as_of") or _today()
-    out_dir = paths.SIGNALS / code.replace(".", "_")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / f"{as_of}.json").write_text(
-        json.dumps(signals[code], ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    from .db.config import write_files_enabled
+    from .db import repos as db_repos
+    from .db.safe import db_write
+
+    payload = dict(signals[code])
+    if write_files_enabled():
+        out_dir = paths.SIGNALS / code.replace(".", "_")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"{as_of}.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    db_write(lambda s: db_repos.upsert_signal(s, code=code, as_of=as_of, payload=payload))
     return {"signals": signals, "audits": audits, "signal": card}
 
 
@@ -785,7 +794,7 @@ def portfolio_digest(state: PipelineState) -> dict[str, Any]:
         "|-----------|------|------|--------|------------|----------|",
         hold_rows,
     )
-    from .board_view import diff_actions
+    from .board_view import build_action_board, diff_actions
 
     changes = diff_actions(as_of)
     md += "\n## 今日相对昨日的变化提示\n"
@@ -796,7 +805,31 @@ def portfolio_digest(state: PipelineState) -> dict[str, Any]:
     for code, aud in (state.get("audits") or {}).items():
         md += f"- {code}: {aud.get('verdict')} {aud.get('issues')}\n"
 
-    paths.PORTFOLIO_BOARDS.mkdir(parents=True, exist_ok=True)
+    from .db.config import write_files_enabled
+    from .db import repos as db_repos
+    from .db.safe import db_write
+
+    board_json = build_action_board(
+        signals,
+        as_of=as_of,
+        gate=gate,
+        gate_note=state.get("gate_note"),
+        mode=state.get("mode") or "dry_run",
+        intent=state.get("intent") or "portfolio_review",
+        audits=state.get("audits") or {},
+        changes=changes,
+    )
     board_path = paths.PORTFOLIO_BOARDS / f"{as_of}.md"
-    board_path.write_text(md, encoding="utf-8")
+    if write_files_enabled():
+        paths.PORTFOLIO_BOARDS.mkdir(parents=True, exist_ok=True)
+        board_path.write_text(md, encoding="utf-8")
+    db_write(
+        lambda s: db_repos.upsert_digest(
+            s,
+            as_of=as_of,
+            board_md=md,
+            board_json=board_json,
+            path=str(board_path),
+        )
+    )
     return {"board_md": md, "board_path": str(board_path), "board_changes": changes}

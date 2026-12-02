@@ -1,0 +1,22 @@
+[Unit]
+Description=LuckyCat intraday watch (paper; no auto trading)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/luckycat
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONPATH=/opt/luckycat/src
+Environment=PYTHONUNBUFFERED=1
+# 阈值、间隔、日调用上限都在 .env 的 WATCH_* 里；改完 systemctl restart luckycat-watch
+EnvironmentFile=-/opt/luckycat/.env
+# 进程自己判断交易日和 9:30-11:30、13:00-15:00 时段，其余时间只写心跳
+ExecStart=/opt/luckycat/.venv/bin/python -m luckycat watch-loop
+Restart=always
+RestartSec=15
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

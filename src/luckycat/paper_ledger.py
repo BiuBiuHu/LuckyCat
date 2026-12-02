@@ -70,17 +70,27 @@ def write_paper_ledger(result: dict[str, Any]) -> dict[str, Any]:
         "board_changes": result.get("board_changes") or [],
     }
 
+    from .db.config import write_files_enabled
+    from .db import repos as db_repos
+    from .db.safe import db_read, db_write
+
     primary = ledger_dir() / f"{as_of}.json"
     legacy = _legacy_dir() / f"{as_of}.json"
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
-    primary.write_text(text, encoding="utf-8")
-    legacy.write_text(text, encoding="utf-8")
+    if write_files_enabled():
+        text = json.dumps(payload, ensure_ascii=False, indent=2)
+        primary.write_text(text, encoding="utf-8")
+        legacy.write_text(text, encoding="utf-8")
+        ndjson = ledger_dir() / "ledger.ndjson"
+        with ndjson.open("a", encoding="utf-8") as f:
+            f.write(
+                json.dumps(
+                    {"as_of": as_of, "n": len(rows), "gate": payload["liquidity_gate"]},
+                    ensure_ascii=False,
+                )
+            )
+            f.write("\n")
 
-    # 追加 NDJSON 便于事后对账扫
-    ndjson = ledger_dir() / "ledger.ndjson"
-    with ndjson.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"as_of": as_of, "n": len(rows), "gate": payload["liquidity_gate"]}, ensure_ascii=False))
-        f.write("\n")
+    db_write(lambda s: db_repos.upsert_ledger(s, as_of=as_of, payload=payload))
 
     return {
         "as_of": as_of,
@@ -90,7 +100,7 @@ def write_paper_ledger(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_ledger(as_of: str) -> dict[str, Any] | None:
+def _load_ledger_files(as_of: str) -> dict[str, Any] | None:
     for base in (ledger_dir(), _legacy_dir()):
         p = base / f"{as_of}.json"
         if p.exists():
@@ -99,3 +109,13 @@ def load_ledger(as_of: str) -> dict[str, Any] | None:
             except Exception:  # noqa: BLE001
                 return None
     return None
+
+
+def load_ledger(as_of: str) -> dict[str, Any] | None:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    row = db_read(lambda s: db_repos.load_ledger_row(s, as_of), default=None)
+    if row is not None:
+        return row
+    return _load_ledger_files(as_of)

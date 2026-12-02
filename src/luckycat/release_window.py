@@ -10,6 +10,8 @@ from typing import Any
 from . import paths
 from .trading_calendar import is_trading_day
 
+# Any used in db_write callback typing below
+
 TZ = timezone(timedelta(hours=8))
 TARGET_DAYS = 3
 
@@ -24,24 +26,33 @@ def window_state_path() -> Path:
     return window_dir() / "state.json"
 
 
-def load_window_state() -> dict[str, Any]:
+def _empty_window_state() -> dict[str, Any]:
+    return {
+        "target_trading_days": TARGET_DAYS,
+        "started_at": None,
+        "days": [],
+        "complete": False,
+    }
+
+
+def _load_window_state_files() -> dict[str, Any]:
     p = window_state_path()
     if not p.exists():
-        return {
-            "target_trading_days": TARGET_DAYS,
-            "started_at": None,
-            "days": [],
-            "complete": False,
-        }
+        return _empty_window_state()
     try:
         return json.loads(p.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
-        return {
-            "target_trading_days": TARGET_DAYS,
-            "started_at": None,
-            "days": [],
-            "complete": False,
-        }
+        return _empty_window_state()
+
+
+def load_window_state() -> dict[str, Any]:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    row = db_read(lambda s: db_repos.load_release_window_state(s), default=None)
+    if row is not None:
+        return row
+    return _load_window_state_files()
 
 
 def record_observation(daily_result: dict[str, Any]) -> dict[str, Any]:
@@ -84,8 +95,13 @@ def record_observation(daily_result: dict[str, Any]) -> dict[str, Any]:
         },
     }
 
+    from .db.config import write_files_enabled
+    from .db import repos as db_repos
+    from .db.safe import db_write
+
     day_path = window_dir() / f"{as_of}.json"
-    day_path.write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding="utf-8")
+    if write_files_enabled():
+        day_path.write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding="utf-8")
 
     state = load_window_state()
     if not state.get("started_at"):
@@ -101,20 +117,15 @@ def record_observation(daily_result: dict[str, Any]) -> dict[str, Any]:
         }
     )
     days.sort(key=lambda x: x["as_of"])
-    # 只计交易日
     trading_days = [d for d in days if is_trading_day(d["as_of"])]
     state["days"] = days
     state["trading_day_count"] = len(trading_days)
     state["target_trading_days"] = TARGET_DAYS
     state["complete"] = len(trading_days) >= TARGET_DAYS
     state["updated_at"] = entry["recorded_at"]
-    window_state_path().write_text(
-        json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
 
-    # 人读摘要
     md = [
-        f"# 试运行观察窗口",
+        "# 试运行观察窗口",
         "",
         f"- 目标交易日数：{TARGET_DAYS}",
         f"- 已记录交易日：{state['trading_day_count']}",
@@ -129,5 +140,15 @@ def record_observation(daily_result: dict[str, Any]) -> dict[str, Any]:
             f"- {d['as_of']} · 门控 {d.get('gate')} · 变化 {d.get('n_alert_changes')} · "
             f"board={'✓' if c.get('board_ok') else '×'} ledger={'✓' if c.get('ledger_ok') else '×'}"
         )
-    (window_dir() / "README.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    if write_files_enabled():
+        window_state_path().write_text(
+            json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        (window_dir() / "README.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+
+    def _persist(session: Any) -> None:
+        db_repos.upsert_release_window_day(session, as_of=as_of, payload=entry)
+        db_repos.save_release_window_state(session, state)
+
+    db_write(_persist)
     return state

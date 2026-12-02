@@ -45,6 +45,10 @@ def summarize_portfolio(portfolio: dict[str, Any]) -> dict[str, Any]:
         total_cost += cost_v
         total_day_pnl += day_pnl
         weight = round(mv_f / total_mv * 100, 2) if False else None  # filled below
+        pnl_vs_cost_amt = round(mv_f - cost_v, 2) if last_f is not None else None
+        pnl_pct = pos.get("pnl_pct_vs_cost")
+        if pnl_pct is None and cost_v:
+            pnl_pct = round((mv_f / cost_v - 1) * 100, 2)
         rows.append(
             {
                 "code": pos.get("code"),
@@ -55,7 +59,8 @@ def summarize_portfolio(portfolio: dict[str, Any]) -> dict[str, Any]:
                 "market_value": mv_f if mv is not None else None,
                 "day_pnl": pos.get("day_pnl"),
                 "day_pnl_pct": pos.get("day_pnl_pct"),
-                "pnl_pct_vs_cost": pos.get("pnl_pct_vs_cost"),
+                "pnl_pct_vs_cost": pnl_pct,
+                "pnl_vs_cost": pnl_vs_cost_amt,
                 "max_weight_pct": pos.get("max_weight_pct"),
                 "notes": pos.get("notes"),
                 "quote_source": pos.get("quote_source"),

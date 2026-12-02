@@ -17,13 +17,23 @@ def _today() -> str:
     return datetime.now(TZ).strftime("%Y-%m-%d")
 
 
-def list_board_dates() -> list[str]:
+def _list_board_dates_files() -> list[str]:
     if not paths.PORTFOLIO_BOARDS.exists():
         return []
-    dates = sorted(
+    return sorted(
         p.stem for p in paths.PORTFOLIO_BOARDS.glob("*.md") if p.stem[:4].isdigit()
     )
-    return dates
+
+
+def list_board_dates() -> list[str]:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    db_dates = db_read(lambda s: db_repos.list_digest_as_ofs(s), default=None)
+    file_dates = _list_board_dates_files()
+    if db_dates:
+        return sorted(set(db_dates) | set(file_dates))
+    return file_dates
 
 
 def list_signal_files(as_of: str | None = None) -> list[Path]:
@@ -45,10 +55,14 @@ def list_signal_files(as_of: str | None = None) -> list[Path]:
 
 
 def latest_as_of() -> str:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    db_latest = db_read(lambda s: db_repos.latest_signal_as_of(s), default=None)
     dates = list_board_dates()
-    if dates:
-        return dates[-1]
-    # fallback: newest signal date
+    candidates = [x for x in (db_latest, dates[-1] if dates else None) if x]
+    if candidates:
+        return max(candidates)
     newest: str | None = None
     for p in list_signal_files():
         if newest is None or p.stem > newest:
@@ -56,8 +70,7 @@ def latest_as_of() -> str:
     return newest or _today()
 
 
-def load_signals(as_of: str | None = None) -> dict[str, Any]:
-    as_of = as_of or latest_as_of()
+def _load_signals_files(as_of: str) -> dict[str, Any]:
     cards: dict[str, Any] = {}
     for p in list_signal_files(as_of):
         try:
@@ -67,6 +80,17 @@ def load_signals(as_of: str | None = None) -> dict[str, Any]:
         code = card.get("code") or p.parent.name.replace("_", ".")
         cards[code] = card
     return {"as_of": as_of, "signals": cards}
+
+
+def load_signals(as_of: str | None = None) -> dict[str, Any]:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    as_of = as_of or latest_as_of()
+    packed = db_read(lambda s: db_repos.load_signals_as_of(s, as_of), default=None)
+    if packed is not None and packed.get("signals"):
+        return packed
+    return _load_signals_files(as_of)
 
 
 def _bucket_action(action: str | None, gate: str | None) -> str:
@@ -185,14 +209,28 @@ def _signal_for_position(
     return None
 
 
-def enrich_signal_display(card: dict[str, Any] | None) -> dict[str, Any]:
-    """为前端行内信号补齐价位/止损/一句话（兼容旧卡缺字段）。"""
+def enrich_signal_display(
+    card: dict[str, Any] | None,
+    *,
+    cost: float | None = None,
+) -> dict[str, Any]:
+    """为前端行内信号补齐价位/止盈/止损/一句话（兼容旧卡缺字段）。"""
     if not card:
+        take = None
+        stop = None
+        if cost is not None:
+            try:
+                c = float(cost)
+                take = round(c * 1.08, 3)
+                stop = round(c * 0.92, 3)
+            except (TypeError, ValueError):
+                pass
         return {
             "action": "观望",
             "confidence": None,
             "price_band": None,
-            "stop_loss": None,
+            "take_profit": take,
+            "stop_loss": stop,
             "sizing": None,
             "one_liner": "暂无信号卡，待复盘更新",
             "evidence": [],
@@ -213,6 +251,28 @@ def enrich_signal_display(card: dict[str, Any] | None) -> dict[str, Any]:
             if "止损" in str(r) or "减仓" in str(r):
                 stop = r
                 break
+    take = card.get("take_profit")
+    if take is None:
+        for r in card.get("exit_rules") or []:
+            if "止盈" in str(r):
+                take = r
+                break
+    # 旧卡缺字段：用持仓成本 ±8% 补齐数值止盈/止损（研究启发式，非承诺）
+    cost_f = cost
+    if cost_f is None:
+        try:
+            cost_f = float((card.get("position_context") or {}).get("cost"))
+        except (TypeError, ValueError):
+            cost_f = None
+    if cost_f is not None:
+        try:
+            c = float(cost_f)
+            if take is None:
+                take = round(c * 1.08, 3)
+            if stop is None:
+                stop = round(c * 0.92, 3)
+        except (TypeError, ValueError):
+            pass
     one = card.get("one_liner")
     if not one:
         for e in card.get("evidence") or []:
@@ -224,6 +284,7 @@ def enrich_signal_display(card: dict[str, Any] | None) -> dict[str, Any]:
         "action": card.get("action") or "观望",
         "confidence": card.get("confidence"),
         "price_band": band,
+        "take_profit": take,
         "stop_loss": stop,
         "sizing": card.get("sizing"),
         "one_liner": one,
@@ -252,7 +313,7 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     for pos in hold.get("positions") or []:
         card = _signal_for_position(pos, signals)
-        sig = enrich_signal_display(card)
+        sig = enrich_signal_display(card, cost=pos.get("cost"))
         rows.append(
             {
                 "code": pos.get("code"),
@@ -264,6 +325,7 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
                 "day_pnl": pos.get("day_pnl"),
                 "day_pnl_pct": pos.get("day_pnl_pct"),
                 "pnl_pct_vs_cost": pos.get("pnl_pct_vs_cost"),
+                "pnl_vs_cost": pos.get("pnl_vs_cost"),
                 "weight_pct": pos.get("weight_pct"),
                 "max_weight_pct": pos.get("max_weight_pct"),
                 "is_etf": bool(pos.get("is_etf")),
@@ -285,9 +347,13 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
 
 
 def previous_as_of(as_of: str) -> str | None:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
     dates = list_board_dates()
-    # also include signal-only dates
     sig_dates = set()
+    db_sig_dates = db_read(lambda s: db_repos.list_signal_as_ofs(s), default=None) or []
+    sig_dates.update(db_sig_dates)
     if paths.SIGNALS.exists():
         for d in paths.SIGNALS.iterdir():
             if d.is_dir():

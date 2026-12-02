@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -93,21 +94,35 @@ def write_alerts(result: dict[str, Any]) -> dict[str, Any]:
         "board_path": result.get("board_path"),
         "disclaimer": "研究信号变化提示，非投资建议。",
     }
+    # 盘中盯盘先于日更写入同一文件，日更重写时必须带上。
+    intraday = load_intraday_alerts(as_of)
+    if intraday:
+        payload["intraday"] = intraday
+
+    from .db.config import write_files_enabled
+    from .db import repos as db_repos
+    from .db.safe import db_write
 
     out = alerts_dir() / f"{as_of}.json"
-    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-
     latest_md = alerts_dir() / "latest.md"
-    md = [f"# 动作变化提示 {as_of}", "", f"> 门控：{payload['liquidity_gate']}", ""]
+    md_lines = [f"# 动作变化提示 {as_of}", "", f"> 门控：{payload['liquidity_gate']}", ""]
     if changes:
-        md.append("## 需关注（相对昨日）")
+        md_lines.append("## 需关注（相对昨日）")
         for c in changes:
-            md.append(f"- {c['text']}")
+            md_lines.append(f"- {c['text']}")
     else:
-        md.append("## 今日无卖出/加仓类动作变化")
+        md_lines.append("## 今日无卖出/加仓类动作变化")
         for line in lines[:8]:
-            md.append(f"- {line}")
-    latest_md.write_text("\n".join(md) + "\n", encoding="utf-8")
+            md_lines.append(f"- {line}")
+    md_text = "\n".join(md_lines) + "\n"
+
+    if write_files_enabled():
+        out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        latest_md.write_text(md_text, encoding="utf-8")
+
+    db_write(
+        lambda s: db_repos.upsert_alert(s, as_of=as_of, payload=payload, latest_md=md_text)
+    )
 
     return {
         "as_of": as_of,
@@ -119,7 +134,7 @@ def write_alerts(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_alerts(as_of: str) -> dict[str, Any] | None:
+def _load_alerts_files(as_of: str) -> dict[str, Any] | None:
     p = alerts_dir() / f"{as_of}.json"
     if not p.exists():
         return None
@@ -127,3 +142,75 @@ def load_alerts(as_of: str) -> dict[str, Any] | None:
         return json.loads(p.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
         return None
+
+
+def load_alerts(as_of: str) -> dict[str, Any] | None:
+    from .db import repos as db_repos
+    from .db.safe import db_read
+
+    row = db_read(lambda s: db_repos.load_alert_row(s, as_of), default=None)
+    if row is not None:
+        return row
+    return _load_alerts_files(as_of)
+
+
+def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_intraday_alerts(as_of: str) -> list[dict[str, Any]]:
+    data = load_alerts(as_of) or {}
+    items = data.get("intraday")
+    return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+
+def append_intraday_alert(as_of: str, item: dict[str, Any]) -> dict[str, Any]:
+    """盘中盯盘事件写入当日 alerts 的 intraday 列表；同一 id 覆盖而不是重复追加。"""
+    from .db.config import write_files_enabled
+    from .db import repos as db_repos
+    from .db.safe import db_write
+
+    out = alerts_dir() / f"{as_of}.json"
+    payload = load_alerts(as_of) or {
+        "as_of": as_of,
+        "liquidity_gate": None,
+        "should_notify": False,
+        "priority_order": "卖出/减仓 > 加仓 > 其他",
+        "changes": [],
+        "lines": [],
+        "disclaimer": "研究信号变化提示，非投资建议。",
+    }
+    items = [x for x in (payload.get("intraday") or []) if isinstance(x, dict)]
+    item_id = item.get("id")
+    replaced = False
+    if item_id:
+        for i, old in enumerate(items):
+            if old.get("id") == item_id:
+                items[i] = item
+                replaced = True
+                break
+    if not replaced:
+        items.append(item)
+    payload["intraday"] = items
+    payload["intraday_saved_at"] = datetime.now(TZ).strftime("%Y-%m-%dT%H:%M:%S%z")
+    if write_files_enabled():
+        _write_json_atomic(out, payload)
+
+    def _db_upsert(s):
+        # 保留已有 latest_md，避免盘中追加把日更 markdown 冲掉
+        existing = db_repos.load_alert_row(s, as_of)
+        prev_md = None
+        # load_alert_row 只回 payload；直接读 ORM 太重，用文件侧 latest.md 兜底
+        md_path = alerts_dir() / "latest.md"
+        if md_path.exists():
+            try:
+                prev_md = md_path.read_text(encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                prev_md = None
+        db_repos.upsert_alert(s, as_of=as_of, payload=payload, latest_md=prev_md)
+        return existing
+
+    db_write(_db_upsert)
+    return {"path": str(out), "n_intraday": len(items), "replaced": replaced}

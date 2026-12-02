@@ -30,6 +30,8 @@ internal/release-window/*
 !internal/release-window/.gitkeep
 internal/runs/
 internal/conversations/
+internal/watch/*
+!internal/watch/.gitkeep
 data/paper-ledger/
 data/portfolio/
 logs/

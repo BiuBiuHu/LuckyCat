@@ -33,36 +33,29 @@ from luckycat.board_view import (  # noqa: E402
     save_latest_pipeline,
 )
 from luckycat.portfolio_view import refresh_and_persist, snapshot  # noqa: E402
+from luckycat.run_lock import pipeline_lock  # noqa: E402
 
 TZ = timezone(timedelta(hours=8))
 
 _lock = threading.Lock()
 _state: dict[str, Any] = {
     "refreshing": False,
-    "running": False,
-    "last_error": None,
+    # running / last_error 以 pipeline_lock 为准（见 _status）
 }
 _clients: set[WebSocket] = set()
 _clients_lock = asyncio.Lock()
-# conversation_id → 取消标记（研究过程可中断）
-_cancel_flags: dict[str, bool] = {}
-_cancel_lock = threading.Lock()
 
 
 def _request_cancel(conversation_id: str) -> None:
-    with _cancel_lock:
-        _cancel_flags[conversation_id] = True
+    pipeline_lock.request_cancel(conversation_id)
 
 
 def _clear_cancel(conversation_id: str) -> None:
-    with _cancel_lock:
-        _cancel_flags.pop(conversation_id, None)
+    pipeline_lock.clear_cancel(conversation_id)
 
 
 def _is_cancelled(conversation_id: str) -> bool:
-    with _cancel_lock:
-        return bool(_cancel_flags.get(conversation_id))
-
+    return pipeline_lock.is_cancelled(conversation_id)
 
 class RunPortfolioBody(BaseModel):
     mode: str = "dry_run"
@@ -105,7 +98,11 @@ class ChatCancelBody(BaseModel):
 
 def _status() -> dict[str, Any]:
     with _lock:
-        return dict(_state)
+        st = dict(_state)
+    snap = pipeline_lock.snapshot()
+    st["running"] = snap["running"]
+    st["last_error"] = snap["last_error"]
+    return st
 
 
 async def _broadcast(obj: dict[str, Any]) -> None:
@@ -200,6 +197,17 @@ def api_status() -> dict[str, Any]:
         st["feishu_configured"] = False
         st["wechat_configured"] = False
         st["release_window_error"] = str(e)
+    try:
+        from luckycat.db.config import database_url, db_enabled, dual_write_enabled
+        from luckycat.db.engine import db_ping
+
+        st["db_enabled"] = db_enabled()
+        st["db_configured"] = bool(database_url())
+        st["db_dual_write"] = dual_write_enabled()
+        st["db"] = db_ping()
+    except Exception as e:  # noqa: BLE001
+        st["db_enabled"] = False
+        st["db_error"] = str(e)
     return st
 
 
@@ -259,6 +267,17 @@ def api_alerts(as_of: str | None = None) -> dict[str, Any]:
     }
 
 
+@app.get("/api/watch/status")
+def api_watch_status() -> dict[str, Any]:
+    """盘中盯盘：上次/下次运行、今日触发数、今日模型调用数、最近盘中提醒。"""
+    from luckycat.intraday_watch import status
+
+    try:
+        return status()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+
+
 @app.get("/api/ledger")
 def api_ledger(as_of: str | None = None) -> dict[str, Any]:
     """阶段 3：纸面台账快照。"""
@@ -288,12 +307,11 @@ def _do_refresh() -> dict[str, Any]:
         if _state["refreshing"]:
             raise RuntimeError("已有刷新在进行中")
         _state["refreshing"] = True
-        _state["last_error"] = None
+    pipeline_lock.set_error(None)
     try:
         return refresh_and_persist()
     except Exception as e:  # noqa: BLE001
-        with _lock:
-            _state["last_error"] = str(e)
+        pipeline_lock.set_error(str(e))
         raise
     finally:
         with _lock:
@@ -303,11 +321,7 @@ def _do_refresh() -> dict[str, Any]:
 def _do_run_portfolio(*, gate: str | None, mode: str) -> dict[str, Any]:
     from luckycat.graph import run_portfolio
 
-    with _lock:
-        if _state["running"]:
-            raise RuntimeError("已有流水线在运行")
-        _state["running"] = True
-        _state["last_error"] = None
+    gen = pipeline_lock.acquire()
     try:
         today = datetime.now(TZ).strftime("%Y-%m-%d")
         result = run_portfolio(mode=mode or "dry_run", as_of=today, liquidity_gate=gate)
@@ -315,12 +329,10 @@ def _do_run_portfolio(*, gate: str | None, mode: str) -> dict[str, Any]:
         save_latest_pipeline(summary)
         return summary
     except Exception as e:  # noqa: BLE001
-        with _lock:
-            _state["last_error"] = str(e)
+        pipeline_lock.set_error(str(e))
         raise
     finally:
-        with _lock:
-            _state["running"] = False
+        pipeline_lock.release(gen)
 
 
 def _do_run_symbol(code: str, *, mode: str) -> dict[str, Any]:
@@ -471,16 +483,14 @@ def _do_chat(
     verify: bool,
     step_queue: list[dict[str, Any]] | None = None,
     manage_lock: bool = True,
+    lock_generation: int | None = None,
 ) -> dict[str, Any]:
     from luckycat.chat_runner import run_chat
 
     cid = conversation_id or ""
+    gen = lock_generation
     if manage_lock:
-        with _lock:
-            if _state["running"]:
-                raise RuntimeError("已有流水线在运行")
-            _state["running"] = True
-            _state["last_error"] = None
+        gen = pipeline_lock.acquire()
     if cid:
         _clear_cancel(cid)
     try:
@@ -503,15 +513,13 @@ def _do_chat(
             should_cancel=(lambda: _is_cancelled(cid)) if cid else None,
         )
     except Exception as e:  # noqa: BLE001
-        with _lock:
-            _state["last_error"] = str(e)
+        pipeline_lock.set_error(str(e))
         raise
     finally:
         if cid:
             _clear_cancel(cid)
         if manage_lock:
-            with _lock:
-                _state["running"] = False
+            pipeline_lock.release(gen)
 
 
 async def _job_chat(
@@ -521,12 +529,11 @@ async def _job_chat(
     mode: str,
     verify: bool,
 ) -> dict[str, Any] | None:
-    with _lock:
-        if _state["running"]:
-            await _broadcast({"type": "error", "message": "已有流水线在运行"})
-            return None
-        _state["running"] = True
-        _state["last_error"] = None
+    try:
+        gen = pipeline_lock.acquire()
+    except RuntimeError:
+        await _broadcast({"type": "error", "message": "已有流水线在运行"})
+        return None
 
     await _broadcast(
         {
@@ -559,8 +566,7 @@ async def _job_chat(
                         }
                     )
             await asyncio.sleep(0.05)
-            with _lock:
-                still = _state["running"]
+            still = pipeline_lock.snapshot()["running"]
             if not still and idx >= len(step_queue):
                 break
 
@@ -574,6 +580,7 @@ async def _job_chat(
             verify=verify,
             step_queue=step_queue,
             manage_lock=False,
+            lock_generation=gen,
         )
         await asyncio.sleep(0.12)
         await _broadcast({"type": "chat_result", "data": out})
@@ -587,8 +594,7 @@ async def _job_chat(
         await _broadcast({"type": "error", "message": str(e)})
         return None
     finally:
-        with _lock:
-            _state["running"] = False
+        pipeline_lock.release(gen)
         await asyncio.sleep(0.15)
         pump_task.cancel()
         await _broadcast({"type": "status", "data": _status()})
@@ -645,8 +651,7 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
                         }
                     )
                 await asyncio.sleep(0.05)
-                with _lock:
-                    still = _state["running"]
+                still = pipeline_lock.snapshot()["running"]
                 if not still and idx >= len(step_queue):
                     break
 
@@ -690,18 +695,17 @@ async def api_chat_stream(body: ChatBody):
     def sse(event: str, data: dict[str, Any]) -> str:
         return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
-    async def gen():
+    async def event_gen():
         yield sse(
             "meta",
             {"conversation_id": conversation_id, "mode": mode, "running": True},
         )
-        with _lock:
-            if _state["running"]:
-                yield sse("error", {"message": "已有流水线在运行", "step": "busy"})
-                yield sse("done", {"ok": False})
-                return
-            _state["running"] = True
-            _state["last_error"] = None
+        try:
+            lock_gen = pipeline_lock.acquire()
+        except RuntimeError:
+            yield sse("error", {"message": "已有流水线在运行", "step": "busy"})
+            yield sse("done", {"ok": False})
+            return
 
         pump_alive = True
 
@@ -719,8 +723,7 @@ async def api_chat_stream(body: ChatBody):
                     # store for outer gen via queue
                     await out_q.put(yield_evt)
                 await asyncio.sleep(0.04)
-                with _lock:
-                    still = _state["running"]
+                still = pipeline_lock.snapshot()["running"]
                 if not still and idx >= len(step_queue):
                     break
             await out_q.put(None)
@@ -736,6 +739,7 @@ async def api_chat_stream(body: ChatBody):
             verify=body.verify,
             step_queue=step_queue,
             manage_lock=False,
+            lock_generation=lock_gen,
         )
         last_ping = time.monotonic()
         try:
@@ -792,13 +796,13 @@ async def api_chat_stream(body: ChatBody):
             yield sse("done", {"ok": True, "run_id": out.get("run_id")})
         finally:
             pump_alive = False
-            with _lock:
-                _state["running"] = False
+            # 正常/异常结束：按 generation 释放；若已被 cancel force_release，则 no-op
+            pipeline_lock.release(lock_gen)
             pump_task.cancel()
             await _broadcast({"type": "status", "data": _status()})
 
     return StreamingResponse(
-        gen(),
+        event_gen(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -813,8 +817,9 @@ def api_chat_cancel(body: ChatCancelBody) -> dict[str, Any]:
     cid = (body.conversation_id or "").strip()
     if not cid:
         raise HTTPException(400, "缺少 conversation_id")
-    _request_cancel(cid)
-    return {"ok": True, "conversation_id": cid, "cancel_requested": True}
+    # 必须同时标 conversation 取消 + 清全局 running，否则前端会一直卡「已有流水线在运行」
+    out = pipeline_lock.cancel_and_unlock(cid)
+    return {"ok": True, **out}
 
 
 @app.get("/api/runs")

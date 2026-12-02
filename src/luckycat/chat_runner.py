@@ -263,6 +263,15 @@ def _assistant_blurb(summary: dict[str, Any], *, intent: str, code: str | None =
 
 def _load_prev_signal(code: str) -> dict[str, Any] | None:
     try:
+        from .board_view import load_signals, latest_as_of
+
+        packed = load_signals(latest_as_of())
+        card = (packed.get("signals") or {}).get(code)
+        if card:
+            return card
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         out_dir = paths.SIGNALS / code.replace(".", "_")
         if not out_dir.is_dir():
             return None
@@ -565,7 +574,9 @@ def run_chat(
                 _write_json(cdir / f"signal-{code.replace('.', '_')}.json", card_with_run)
                 # 回链信号卡
                 try:
-                    sig_path = paths.SIGNALS / code.replace(".", "_") / f"{(card.get('as_of') or summary.get('as_of') or 'latest')}.json"
+                    as_of_sig = card.get("as_of") or summary.get("as_of") or "latest"
+                    sig_path = paths.SIGNALS / code.replace(".", "_") / f"{as_of_sig}.json"
+                    on_disk = dict(card_with_run)
                     if sig_path.is_file():
                         on_disk = json.loads(sig_path.read_text(encoding="utf-8"))
                         on_disk["run_id"] = recorder.run_id
@@ -573,6 +584,14 @@ def run_chat(
                             json.dumps(on_disk, ensure_ascii=False, indent=2),
                             encoding="utf-8",
                         )
+                    from .db import repos as db_repos
+                    from .db.safe import db_write
+
+                    db_write(
+                        lambda s: db_repos.upsert_signal(
+                            s, code=code, as_of=as_of_sig, payload=on_disk
+                        )
+                    )
                 except Exception:  # noqa: BLE001
                     pass
             _update_meta(cdir, conversation_id, {report_name: title})

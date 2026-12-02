@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,650&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./chat.css" />
+  <link rel="stylesheet" href="./chat.css?v=20261202-console-layout" />
   <script>
     window.__LUCKYCAT__ = window.__LUCKYCAT__ || { apiBase: "", wsUrl: "" };
   </script>
@@ -24,9 +24,9 @@
       </div>
       <nav class="rail-nav">
         <button type="button" class="nav-item active" data-view="holdings">持仓大盘</button>
-        <button type="button" class="nav-item" data-view="chat">对话</button>
+        <button type="button" class="nav-item" data-view="chat">对话 · 控制台</button>
         <button type="button" class="nav-item" data-view="daily">日更 · 告警</button>
-        <a class="nav-item link" href="/console/">调试控制台</a>
+        <a class="nav-item link" href="/console/">旧版调试台</a>
       </nav>
       <div class="rail-foot">
         <div class="cap" id="modeHint">检测中…</div>
@@ -59,10 +59,11 @@
               <th>名称</th>
               <th>成本</th>
               <th>现价</th>
-              <th>盈亏</th>
+              <th>相对成本盈亏</th>
+              <th>当日盈亏</th>
               <th>仓位</th>
               <th>今日信号</th>
-              <th>价位 · 止损</th>
+              <th>价位 · 止盈/止损</th>
               <th></th>
             </tr>
           </thead>
@@ -74,13 +75,13 @@
     <main class="stage hidden" id="view-chat">
       <header class="stage-head">
         <div>
-          <h1>对话</h1>
-          <p class="hint">自然语言触发持仓复盘 / 单票深研；产出为研究信号，不构成投资建议。顾问右栏将在下一期接入 create_agent。</p>
+          <h1>对话 · 控制台</h1>
+          <p class="hint">复盘 / 深研过程在此追问；右侧查看报告与文件。研究信号 ≠ 投资建议。</p>
         </div>
         <div class="head-meta">
           <span class="dot live" id="statusDot"></span>
           <span id="statusText">连接中…</span>
-          <a class="ghost" href="/console/">旧版控制台</a>
+          <a class="ghost" href="/console/">旧版调试台</a>
         </div>
       </header>
 
@@ -148,31 +149,22 @@
         <div class="empty">点持仓行的「为何」查看 FACT、推理与失效条件。</div>
       </div>
       <div class="files-head hidden" id="sideHeadFiles">
-        <h2>本对话文件 · <span id="fileCount">0</span></h2>
+        <h2>报告 · 文件 · <span id="fileCount">0</span></h2>
         <button type="button" class="ghost" id="btnClearConv" title="新开对话">新对话</button>
       </div>
       <div class="file-list hidden" id="fileList">
-        <div class="empty">跑完一轮后，报告会出现在这里。</div>
+        <div class="empty">跑完一轮后，报告会出现在这里，可继续在左侧追问。</div>
       </div>
       <div class="preview hidden" id="preview">
         <div class="preview-head">
-          <strong id="previewTitle">预览</strong>
+          <strong id="previewTitle">报告预览</strong>
           <button type="button" class="ghost" id="btnClosePreview">关闭</button>
         </div>
-        <pre id="previewBody"></pre>
+        <div id="previewBody" class="md-body"></div>
       </div>
     </aside>
   </div>
-  <div class="deep-modal hidden" id="deepModal" role="dialog" aria-modal="true" aria-labelledby="deepModalTitle">
-    <div class="sheet">
-      <div class="sheet-head">
-        <h2 id="deepModalTitle">求证 · 深析</h2>
-        <button type="button" class="ghost" id="btnCloseDeep">关闭</button>
-      </div>
-      <div id="deepModalBody"></div>
-    </div>
-  </div>
   <script src="https://cdn.jsdelivr.net/npm/marked@11.1.1/marked.min.js"></script>
-  <script src="./chat.js"></script>
+  <script src="./chat.js?v=20261202-console-layout"></script>
 </body>
 </html>

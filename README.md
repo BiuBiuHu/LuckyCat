@@ -46,6 +46,13 @@ PYTHONPATH=src python -m luckycat notify-test --channel wechat    # 手动测微
 # ECS：bash deploy/systemd/install-daily-timer.sh  → 工作日 16:05 Asia/Shanghai
 # 微信：.env 填 WECHAT_PUSH_PROVIDER + WECHAT_PUSH_TOKEN（见 .env.example）
 
+# 盘中盯盘（交易日 9:30-11:30、13:00-15:00，默认每 5 分钟；规则触发才调模型；只推卖出/减仓）
+PYTHONPATH=src python -m luckycat watch-once                      # 手动跑一轮（时段外自动跳过）
+PYTHONPATH=src python -m luckycat watch-once --force --no-notify  # 时段外调试，不推微信
+PYTHONPATH=src python -m luckycat watch-status                    # 同 GET /api/watch/status
+# ECS：bash deploy/systemd/install-watch-service.sh → 常驻服务 luckycat-watch
+# 阈值、间隔、模型日调用上限：.env 的 WATCH_*（见 .env.example）；关注板块：configs/watchlist.yaml
+
 # —— 推荐：前后端分离（本地 Docker / 未来阿里云 ECS）——
 docker compose up -d --build
 # 浏览器 http://127.0.0.1:8080  → Nginx 静态前端 + 反代 FastAPI(/api,/ws)

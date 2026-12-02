@@ -287,6 +287,14 @@
     });
   }
 
+  function showReportInSide(report) {
+    if (!preview || !previewBody || !report) return;
+    preview.classList.remove("hidden");
+    previewTitle.textContent = report.title || report.filename || "报告预览";
+    previewBody.className = "md-body";
+    previewBody.innerHTML = renderMarkdown(report.markdown || "");
+  }
+
   async function openFile(name, title) {
     if (!conversationId) return;
     const r = await fetch(
@@ -296,7 +304,14 @@
     const text = await r.text();
     preview.classList.remove("hidden");
     previewTitle.textContent = title || name;
-    previewBody.textContent = text;
+    const looksMd = /\.md$/i.test(name) || /^#|\n## /.test(text);
+    if (looksMd) {
+      previewBody.className = "md-body";
+      previewBody.innerHTML = renderMarkdown(text);
+    } else {
+      previewBody.className = "md-body";
+      previewBody.textContent = text;
+    }
   }
 
   function renderReportCard(slot, result) {
@@ -307,27 +322,14 @@
     card.className = "report-card";
     card.innerHTML = `
       <h3 class="title">${esc(report.title || "研究报告")}</h3>
-      <p class="sub">Markdown · ${esc(report.filename || "")} · 意图 ${esc(result.intent || "")} · 门控 ${esc((result.summary || {}).gate || "—")}</p>
+      <p class="sub">已推到右侧栏 · ${esc(report.filename || "")} · 意图 ${esc(result.intent || "")} · 门控 ${esc((result.summary || {}).gate || "—")}</p>
       <div class="report-actions">
-        <button type="button" class="btn" data-act="open">打开报告</button>
+        <button type="button" class="btn" data-act="open">右侧查看</button>
         <button type="button" class="btn" data-act="download">下载</button>
-        <button type="button" class="btn primary" data-act="verify">开始求证 →</button>
+        <button type="button" class="btn primary" data-act="verify">继续求证 →</button>
       </div>`;
     slot.appendChild(card);
-    card.querySelector('[data-act="open"]').onclick = () => {
-      preview.classList.remove("hidden");
-      previewTitle.textContent = report.title || report.filename;
-      if (previewBody.tagName === "PRE") {
-        const div = document.createElement("div");
-        div.id = "previewBody";
-        div.className = "md-body";
-        div.innerHTML = renderMarkdown(report.markdown || "");
-        previewBody.replaceWith(div);
-      } else {
-        previewBody.className = "md-body";
-        previewBody.innerHTML = renderMarkdown(report.markdown || "");
-      }
-    };
+    card.querySelector('[data-act="open"]').onclick = () => showReportInSide(report);
     card.querySelector('[data-act="download"]').onclick = () => {
       const blob = new Blob([report.markdown || ""], { type: "text/markdown;charset=utf-8" });
       const a = document.createElement("a");
@@ -367,6 +369,9 @@
       localStorage.setItem("luckycat.conversation_id", conversationId);
     }
     renderFiles(result.files || []);
+    if (result.report && result.report.markdown) {
+      showReportInSide(result.report);
+    }
     if (result.signal_updated) loadHoldings();
     thread.scrollTop = thread.scrollHeight;
   }
@@ -541,12 +546,16 @@
       } catch {
         return;
       }
+      // SSE 主路径已消费 step/llm；勿再叠 WS 广播，否则思考/正文会双倍拼接
+      const sseActive = !!(abortCtrl || window.__lcChatWait);
       if (msg.type === "chat_step" && msg.data) {
+        if (sseActive) return;
         const d = msg.data;
         if (conversationId && d.conversation_id && d.conversation_id !== conversationId) return;
         if (activePanel) activePanel.upsertStep(d);
       }
       if (msg.type === "chat_llm" && msg.data) {
+        if (sseActive) return;
         const d = msg.data;
         if (conversationId && d.conversation_id && d.conversation_id !== conversationId) return;
         if (activePanel) activePanel.appendStream(d);
@@ -587,13 +596,6 @@
     preview.classList.add("hidden");
   };
   document.getElementById("btnClosePreview").onclick = () => preview.classList.add("hidden");
-  const btnCloseDeep = document.getElementById("btnCloseDeep");
-  if (btnCloseDeep) {
-    btnCloseDeep.onclick = () => {
-      document.getElementById("deepModal").classList.add("hidden");
-      cancelChat();
-    };
-  }
 
   async function restoreConversation() {
     if (!conversationId) return;
@@ -705,6 +707,7 @@
         <p style="margin:0;font-size:0.9rem">${esc(sig.one_liner || "")}</p>
         <div class="sec"><h4>价位 / 止损 / 仓位</h4>
           <div class="mono">价位 ${esc(priceBandText(sig.price_band))}
+止盈 ${esc(sig.take_profit != null ? String(sig.take_profit) : "—")}
 止损 ${esc(sig.stop_loss != null ? String(sig.stop_loss) : "—")}
 建议仓位 ${esc(sig.sizing || (row.max_weight_pct != null ? "上限 " + row.max_weight_pct + "%" : "—"))}</div>
         </div>
@@ -740,36 +743,20 @@
     if (ver) {
       ver.onclick = () => {
         const q = `请对 ${row.name || row.code}（${row.code}）的「${sig.action || "观望"}」信号做求证复核。`;
-        openDeepModal(q, `${row.name || row.code} · 求证深析`);
+        openDeepConsole(q, `${row.name || row.code} · 求证深析`);
       };
     }
   }
 
-  function openDeepModal(query, title) {
-    const modal = document.getElementById("deepModal");
-    const body = document.getElementById("deepModalBody");
-    const titleEl = document.getElementById("deepModalTitle");
-    if (!modal || !body) {
-      showView("chat");
-      sendMessage(query, { verify: true });
-      return;
+  function openDeepConsole(query, title) {
+    // 过程进对话控制台，可追问；报告进右侧栏，不再依赖弹层
+    showView("chat");
+    const suggest = document.getElementById("suggestBox");
+    if (suggest) {
+      suggest.textContent =
+        (title || "求证 · 深析") + " · 过程在下方，报告在右侧；可继续追问。";
     }
-    if (titleEl) titleEl.textContent = title || "求证 · 深析";
-    body.innerHTML = `
-      <div class="conclusion-slot"></div>
-      <div class="exec-host"></div>
-      <div class="body-text" style="margin:8px 0">准备执行…</div>
-      <div class="report-slot"></div>
-      <div class="disclaimer">研究信号 ≠ 投资建议；可能错误或过时；盈亏自负。</div>`;
-    modal.classList.remove("hidden");
-    sendMessage(query, {
-      verify: true,
-      skipUserBubble: true,
-      processHost: body.querySelector(".exec-host"),
-      bodyEl: body.querySelector(".body-text"),
-      conclusionEl: body.querySelector(".conclusion-slot"),
-      reportSlot: body.querySelector(".report-slot"),
-    });
+    sendMessage(query, { verify: true });
   }
 
   function renderDashboard(data) {
@@ -779,8 +766,16 @@
     stats.innerHTML = `
       <div class="stat"><div class="label">总市值</div><div class="value">${money(t.market_value)}</div></div>
       <div class="stat"><div class="label">总成本</div><div class="value">${money(t.cost_value)}</div></div>
-      <div class="stat"><div class="label">相对成本盈亏</div><div class="value ${tone(t.pnl_vs_cost_pct)}">${pct(t.pnl_vs_cost_pct)}<div class="code">${money(t.pnl_vs_cost)}</div></div></div>
-      <div class="stat"><div class="label">当日盈亏</div><div class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}<div class="code">${pct(t.day_pnl_pct)}</div></div></div>
+      <div class="stat stat-pnl">
+        <div class="label">相对成本盈亏</div>
+        <div class="value ${tone(t.pnl_vs_cost)}">${money(t.pnl_vs_cost)}</div>
+        <div class="sub ${tone(t.pnl_vs_cost_pct)}">${pct(t.pnl_vs_cost_pct)}</div>
+      </div>
+      <div class="stat stat-pnl">
+        <div class="label">当日盈亏</div>
+        <div class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}</div>
+        <div class="sub ${tone(t.day_pnl_pct)}">${pct(t.day_pnl_pct)}</div>
+      </div>
       <div class="stat"><div class="label">门控</div><div class="value"><span class="pill gate-${esc(data.liquidity_gate || "")}">${esc(data.liquidity_gate || "—")}</span></div></div>`;
     const disc = document.getElementById("dashDisclaimer");
     if (disc) disc.textContent = data.disclaimer || disc.textContent;
@@ -792,25 +787,48 @@
     const body = document.getElementById("holdBody");
     const rows = data.rows || [];
     if (!rows.length) {
-      body.innerHTML = `<tr><td colspan="8">暂无持仓。请检查 configs/portfolio.yaml。</td></tr>`;
+      body.innerHTML = `<tr><td colspan="9">暂无持仓。请检查 configs/portfolio.yaml。</td></tr>`;
       return;
     }
     body.innerHTML = rows
       .map((row, idx) => {
         const sig = row.signal || {};
         const action = sig.action || "观望";
+        const take =
+          sig.take_profit != null ? String(sig.take_profit) : "—";
         const stop =
           sig.stop_loss != null ? String(sig.stop_loss) : "—";
         const dig = row.is_etf ? 3 : 2;
+        const costAmt =
+          row.pnl_vs_cost != null
+            ? row.pnl_vs_cost
+            : row.last != null && row.cost != null && row.shares != null
+              ? Number(row.last) * Number(row.shares) - Number(row.cost) * Number(row.shares)
+              : null;
         return `<tr data-idx="${idx}">
           <td><div class="name">${esc(row.name || "")}</div><div class="code">${esc(row.code || "")}</div></td>
           <td>${money(row.cost, dig)}</td>
           <td>${money(row.last, dig)}</td>
-          <td class="${tone(row.pnl_pct_vs_cost)}"><div>成本 ${pct(row.pnl_pct_vs_cost)}</div><div class="code">当日 ${money(row.day_pnl)}（${pct(row.day_pnl_pct)}）</div></td>
+          <td>
+            <div class="pnl-stack">
+              <div class="value ${tone(costAmt)}">${money(costAmt)}</div>
+              <div class="sub ${tone(row.pnl_pct_vs_cost)}">${pct(row.pnl_pct_vs_cost)}</div>
+            </div>
+          </td>
+          <td>
+            <div class="pnl-stack">
+              <div class="value ${tone(row.day_pnl)}">${money(row.day_pnl)}</div>
+              <div class="sub ${tone(row.day_pnl_pct)}">${pct(row.day_pnl_pct)}</div>
+            </div>
+          </td>
           <td>${row.weight_pct != null ? money(row.weight_pct) + "%" : "—"}</td>
           <td><span class="pill ${actionClass(action)}">${esc(action)}</span>
             <div class="one-liner">${esc(sig.one_liner || "")}</div></td>
-          <td><div>${esc(priceBandText(sig.price_band))}</div><div class="code">止损 ${esc(stop)}</div></td>
+          <td>
+            <div>${esc(priceBandText(sig.price_band))}</div>
+            <div class="code">止盈 ${esc(take)}</div>
+            <div class="code">止损 ${esc(stop)}</div>
+          </td>
           <td><button type="button" class="why-btn" data-why="${idx}">为何</button></td>
         </tr>`;
       })
@@ -857,6 +875,14 @@
     syncSidePanel(view);
     if (view === "holdings") loadHoldings();
     if (view === "daily") loadDaily();
+    try {
+      const url = new URL(location.href);
+      if (view === "holdings") url.searchParams.delete("view");
+      else url.searchParams.set("view", view);
+      history.replaceState({}, "", url);
+    } catch (_) {
+      /* ignore */
+    }
   }
 
   document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
@@ -1066,7 +1092,14 @@
     })
     .finally(() => {
       connectWs();
-      showView("holdings");
+      let initial = "holdings";
+      try {
+        const v = new URL(location.href).searchParams.get("view");
+        if (v === "chat" || v === "daily" || v === "holdings") initial = v;
+      } catch (_) {
+        /* ignore */
+      }
+      showView(initial);
       if (conversationId) {
         api(`/api/conversations/${encodeURIComponent(conversationId)}/files`)
           .then((d) => renderFiles(d.files || []))
