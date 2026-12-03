@@ -482,6 +482,35 @@ _CHAT_SYSTEM = (
     "用简洁中文回答身份、能力与用法；不要编造行情或买卖建议；"
     "若用户要复盘/深研/盯盘，提示他们直接说出具体需求（如「今日复盘」「513310 怎么样」）。"
 )
+_WEEKDAYS = "一二三四五六日"
+_DATE_ASK = re.compile(
+    r"^(?:今天|今日|现在)(?:是)?(?:几号|哪天|那天|哪一天|那一天|星期几|周几|什么日子|日期)$"
+)
+
+
+def _beijing_today() -> tuple[str, str]:
+    now = _now()
+    label = f"{now.year}年{now.month}月{now.day}日"
+    return label, _WEEKDAYS[now.weekday()]
+
+
+def _chat_system() -> str:
+    label, weekday = _beijing_today()
+    return (
+        f"{_CHAT_SYSTEM}"
+        f"当前日期以北京时间为准：{label}，星期{weekday}。"
+        "用户问今天、几号或星期几时，只使用这个日期。"
+    )
+
+
+def _direct_date_reply(query: str) -> str | None:
+    """日期只按北京时间回答，不交给模型猜。"""
+    q = re.sub(r"\s+", "", (query or "").strip())
+    q = q.strip("？?。！!，,.")
+    if not q or not _DATE_ASK.fullmatch(q):
+        return None
+    label, weekday = _beijing_today()
+    return f"今天是{label}，星期{weekday}（北京时间）。"
 
 _CHAT_FALLBACK = (
     "我是 LuckyCat，帮你做持仓复盘、单票深研与盯盘信号的研究助手（纸面研究，非投资建议）。"
@@ -492,6 +521,9 @@ _CHAT_FALLBACK = (
 def _lightweight_chat_reply(query: str, *, mode: str) -> str:
     """闲聊/身份直答：不启 LangGraph。dry_run 或无 Key 时用固定文案。"""
     q = (query or "").strip()
+    dated = _direct_date_reply(q)
+    if dated:
+        return dated
     if mode != "llm":
         return _CHAT_FALLBACK
     try:
@@ -499,7 +531,7 @@ def _lightweight_chat_reply(query: str, *, mode: str) -> str:
 
         if not llm_ready():
             return _CHAT_FALLBACK
-        return chat_text(system=_CHAT_SYSTEM, user=q or "你好", temperature=0.3, timeout=45.0)
+        return chat_text(system=_chat_system(), user=q or "你好", temperature=0.3, timeout=45.0)
     except Exception:  # noqa: BLE001
         return _CHAT_FALLBACK
 

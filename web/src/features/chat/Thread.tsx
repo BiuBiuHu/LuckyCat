@@ -1,3 +1,4 @@
+import { ChatMarkdown } from "./ChatMarkdown";
 import { ProcessPanel } from "./ProcessPanel";
 import { SignalCardList } from "./SignalCardList";
 import { ReportCard } from "./ReportCard";
@@ -37,7 +38,7 @@ export function Thread({
               {m.conclusion ? (
                 <div className="conclusion-first">
                   <div className="kicker">结论</div>
-                  <div>{m.conclusion}</div>
+                  <ChatMarkdown text={m.conclusion} />
                 </div>
               ) : null}
               <SignalCardList
@@ -57,7 +58,11 @@ export function Thread({
                   />
                 </div>
               )}
-              {m.bodyText ? <div className="body-text">{m.bodyText}</div> : null}
+              {m.bodyText ? (
+                <div className="body-text">
+                  <ChatMarkdown text={m.bodyText} />
+                </div>
+              ) : null}
               {m.errorText ? <div className="body-text">{m.errorText}</div> : null}
               {m.result ? (
                 <ReportCard
