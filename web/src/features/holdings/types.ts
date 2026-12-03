@@ -26,6 +26,10 @@ export type HoldingRow = {
   name?: string;
   cost?: number | null;
   last?: number | null;
+  chg?: number | null;
+  chg_pct?: number | null;
+  quote_time?: string | null;
+  quote_error?: string | null;
   shares?: number | null;
   weight_pct?: number | null;
   max_weight_pct?: number | null;
@@ -41,10 +45,18 @@ export type HoldingRow = {
   signal?: Signal;
 };
 
+export type QuotesMeta = {
+  fetched_at?: string | null;
+  provider?: string | null;
+  errors?: Record<string, string>;
+};
+
 export type DashboardData = {
   as_of?: string;
   signals_as_of?: string;
   fetched_at?: string;
+  quote_provider?: string | null;
+  quotes_meta?: QuotesMeta;
   liquidity_gate?: string;
   disclaimer?: string;
   cash_cny?: number | null;

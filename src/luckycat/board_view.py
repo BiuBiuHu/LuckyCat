@@ -540,8 +540,169 @@ def enrich_signal_display(
     }
 
 
-def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
-    """持仓大盘：持仓行 + 行内信号 + 为何字段（P1）。"""
+def _apply_live_quote_to_holding_row(
+    row: dict[str, Any], quote: dict[str, Any] | None
+) -> None:
+    """把 realtime 报价写进行；有股数则重算市值/当日盈亏。"""
+    if not quote:
+        row.setdefault("chg", None)
+        row.setdefault("chg_pct", None)
+        row.setdefault("quote_time", None)
+        row.setdefault("quote_error", None)
+        return
+    last = quote.get("last")
+    if last is None:
+        row["quote_error"] = "无有效报价"
+        return
+    last_f = float(last)
+    row["last"] = last_f
+    row["chg"] = quote.get("chg")
+    row["chg_pct"] = quote.get("chg_pct")
+    row["prev_close"] = quote.get("prev_close")
+    row["quote_time"] = quote.get("quote_time")
+    row["quote_source"] = quote.get("source")
+    row.pop("quote_error", None)
+    if not row.get("name") and quote.get("name"):
+        row["name"] = quote.get("name")
+
+    shares = row.get("shares")
+    cost = row.get("cost")
+    if shares is not None:
+        shares_f = float(shares)
+        row["market_value"] = round(last_f * shares_f, 2)
+        prev = quote.get("prev_close")
+        if prev is None and quote.get("chg_pct") is not None and last_f:
+            try:
+                prev = last_f / (1 + float(quote["chg_pct"]) / 100)
+            except (TypeError, ValueError, ZeroDivisionError):
+                prev = None
+        if prev is not None:
+            row["day_pnl"] = round((last_f - float(prev)) * shares_f, 2)
+        if quote.get("chg_pct") is not None:
+            row["day_pnl_pct"] = float(quote["chg_pct"])
+        if cost is not None and float(cost):
+            cost_f = float(cost)
+            row["pnl_vs_cost"] = round((last_f - cost_f) * shares_f, 2)
+            row["pnl_pct_vs_cost"] = round((last_f / cost_f - 1) * 100, 2)
+
+
+def _recompute_holdings_totals(
+    rows: list[dict[str, Any]],
+    *,
+    cash_cny: float | None,
+    cash_filled: bool,
+) -> dict[str, Any]:
+    total_mv = 0.0
+    total_cost = 0.0
+    total_day_pnl = 0.0
+    for r in rows:
+        shares = float(r.get("shares") or 0)
+        cost = float(r.get("cost") or 0)
+        mv = r.get("market_value")
+        last = r.get("last")
+        if mv is None and last is not None:
+            mv = round(float(last) * shares, 2)
+            r["market_value"] = mv
+        mv_f = float(mv) if mv is not None else 0.0
+        total_mv += mv_f
+        total_cost += cost * shares
+        total_day_pnl += float(r.get("day_pnl") or 0)
+
+    cash_effective = float(cash_cny or 0.0) if cash_filled or cash_cny is not None else 0.0
+    if cash_cny is None:
+        cash_effective = 0.0
+    total_assets = round(total_mv + cash_effective, 2)
+    weight_basis = total_assets if total_assets > 0 else 0.0
+    if weight_basis > 0:
+        for r in rows:
+            if r.get("market_value") is not None:
+                r["weight_pct"] = round(float(r["market_value"]) / weight_basis * 100, 2)
+
+    pnl_vs_cost = None
+    pnl_vs_cost_amt = None
+    if total_cost:
+        pnl_vs_cost = round((total_mv / total_cost - 1) * 100, 2)
+        pnl_vs_cost_amt = round(total_mv - total_cost, 2)
+    day_base = total_mv - total_day_pnl
+    day_pnl_pct = round(total_day_pnl / day_base * 100, 2) if day_base else None
+    return {
+        "market_value": round(total_mv, 2),
+        "cash_cny": cash_cny if cash_filled else None,
+        "cash_effective": cash_effective,
+        "total_assets": total_assets,
+        "weight_basis": "total_assets",
+        "cost_value": round(total_cost, 2),
+        "pnl_vs_cost_pct": pnl_vs_cost,
+        "pnl_vs_cost": pnl_vs_cost_amt,
+        "day_pnl": round(total_day_pnl, 2),
+        "day_pnl_pct": day_pnl_pct,
+        "position_count": len(rows),
+    }
+
+
+def attach_dashboard_realtime_quotes(
+    dash: dict[str, Any],
+    *,
+    timeout: float = 8.0,
+) -> dict[str, Any]:
+    """为大盘持仓行附上 realtime 现价/涨跌，并重算市值与当日盈亏。局部失败不抛。"""
+    from a_share_data.realtime import fetch_realtime_quotes
+
+    rows = [r for r in (dash.get("rows") or []) if isinstance(r, dict)]
+    codes = sorted(
+        {
+            str(r.get("code") or "").strip()
+            for r in rows
+            if str(r.get("code") or "").strip()
+        }
+    )
+    if not codes:
+        dash["quotes_meta"] = {"fetched_at": None, "provider": None, "errors": {}}
+        return dash
+
+    try:
+        rt = fetch_realtime_quotes(codes, timeout=timeout)
+    except Exception as e:  # noqa: BLE001
+        for r in rows:
+            r["chg"] = None
+            r["chg_pct"] = None
+            r["quote_time"] = None
+            r["quote_error"] = f"{type(e).__name__}: {e}"
+        dash["quotes_meta"] = {
+            "fetched_at": None,
+            "provider": None,
+            "errors": {"_all": f"{type(e).__name__}: {e}"},
+        }
+        return dash
+
+    qmap = rt.get("quotes") or {}
+    errors = dict(rt.get("errors") or {})
+    for r in rows:
+        code = str(r.get("code") or "")
+        q = qmap.get(code)
+        _apply_live_quote_to_holding_row(r, q)
+        if not q and code in errors:
+            r["quote_error"] = errors[code]
+
+    dash["totals"] = _recompute_holdings_totals(
+        rows,
+        cash_cny=dash.get("cash_cny"),
+        cash_filled=bool(dash.get("cash_filled")),
+    )
+    dash["fetched_at"] = rt.get("fetched_at")
+    dash["quote_provider"] = rt.get("provider")
+    dash["quotes_meta"] = {
+        "fetched_at": rt.get("fetched_at"),
+        "provider": rt.get("provider"),
+        "errors": errors,
+    }
+    return dash
+
+
+def holdings_dashboard_snapshot(
+    as_of: str | None = None, *, quotes: bool = True
+) -> dict[str, Any]:
+    """持仓大盘：持仓行 + 行内信号 + 为何字段（P1）。默认附带 realtime 现价/涨跌。"""
     from .portfolio_view import snapshot as holdings_snapshot
 
     hold = holdings_snapshot()
@@ -564,6 +725,8 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
                 "shares": pos.get("shares"),
                 "cost": pos.get("cost"),
                 "last": pos.get("last"),
+                "chg": None,
+                "chg_pct": pos.get("day_pnl_pct"),
                 "market_value": pos.get("market_value"),
                 "day_pnl": pos.get("day_pnl"),
                 "day_pnl_pct": pos.get("day_pnl_pct"),
@@ -608,7 +771,7 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
             )
     except Exception:  # noqa: BLE001
         followed_rows = []
-    return {
+    dash = {
         "as_of": hold.get("as_of") or sig_as_of,
         "signals_as_of": sig_as_of,
         "fetched_at": hold.get("fetched_at"),
@@ -624,6 +787,9 @@ def holdings_dashboard_snapshot(as_of: str | None = None) -> dict[str, Any]:
         "day_pnl_note": hold.get("day_pnl_note"),
         "board_counts": board.get("counts") or {},
     }
+    if quotes:
+        attach_dashboard_realtime_quotes(dash)
+    return dash
 
 
 def previous_as_of(as_of: str) -> str | None:
