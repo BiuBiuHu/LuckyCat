@@ -16,10 +16,14 @@ import time
 from datetime import datetime, timezone, timedelta
 from typing import Any
 
-import akshare as ak
-import pandas as pd
-
 TZ = timezone(timedelta(hours=8))
+
+
+def _ak():
+    """惰性导入 akshare，避免仅测 realtime/落盘路径时强依赖。"""
+    import akshare as ak
+
+    return ak
 
 
 def _now_shanghai_iso() -> str:
@@ -44,6 +48,7 @@ def _is_etf(code: str) -> bool:
 
 def fetch_stock_spot_sina(codes: list[str]) -> dict[str, dict[str, Any]]:
     """一次拉取新浪 A 股现价，按纯数字代码索引。"""
+    ak = _ak()
     df = ak.stock_zh_a_spot_sina()
     want = {_sina_symbol(c): c for c in codes if not _is_etf(c)}
     out: dict[str, dict[str, Any]] = {}
@@ -74,6 +79,7 @@ def fetch_etf_last_close(code: str, retries: int = 2) -> dict[str, Any]:
     sina_sym = _sina_symbol(code)
     last_err: Exception | None = None
 
+    ak = _ak()
     try:
         df = ak.fund_etf_hist_sina(symbol=sina_sym)
         if df is None or df.empty:
@@ -174,17 +180,63 @@ def refresh_portfolio_quotes(
     """
     用行情刷新持仓市值/当日盈亏等字段。
     返回 (updated_portfolio, quotes_payload)。
+
+    交互刷新优先走轻量 realtime（腾讯/新浪批量 HTTP，ETF 也可拿盘中价）；
+    缺口再回退 AkShare（个股全市场 spot / ETF 日线），对齐产品源偏好。
     """
     positions = portfolio.get("positions") or []
-    codes = [p["code"] for p in positions]
-    payload = fetch_quotes_for_codes(codes)
-    quotes = payload["quotes"]
+    codes = [str(p.get("code") or "").strip() for p in positions if p.get("code")]
+    quotes: dict[str, Any] = {}
+    errors: dict[str, str] = {}
+    providers: list[str] = []
+    fetched_at = _now_shanghai_iso()
+
+    if codes:
+        try:
+            from a_share_data.realtime import fetch_realtime_quotes
+
+            rt = fetch_realtime_quotes(codes)
+            quotes.update(rt.get("quotes") or {})
+            errors.update(rt.get("errors") or {})
+            fetched_at = str(rt.get("fetched_at") or fetched_at)
+            if rt.get("provider"):
+                providers.append(str(rt["provider"]))
+        except Exception as e:  # noqa: BLE001
+            for c in codes:
+                errors[c] = f"realtime failed: {e}"
+
+    missing = [c for c in codes if c not in quotes]
+    if missing:
+        try:
+            ak = fetch_quotes_for_codes(missing)
+            quotes.update(ak.get("quotes") or {})
+            for code, msg in (ak.get("errors") or {}).items():
+                if code not in quotes:
+                    errors[code] = msg
+            fetched_at = str(ak.get("fetched_at") or fetched_at)
+            providers.append("akshare")
+        except Exception as e:  # noqa: BLE001
+            for c in missing:
+                errors[c] = errors.get(c) or f"akshare failed: {e}"
+
+    # 清掉已成功代码上的错误
+    for code in list(errors):
+        if code in quotes:
+            errors.pop(code, None)
+
+    payload: dict[str, Any] = {
+        "fetched_at": fetched_at,
+        "timezone": "Asia/Shanghai",
+        "provider": "+".join(dict.fromkeys(providers)) or "none",
+        "quotes": quotes,
+        "errors": errors,
+    }
 
     for p in positions:
-        code = p["code"]
+        code = str(p.get("code") or "")
         q = quotes.get(code)
         if not q:
-            p["quote_error"] = payload["errors"].get(code, "missing")
+            p["quote_error"] = errors.get(code, "missing")
             continue
         last = float(q["last"])
         cost = float(p.get("cost") or 0)
@@ -202,5 +254,5 @@ def refresh_portfolio_quotes(
         p.pop("quote_error", None)
 
     portfolio["quotes_fetched_at"] = payload["fetched_at"]
-    portfolio["quote_provider"] = "akshare"
+    portfolio["quote_provider"] = payload["provider"]
     return portfolio, payload
