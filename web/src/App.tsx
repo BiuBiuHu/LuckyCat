@@ -7,7 +7,7 @@ import { ChatView } from "@/views/ChatView";
 import { DailyView } from "@/views/DailyView";
 import { FollowView } from "@/views/FollowView";
 import { HoldingsView } from "@/views/HoldingsView";
-import { LoginView } from "@/views/LoginView";
+import { LoginView, type AuthMethods } from "@/views/LoginView";
 import { SettingsView } from "@/views/SettingsView";
 import { WatchView } from "@/views/WatchView";
 
@@ -30,10 +30,19 @@ function readView(): AppView {
   return "holdings";
 }
 
+const NO_METHODS: AuthMethods = { email: false, password: true };
+const LAST_USER_KEY = "luckycat.user";
+
 type AuthState =
   | { status: "loading" }
-  | { status: "guest"; authRequired: boolean }
-  | { status: "in"; username: string; authRequired: boolean };
+  | { status: "guest"; authRequired: boolean; methods: AuthMethods }
+  | {
+      status: "in";
+      username: string;
+      role: string;
+      authRequired: boolean;
+      methods: AuthMethods;
+    };
 
 export default function App() {
   const [auth, setAuth] = useState<AuthState>({ status: "loading" });
@@ -71,25 +80,43 @@ export default function App() {
       const me = await api<{
         authenticated: boolean;
         username?: string | null;
+        email?: string | null;
+        role?: string | null;
         auth_required?: boolean;
+        methods?: AuthMethods;
       }>("/api/auth/me");
+      const methods = me.methods || NO_METHODS;
       if (me.authenticated) {
         setAuth({
           status: "in",
-          username: me.username || "user",
+          username: me.email || me.username || "user",
+          role: me.role || "owner",
           authRequired: !!me.auth_required,
+          methods,
         });
       } else {
-        setAuth({ status: "guest", authRequired: me.auth_required !== false });
+        setAuth({ status: "guest", authRequired: me.auth_required !== false, methods });
       }
-    } catch (e) {
-      if (e instanceof AuthRequiredError) {
-        setAuth({ status: "guest", authRequired: true });
-      } else {
-        setAuth({ status: "guest", authRequired: true });
-      }
+    } catch {
+      setAuth((prev) => ({
+        status: "guest",
+        authRequired: true,
+        methods: prev.status === "loading" ? NO_METHODS : prev.methods,
+      }));
     }
   }, []);
+
+  // 同一个浏览器换了账号：上一个人的当前会话指针不带过来
+  useEffect(() => {
+    if (auth.status !== "in") return;
+    try {
+      const last = localStorage.getItem(LAST_USER_KEY);
+      if (last && last !== auth.username) setConversationId("");
+      localStorage.setItem(LAST_USER_KEY, auth.username);
+    } catch {
+      /* ignore */
+    }
+  }, [auth]);
 
   useEffect(() => {
     void refreshAuth();
@@ -131,12 +158,12 @@ export default function App() {
       })
       .catch((e) => {
         if (e instanceof AuthRequiredError) {
-          setAuth({ status: "guest", authRequired: true });
+          void refreshAuth();
           return;
         }
         setStatusLines(["API 未连通（开发时请起 FastAPI 或配代理）"]);
       });
-  }, [auth.status]);
+  }, [auth.status, refreshAuth]);
 
   const onConversationId = useCallback((id: string) => setConversationId(id), []);
   const onFilesRefresh = useCallback(() => setFilesRefreshKey((k) => k + 1), []);
@@ -155,8 +182,9 @@ export default function App() {
     } catch {
       /* ignore */
     }
-    setAuth({ status: "guest", authRequired: true });
-  }, []);
+    setConversationId("");
+    await refreshAuth();
+  }, [refreshAuth]);
 
   if (auth.status === "loading") {
     return (
@@ -174,8 +202,15 @@ export default function App() {
   if (auth.status === "guest" && auth.authRequired) {
     return (
       <LoginView
-        onLoggedIn={(username) =>
-          setAuth({ status: "in", username, authRequired: true })
+        methods={auth.methods}
+        onLoggedIn={(user) =>
+          setAuth({
+            status: "in",
+            username: user.email || user.username,
+            role: user.role,
+            authRequired: true,
+            methods: auth.methods,
+          })
         }
       />
     );
@@ -212,7 +247,12 @@ export default function App() {
   } else if (view === "daily") {
     main = <DailyView runMode={runMode} />;
   } else if (view === "settings") {
-    main = <SettingsView />;
+    main = (
+      <SettingsView
+        isAdmin={auth.status === "in" && auth.role === "owner"}
+        emailLogin={auth.status === "in" && auth.methods.email}
+      />
+    );
   }
 
   const side =
@@ -229,7 +269,7 @@ export default function App() {
 
   const lines =
     auth.status === "in"
-      ? [`用户: ${auth.username}`, ...statusLines]
+      ? [`${auth.role === "owner" ? "管理员" : "用户"}: ${auth.username}`, ...statusLines]
       : statusLines;
 
   return (

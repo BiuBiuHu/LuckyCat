@@ -418,3 +418,12 @@ def test_chat_and_pipeline_run_inside_the_members_space(app_main, multiuser, mon
     assert list((alice_dirs[0] / "docs" / "signals" / "600519_SH").glob("*.json"))
     leaked = [p for p in (tmp_path / "owner").rglob("*") if p.is_file() and p.name != ".gitignore"]
     assert leaked == []
+
+
+def test_mail_text_has_real_line_breaks(app_main, multiuser) -> None:  # noqa: ANN001
+    c = _client(app_main)
+    c.post("/api/auth/email/code", json={"email": "owner@example.com"})
+    c.post("/api/auth/invite-request", json={"email": "new@example.com", "message": "hi"})
+    for mail in multiuser:
+        assert "\\n" not in mail["text"]
+        assert "\n" in mail["text"]

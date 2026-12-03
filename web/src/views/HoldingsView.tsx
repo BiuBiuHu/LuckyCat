@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { LoadingState } from "@/components/LoadingState";
 import { Spinner } from "@/components/ui/spinner";
+import { PositionDialog } from "@/features/holdings/PositionDialog";
 import { WhyPanel } from "@/features/holdings/WhyPanel";
 import type { DashboardData, HoldingRow } from "@/features/holdings/types";
 import { actionClass, money, pct, priceBandText, signedMoney, tone } from "@/lib/format";
@@ -26,6 +27,8 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
   const [cashDraft, setCashDraft] = useState("");
   const [cashEditing, setCashEditing] = useState(false);
   const [cashSaving, setCashSaving] = useState(false);
+  const [positionOpen, setPositionOpen] = useState(false);
+  const [positionRow, setPositionRow] = useState<HoldingRow | null>(null);
   const inFlight = useRef(false);
   const cashEditingRef = useRef(cashEditing);
   cashEditingRef.current = cashEditing;
@@ -190,6 +193,16 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
           </button>
           <button
             type="button"
+            className="ghost"
+            onClick={() => {
+              setPositionRow(null);
+              setPositionOpen(true);
+            }}
+          >
+            添加持仓
+          </button>
+          <button
+            type="button"
             className="send"
             disabled={busy}
             onClick={() => void runPortfolio()}
@@ -338,7 +351,7 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
             {!rows.length ? (
               <tr>
                 <td colSpan={11}>
-                  暂无持仓行（接口已通但 rows 为空）。请确认 ECS configs/portfolio.yaml 为真实仓，勿用 example 覆盖。
+                  还没有持仓。点右上角「添加持仓」录入你手里的股票或 ETF；只想先看看的标的，可以到「关注」里添加。
                 </td>
               </tr>
             ) : (
@@ -414,6 +427,19 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
                       >
                         为何
                       </button>
+                      {row.in_portfolio !== false ? (
+                        <button
+                          type="button"
+                          className="why-btn"
+                          style={{ marginLeft: 6 }}
+                          onClick={() => {
+                            setPositionRow(row);
+                            setPositionOpen(true);
+                          }}
+                        >
+                          改
+                        </button>
+                      ) : null}
                     </td>
                   </tr>
                 );
@@ -423,6 +449,16 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
         </table>
         )}
       </div>
+
+      <PositionDialog
+        open={positionOpen}
+        row={positionRow}
+        onClose={() => setPositionOpen(false)}
+        onSaved={(message) => {
+          setPositionOpen(false);
+          void load().then(() => setStatusText(message));
+        }}
+      />
 
       {whyRow ? (
         <div className="why-drawer-backdrop" onClick={() => setWhyRow(null)}>
