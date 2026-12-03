@@ -41,7 +41,9 @@ def read_prefer_db() -> bool:
 
 
 def write_files_enabled() -> bool:
-    """无库时必须写文件；有库时由双写开关决定。"""
-    if not db_enabled():
+    """无库时必须写文件；有库时由双写开关决定。游客不进库，只写文件。"""
+    from .. import tenant
+
+    if not db_enabled() or tenant.is_guest():
         return True
     return dual_write_enabled()

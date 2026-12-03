@@ -71,3 +71,27 @@ class AuthInviteRequest(AuthBase):
     invite_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
     handled_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class AuthGuest(AuthBase):
+    """游客：不用注册的临时体验空间，到期连数据一起清掉。"""
+
+    __tablename__ = "auth_guests"
+    __table_args__ = (Index("ix_auth_guests_ip_created", "ip", "created_at"),)
+
+    # 也是租户标识：g + 16 位十六进制
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # 这位游客用掉的模型调用次数（用的是站长的 Key，所以要限量）
+    llm_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class AuthGuestUsage(AuthBase):
+    """全体游客每天合计用掉的模型调用次数。"""
+
+    __tablename__ = "auth_guest_usage"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    llm_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
