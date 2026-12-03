@@ -57,7 +57,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 /** 关注页短轮询间隔（毫秒）；仅页面可见时刷新行情 */
-const QUOTE_POLL_MS = 30_000;
+const QUOTE_POLL_MS = 5_000;
 
 export function FollowView() {
   const [items, setItems] = useState<FollowItem[]>([]);
@@ -98,9 +98,11 @@ export function FollowView() {
       const qAt = String(data.quotes_meta?.fetched_at || "")
         .replace("T", " ")
         .slice(0, 19);
+      const errN = Object.keys(data.quotes_meta?.errors || {}).length;
+      const liveN = (data.symbols || []).filter((s) => s.last != null).length;
       setStatus(
         qAt
-          ? `关注 ${n} · 行情 ${qAt}`
+          ? `关注 ${n} · 行情 ${qAt} · 现价 ${liveN}/${n}${errN ? ` · ${errN} 只失败` : ""}`
           : `关注 ${n} · 分析范围 ${data.universe?.length || 0}`
       );
     } catch (e) {

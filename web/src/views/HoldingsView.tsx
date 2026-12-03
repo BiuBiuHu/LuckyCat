@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
 import { LoadingState } from "@/components/LoadingState";
 import { Spinner } from "@/components/ui/spinner";
 import { WhyPanel } from "@/features/holdings/WhyPanel";
 import type { DashboardData, HoldingRow } from "@/features/holdings/types";
-import { actionClass, money, pct, priceBandText, tone } from "@/lib/format";
+import { actionClass, money, pct, priceBandText, signedMoney, tone } from "@/lib/format";
 
 type Props = {
   runMode: string;
@@ -12,41 +12,88 @@ type Props = {
   onVerify: (query: string) => void;
 };
 
+/** 大盘短轮询间隔（毫秒）；仅页面可见时刷新行情 */
+const QUOTE_POLL_MS = 5_000;
+
 export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loadError, setLoadError] = useState("");
   const [statusKind, setStatusKind] = useState<"live" | "busy" | "err">("busy");
   const [statusText, setStatusText] = useState("加载中…");
   const [busy, setBusy] = useState(false);
+  const [quoting, setQuoting] = useState(false);
   const [whyRow, setWhyRow] = useState<HoldingRow | null>(null);
   const [cashDraft, setCashDraft] = useState("");
   const [cashEditing, setCashEditing] = useState(false);
   const [cashSaving, setCashSaving] = useState(false);
+  const inFlight = useRef(false);
+  const cashEditingRef = useRef(cashEditing);
+  cashEditingRef.current = cashEditing;
 
-  const load = useCallback(async () => {
-    setStatusKind("busy");
-    setStatusText("加载大盘…");
-    setLoadError("");
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = !!opts?.silent;
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (!silent) {
+      setStatusKind("busy");
+      setStatusText("加载大盘…");
+      setLoadError("");
+    } else {
+      setQuoting(true);
+    }
     try {
-      const d = await api<DashboardData>("/api/dashboard");
+      const d = await api<DashboardData>("/api/dashboard?quotes=1");
       setData(d);
-      if (!cashEditing) {
+      if (!cashEditingRef.current) {
         setCashDraft(
           d.cash_filled && d.cash_cny != null ? String(d.cash_cny) : ""
         );
       }
+      const qAt = String(d.quotes_meta?.fetched_at || d.fetched_at || "")
+        .replace("T", " ")
+        .slice(0, 19);
+      const errN = Object.keys(d.quotes_meta?.errors || {}).length;
       setStatusKind("live");
-      setStatusText(`已更新 · ${(d.rows || []).length} 只`);
+      setStatusText(
+        qAt
+          ? `行情 ${qAt} · ${(d.rows || []).length} 只${errN ? ` · ${errN} 只失败` : ""}`
+          : `已更新 · ${(d.rows || []).length} 只`
+      );
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      setLoadError(msg);
-      setStatusKind("err");
-      setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
+      if (!silent) {
+        setLoadError(msg);
+        setStatusKind("err");
+        setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
+      } else {
+        setStatusKind("err");
+        setStatusText(msg === "Failed to fetch" ? "行情刷新失败" : msg);
+      }
+    } finally {
+      inFlight.current = false;
+      setQuoting(false);
     }
-  }, [cashEditing]);
+  }, []);
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // 可见时短轮询；切走/隐藏停掉
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      void load({ silent: true });
+    };
+    const id = window.setInterval(tick, QUOTE_POLL_MS);
+    const onVis = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }, [load]);
 
   const refreshQuotes = async () => {
@@ -108,7 +155,6 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
         body: JSON.stringify({ mode: runMode, async: false }),
       });
       await load();
-      setStatusKind("live");
       setStatusText("复盘完成");
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -132,7 +178,9 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
         </div>
         <div className="head-meta">
           <span className={`dot ${statusKind}`} />
-          {statusKind === "busy" ? <Spinner size={14} className="head-meta-spinner" /> : null}
+          {statusKind === "busy" || quoting ? (
+            <Spinner size={14} className="head-meta-spinner" />
+          ) : null}
           <span>{statusText}</span>
           <button type="button" className="ghost" onClick={() => void load()}>
             重试
@@ -250,8 +298,14 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
         </div>
       </div>
       <div className="dash-meta">
-        {`持仓 as_of ${data?.as_of || "—"} · 信号 ${data?.signals_as_of || "—"} · 行情快照 ${
-          data?.fetched_at || "—"
+        {`持仓 as_of ${data?.as_of || "—"} · 信号 ${data?.signals_as_of || "—"} · 行情 ${
+          String(data?.quotes_meta?.fetched_at || data?.fetched_at || "—")
+            .replace("T", " ")
+            .slice(0, 19)
+        }${
+          data?.quotes_meta?.provider || data?.quote_provider
+            ? ` · 源 ${data?.quotes_meta?.provider || data?.quote_provider}`
+            : ""
         } · 卖/减 ${c.sell || 0} · 加仓 ${c.add || 0} · 持有 ${c.hold || 0} · 当日盈亏口径=(最新−昨收)×股数`}
       </div>
       <div className="hold-panel dash-panel">
@@ -270,6 +324,8 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
               <th>名称</th>
               <th>成本</th>
               <th>现价</th>
+              <th>涨跌额</th>
+              <th>涨跌幅</th>
               <th>相对成本盈亏</th>
               <th>当日盈亏</th>
               <th>仓位</th>
@@ -281,7 +337,7 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
           <tbody>
             {!rows.length ? (
               <tr>
-                <td colSpan={9}>
+                <td colSpan={11}>
                   暂无持仓行（接口已通但 rows 为空）。请确认 ECS configs/portfolio.yaml 为真实仓，勿用 example 覆盖。
                 </td>
               </tr>
@@ -290,6 +346,10 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
                 const sig = row.signal || {};
                 const action = sig.action || "观望";
                 const dig = row.is_etf ? 3 : 2;
+                const quoteTone = tone(row.chg_pct ?? row.chg);
+                const qErr =
+                  row.quote_error ||
+                  (row.code ? data?.quotes_meta?.errors?.[row.code] : undefined);
                 const costAmt =
                   row.pnl_vs_cost != null
                     ? row.pnl_vs_cost
@@ -309,7 +369,13 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
                       <div className="code">{row.code || ""}</div>
                     </td>
                     <td>{money(row.cost, dig as 2 | 3)}</td>
-                    <td>{money(row.last, dig as 2 | 3)}</td>
+                    <td className={quoteTone} title={qErr || undefined}>
+                      {money(row.last, dig as 2 | 3)}
+                    </td>
+                    <td className={quoteTone}>
+                      {signedMoney(row.chg, dig as 2 | 3)}
+                    </td>
+                    <td className={quoteTone}>{pct(row.chg_pct)}</td>
                     <td>
                       <div className="pnl-stack">
                         <div className={`value ${tone(costAmt)}`}>{money(costAmt)}</div>

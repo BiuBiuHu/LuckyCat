@@ -339,13 +339,13 @@ def api_portfolio_cash(body: PortfolioCashBody) -> dict[str, Any]:
 
 
 @app.get("/api/dashboard")
-def api_dashboard() -> dict[str, Any]:
-    """P1 持仓大盘：持仓 + 行内信号 + 为什么字段。"""
+def api_dashboard(quotes: bool = True) -> dict[str, Any]:
+    """P1 持仓大盘：持仓 + 行内信号 + 为什么字段。默认附带 realtime 现价/涨跌。"""
     try:
         from luckycat.follow_symbols import sync_follow_from_portfolio
 
         sync_follow_from_portfolio()
-        return holdings_dashboard_snapshot()
+        return holdings_dashboard_snapshot(quotes=quotes)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
 
@@ -383,7 +383,7 @@ class FollowAddBody(BaseModel):
 
 @app.get("/api/follow")
 def api_list_follow(quotes: bool = True) -> dict[str, Any]:
-    """关注列表。默认附带腾讯/新浪实时现价与涨跌（与盯盘同源，不造数）。"""
+    """关注列表。默认附带腾讯/新浪实时现价与涨跌（与盯盘/大盘同源，不造数）。"""
     from luckycat.follow_symbols import (
         analysis_universe_codes,
         list_follow_symbols,
@@ -401,8 +401,24 @@ def api_list_follow(quotes: bool = True) -> dict[str, Any]:
         from a_share_data.realtime import fetch_realtime_quotes
 
         codes = [str(s.get("code") or "") for s in symbols if s.get("code")]
-        rt = fetch_realtime_quotes(codes)
+        try:
+            rt = fetch_realtime_quotes(codes)
+        except Exception as e:  # noqa: BLE001
+            for row in symbols:
+                row["last"] = None
+                row["chg"] = None
+                row["chg_pct"] = None
+                row["prev_close"] = None
+                row["quote_time"] = None
+                row["quote_error"] = f"{type(e).__name__}: {e}"
+            out["quotes_meta"] = {
+                "fetched_at": None,
+                "provider": None,
+                "errors": {"_all": f"{type(e).__name__}: {e}"},
+            }
+            return out
         qmap = rt.get("quotes") or {}
+        errors = rt.get("errors") or {}
         for row in symbols:
             code = str(row.get("code") or "")
             q = qmap.get(code) or {}
@@ -411,12 +427,16 @@ def api_list_follow(quotes: bool = True) -> dict[str, Any]:
             row["chg_pct"] = q.get("chg_pct")
             row["prev_close"] = q.get("prev_close")
             row["quote_time"] = q.get("quote_time")
+            if code in errors and not q:
+                row["quote_error"] = errors[code]
+            else:
+                row.pop("quote_error", None)
             if not row.get("name") and q.get("name"):
                 row["name"] = q.get("name")
         out["quotes_meta"] = {
             "fetched_at": rt.get("fetched_at"),
             "provider": rt.get("provider"),
-            "errors": rt.get("errors") or {},
+            "errors": errors,
         }
     return out
 
