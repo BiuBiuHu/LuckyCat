@@ -63,7 +63,8 @@ def pg(multiuser, monkeypatch, pg_url):  # noqa: ANN001
         for schema in db_engine.list_tenant_schemas():
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         for table in ("follow_symbols", "messages", "conversations", "auth_users",
-                      "auth_login_codes", "auth_invites", "auth_invite_requests"):
+                      "auth_login_codes", "auth_invites", "auth_invite_requests",
+                      "auth_guests", "auth_guest_usage"):
             conn.execute(text(f'DROP TABLE IF EXISTS public."{table}" CASCADE')) if table.startswith(
                 "auth_"
             ) else conn.execute(text(f'TRUNCATE public."{table}" CASCADE'))
@@ -162,3 +163,38 @@ def test_accounts_live_in_public_and_provision_schema(pg) -> None:  # noqa: ANN0
     assert _count(pg, "public", "auth_users") == 1
     assert db_engine.list_tenant_schemas() == [f"tenant_{user['id']}"]
     assert accounts.active_tenant_ids() == [tenant.OWNER, user["id"]]
+
+
+def test_guest_stays_out_of_postgres(pg, tmp_path) -> None:  # noqa: ANN001
+    """游客是临时的：记录在 public 的 auth_guests，业务数据只落文件，不建 schema。"""
+    from luckycat import follow_symbols as fs
+    from luckycat import guests
+    from luckycat.db import engine as db_engine
+    from luckycat.run_store import append_message, list_messages
+
+    gid = guests.create_guest(ip="198.51.100.1")["id"]
+    assert _count(pg, "public", "auth_guests") == 1
+    with tenant.use(gid):
+        fs.add_follow_symbol("600519.SH", name="茅台")
+        append_message("conv1234abcd", role="user", content="游客的话")
+        assert "600519.SH" in [s["code"] for s in fs.list_follow_symbols()]
+        assert [m["content"] for m in list_messages("conv1234abcd")] == ["游客的话"]
+    with tenant.use(tenant.OWNER):
+        assert "600519.SH" not in [s["code"] for s in fs.list_follow_symbols()]
+        assert list_messages("conv1234abcd") == []
+
+    assert db_engine.list_tenant_schemas() == []
+    assert db_engine.ensure_tenant_schema(gid) is False
+    assert _count(pg, "public", "follow_symbols") == 0
+    assert _count(pg, "public", "messages") == 0
+    assert (tmp_path / "tenants" / gid).is_dir()
+
+
+def test_guest_quota_counts_in_postgres(pg, monkeypatch) -> None:  # noqa: ANN001
+    from luckycat import guests
+
+    monkeypatch.setenv("LUCKYCAT_GUEST_LLM_CALLS", "2")
+    gid = guests.create_guest(ip="198.51.100.1")["id"]
+    assert [guests.llm_charge(gid) for _ in range(3)] == [True, True, False]
+    assert guests.get_guest(gid)["llm_calls"] == 2
+    assert _count(pg, "public", "auth_guest_usage") == 1

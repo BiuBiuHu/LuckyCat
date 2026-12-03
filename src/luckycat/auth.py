@@ -44,6 +44,22 @@ def email_login_configured() -> bool:
     return email_login_enabled()
 
 
+def guest_login_enabled() -> bool:
+    """游客体验：不注册先进来看看。
+
+    默认跟着邮箱登录走（开了多用户就能当游客）；`LUCKYCAT_GUEST_LOGIN=0` 关掉，
+    `=1` 在只有密码登录时也打开。
+    """
+    if auth_disabled() or not (os.environ.get("LUCKYCAT_AUTH_SECRET") or "").strip():
+        return False
+    flag = (os.environ.get("LUCKYCAT_GUEST_LOGIN") or "").strip().lower()
+    if flag in ("0", "false", "off", "no"):
+        return False
+    if flag in ("1", "true", "on", "yes"):
+        return auth_configured()
+    return email_login_configured()
+
+
 def auth_configured() -> bool:
     """任一种登录方式可用就要求登录；都没配时不拦（本地开发）。"""
     return password_login_configured() or email_login_configured()
@@ -106,13 +122,19 @@ def authenticate(username: str, password: str) -> bool:
     return _stored_password_ok(password)
 
 
-def issue_session(username: str, *, user_id: str = tenant.OWNER, role: str = "owner") -> str:
+def issue_session(
+    username: str,
+    *,
+    user_id: str = tenant.OWNER,
+    role: str = "owner",
+    ttl_s: int | None = None,
+) -> str:
     payload = {
         "u": username,
         "uid": user_id,
         "r": role,
         "iat": int(time.time()),
-        "exp": int(time.time()) + SESSION_TTL_S,
+        "exp": int(time.time()) + (ttl_s or SESSION_TTL_S),
         "n": secrets.token_hex(8),
     }
     body = _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
@@ -138,13 +160,13 @@ def parse_session(token: str | None) -> dict[str, Any] | None:
         uid = str(payload.get("uid") or tenant.OWNER)
         if not tenant.valid_id(uid):
             return None
-        role = "owner" if uid == tenant.OWNER else "member"
+        role = tenant.role_of(uid)
         return {"username": user, "user_id": uid, "role": role, "exp": payload.get("exp")}
     except Exception:  # noqa: BLE001
         return None
 
 
-def cookie_kwargs(*, clear: bool = False) -> dict[str, Any]:
+def cookie_kwargs(*, clear: bool = False, max_age: int | None = None) -> dict[str, Any]:
     secure = (os.environ.get("LUCKYCAT_AUTH_COOKIE_SECURE") or "1").strip() != "0"
     kw: dict[str, Any] = {
         "key": COOKIE_NAME,
@@ -157,5 +179,5 @@ def cookie_kwargs(*, clear: bool = False) -> dict[str, Any]:
         kw["value"] = ""
         kw["max_age"] = 0
     else:
-        kw["max_age"] = SESSION_TTL_S
+        kw["max_age"] = max_age or SESSION_TTL_S
     return kw

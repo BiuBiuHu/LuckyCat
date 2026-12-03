@@ -172,7 +172,16 @@ async def lifespan(app: FastAPI):
     from luckycat import auth as luckycat_auth
 
     # 多用户时，没带用户上下文的读写直接报错，而不是悄悄落到站长的数据上
-    tenant.set_strict(luckycat_auth.email_login_configured())
+    tenant.set_strict(
+        luckycat_auth.email_login_configured() or luckycat_auth.guest_login_enabled()
+    )
+    if luckycat_auth.guest_login_enabled():
+        try:
+            from luckycat import guests
+
+            guests.purge_expired(force=True)
+        except Exception:  # noqa: BLE001
+            pass
     try:
         from luckycat.follow_symbols import sync_follow_from_portfolio
 
@@ -231,6 +240,7 @@ _AUTH_PUBLIC_PATHS = {
     "/api/auth/email/code",
     "/api/auth/email/login",
     "/api/auth/invite-request",
+    "/api/auth/guest",
     "/docs",
     "/openapi.json",
     "/redoc",
@@ -249,6 +259,18 @@ def _session_from_token(token: str | None) -> dict[str, Any] | None:
     if uid == tenant.OWNER:
         # 站长可能只用密码登录、账号表里没有记录
         session["email"] = session["username"] if "@" in session["username"] else None
+        return session
+    if tenant.is_guest(uid):
+        from luckycat import guests
+
+        if not luckycat_auth.guest_login_enabled():
+            return None
+        try:
+            if not guests.get_guest_cached(uid):
+                return None
+        except Exception:  # noqa: BLE001
+            return None
+        session["email"] = None
         return session
     try:
         user = accounts.get_user_cached(uid)
@@ -292,6 +314,11 @@ def _require_admin(request: Request) -> str:
     return str(getattr(request.state, "user", "") or "owner")
 
 
+def _forbid_guest(request: Request, what: str) -> None:
+    if getattr(request.state, "role", None) == "guest":
+        raise HTTPException(403, {"code": "GUEST_FORBIDDEN", "message": f"游客体验不能{what}，注册后可用"})
+
+
 def _client_ip(request: Request) -> str:
     for header in ("cf-connecting-ip", "x-real-ip"):
         value = (request.headers.get(header) or "").strip()
@@ -319,10 +346,10 @@ def _require_email_login() -> None:
         raise HTTPException(503, "邮箱登录还没开通")
 
 
-def _set_session_cookie(response: Response, token: str) -> None:
+def _set_session_cookie(response: Response, token: str, *, max_age: int | None = None) -> None:
     from luckycat import auth as luckycat_auth
 
-    kw = luckycat_auth.cookie_kwargs()
+    kw = luckycat_auth.cookie_kwargs(max_age=max_age)
     response.set_cookie(value=token, **{k: v for k, v in kw.items() if k != "value"})
 
 
@@ -468,6 +495,43 @@ def api_auth_invite_request(body: InviteRequestBody, request: Request) -> dict[s
     return {"ok": True, "status": req["status"], "created": bool(req.get("created")), "notified": notified}
 
 
+GUEST_NAME = "游客"
+
+
+def _guest_public(guest: dict[str, Any]) -> dict[str, Any]:
+    return {"expires_at": guest["expires_at"], "llm_left": guest["llm_left"]}
+
+
+@app.post("/api/auth/guest")
+def api_auth_guest(request: Request, response: Response) -> dict[str, Any]:
+    """游客体验：不注册，拿一个临时空间（示例持仓，可自行改），到期自动清除。"""
+    from luckycat import auth as luckycat_auth
+    from luckycat import guests
+
+    if not luckycat_auth.guest_login_enabled():
+        raise HTTPException(503, "游客体验没有开放")
+    try:
+        # 同一个浏览器再点一次：还在有效期内就回到原来的空间，不重复开
+        current = luckycat_auth.parse_session(request.cookies.get(luckycat_auth.COOKIE_NAME))
+        guest = None
+        if current and tenant.is_guest(current["user_id"]):
+            guest = guests.get_guest(current["user_id"])
+        if guest is None:
+            guest = guests.create_guest(ip=_client_ip(request))
+    except Exception as e:  # noqa: BLE001
+        raise _auth_http(e) from e
+    ttl = max(60, guest["expires_ts"] - int(time.time()))
+    token = luckycat_auth.issue_session(GUEST_NAME, user_id=guest["id"], role="guest", ttl_s=ttl)
+    _set_session_cookie(response, token, max_age=ttl)
+    return {
+        "ok": True,
+        "username": GUEST_NAME,
+        "email": None,
+        "role": "guest",
+        "guest": _guest_public(guest),
+    }
+
+
 @app.post("/api/auth/logout")
 def api_auth_logout(response: Response) -> dict[str, Any]:
     from luckycat import auth as luckycat_auth
@@ -484,6 +548,7 @@ def api_auth_me(request: Request) -> dict[str, Any]:
     methods = {
         "email": luckycat_auth.email_login_configured(),
         "password": luckycat_auth.password_login_configured(),
+        "guest": luckycat_auth.guest_login_enabled(),
     }
     if not luckycat_auth.auth_configured():
         return {
@@ -504,7 +569,7 @@ def api_auth_me(request: Request) -> dict[str, Any]:
             "auth_required": True,
             "methods": methods,
         }
-    return {
+    out: dict[str, Any] = {
         "authenticated": True,
         "username": session.get("username"),
         "email": session.get("email"),
@@ -512,6 +577,13 @@ def api_auth_me(request: Request) -> dict[str, Any]:
         "auth_required": True,
         "methods": methods,
     }
+    if session.get("role") == "guest":
+        from luckycat import guests
+
+        guest = guests.get_guest(session["user_id"])
+        if guest:
+            out["guest"] = _guest_public(guest)
+    return out
 
 
 # ----- 管理员：用户、邀请码、邀请码申请 -----
@@ -678,6 +750,12 @@ def api_status() -> dict[str, Any]:
         st["llm_ready"] = bool(cfg.get("ready"))
         st["llm_model"] = cfg.get("model")
         st["default_mode"] = "llm" if cfg.get("ready") else "dry_run"
+        if tenant.is_guest(tenant_id):
+            from luckycat import guests
+
+            guest = guests.get_guest(tenant_id)
+            if guest:
+                st["guest"] = _guest_public(guest)
     except Exception as e:  # noqa: BLE001
         st["llm_ready"] = False
         st["default_mode"] = "dry_run"
@@ -1251,6 +1329,7 @@ def api_notify_wechat_put(request: Request, body: WechatSettingsBody) -> dict[st
     """保存微信推送覆盖到 internal/notify/wechat.json；env 仍优先。"""
     from luckycat.notify_settings import save_wechat_settings, wechat_settings_public
 
+    _forbid_guest(request, "配置推送")
     try:
         out = save_wechat_settings(
             provider=body.provider,
@@ -1342,8 +1421,10 @@ def api_weixin_logout(request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/notify/test")
-async def api_notify_test(body: NotifyTestBody | None = None) -> dict[str, Any]:
+async def api_notify_test(request: Request, body: NotifyTestBody | None = None) -> dict[str, Any]:
     """手动发一条测试推送，验证 WECHAT_PUSH_* / FEISHU_WEBHOOK。"""
+
+    _forbid_guest(request, "发送推送")
 
     channel = (body.channel if body else "wechat") or "wechat"
 

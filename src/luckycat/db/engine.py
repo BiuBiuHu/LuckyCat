@@ -98,6 +98,8 @@ def _alembic_head() -> str | None:
 
 def ensure_tenant_schema(tenant_id: str) -> bool:
     """建用户的 schema 和全部业务表（已存在则跳过）。站长或没有库时什么都不做。"""
+    if tenant.is_guest(tenant_id):
+        return False
     schema = tenant_schema(tenant_id)
     if schema is None:
         return False
@@ -149,7 +151,11 @@ def list_tenant_schemas() -> list[str]:
                 "WHERE schema_name LIKE 'tenant%' ORDER BY schema_name"
             )
         ).all()
-    return [r[0] for r in rows if r[0].startswith("tenant_") and tenant.valid_id(r[0][7:])]
+    return [
+        r[0]
+        for r in rows
+        if r[0].startswith("tenant_") and tenant.valid_id(r[0][7:]) and not tenant.is_guest(r[0][7:])
+    ]
 
 
 def _new_session() -> Session:
@@ -165,6 +171,9 @@ def _new_session() -> Session:
 
 
 def get_session_factory() -> Callable[[], Session] | None:
+    # 游客是临时的：数据只落文件，到期删目录即可，不为他们建 schema
+    if tenant.is_guest():
+        return None
     if get_engine() is None:
         return None
     return _new_session
