@@ -358,3 +358,63 @@ def test_strict_mode_on_while_serving(app_main, multiuser) -> None:  # noqa: ANN
         assert c.get("/api/watch/status").status_code == 200
         assert c.get("/api/conversations").status_code == 200
     assert tenant.is_strict() is False
+
+
+def test_chat_and_pipeline_run_inside_the_members_space(app_main, multiuser, monkeypatch, tmp_path) -> None:  # noqa: ANN001
+    """对话（落盘线程）和持仓复盘（并行流水线）在严格模式下跑完，产物只进该用户目录。"""
+    import a_share_data.realtime as realtime
+
+    monkeypatch.setattr(
+        "luckycat.daily_job.post_portfolio_artifacts",
+        lambda result: {"ledger": None, "alerts": None},
+    )
+    monkeypatch.setattr(
+        "luckycat.nodes._analyst_news_for_code",
+        lambda code, **kwargs: {"items": [], "summary": code},
+    )
+    monkeypatch.setattr(
+        "luckycat.nodes._analyst_fund_for_code", lambda code, **kwargs: {"summary": code}
+    )
+    monkeypatch.setattr(
+        "luckycat.nodes.liquidity_gate", lambda state: {"liquidity_gate": "绿", "gate_note": ""}
+    )
+    monkeypatch.setattr(
+        realtime,
+        "fetch_realtime_quotes",
+        lambda codes: {
+            "quotes": {c: {"last": 10, "chg_pct": 1.0, "source": "test"} for c in codes},
+            "errors": {},
+        },
+    )
+    with TestClient(app_main.app):
+        assert tenant.is_strict() is True
+        owner = _owner(app_main, multiuser)
+        alice = _member(app_main, multiuser, owner, "alice@example.com")
+        alice.put(
+            "/api/portfolio/positions",
+            json={"code": "600519", "shares": 100, "cost": 8, "name": "茅台"},
+        )
+        # 对话：落盘线程（RunRecorder）
+        r = alice.post("/api/chat", json={"message": "你是谁", "mode": "dry_run"})
+        assert r.status_code == 200, r.text
+        cid, run_id = r.json()["conversation_id"], r.json()["run_id"]
+        # 持仓复盘：并行流水线
+        r = alice.post("/api/run-portfolio", json={"mode": "dry_run"})
+        assert r.status_code == 200, r.text
+        assert not r.json().get("errors"), r.json().get("errors")
+
+        assert alice.get(f"/api/conversations/{cid}/messages").json()["messages"]
+        assert alice.get(f"/api/runs/{run_id}").status_code == 200
+        assert "600519.SH" in str(alice.get("/api/signals").json())
+        assert alice.get("/api/pipeline/latest").json().get("empty") is not True
+        assert owner.get(f"/api/conversations/{cid}/messages").json()["messages"] == []
+        assert owner.get(f"/api/runs/{run_id}").status_code == 404
+        assert owner.get("/api/pipeline/latest").json() == {"empty": True}
+        assert "600519.SH" not in str(owner.get("/api/signals").json())
+        assert alice.get("/api/status").json()["running"] is False
+
+    alice_dirs = list((tmp_path / "tenants").iterdir())
+    assert len(alice_dirs) == 1
+    assert list((alice_dirs[0] / "docs" / "signals" / "600519_SH").glob("*.json"))
+    leaked = [p for p in (tmp_path / "owner").rglob("*") if p.is_file() and p.name != ".gitignore"]
+    assert leaked == []
