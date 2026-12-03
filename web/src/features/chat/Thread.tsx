@@ -1,3 +1,4 @@
+import { LoadingState } from "@/components/LoadingState";
 import { ProcessPanel } from "./ProcessPanel";
 import { SignalCardList } from "./SignalCardList";
 import { ReportCard } from "./ReportCard";
@@ -5,6 +6,9 @@ import type { ThreadMessage } from "./types";
 
 type Props = {
   messages: ThreadMessage[];
+  opening?: boolean;
+  threadError?: string;
+  onRetryOpen?: () => void;
   onCancel: () => void;
   onOpenReport: (msgId: string) => void;
   onVerify: (msgId: string) => void;
@@ -13,14 +17,25 @@ type Props = {
 
 export function Thread({
   messages,
+  opening = false,
+  threadError = "",
+  onRetryOpen,
   onCancel,
   onOpenReport,
   onVerify,
   onToggleSteps,
 }: Props) {
+  const pending = opening || !!threadError;
   return (
-    <div className="thread" aria-live="polite">
-      {messages.map((m) => {
+    <div className={`thread${pending ? " thread-loading" : ""}`} aria-live="polite" aria-busy={opening}>
+      {opening ? (
+        <LoadingState loading loadingLabel="正在打开会话…" />
+      ) : threadError ? (
+        <LoadingState error={threadError} onRetry={onRetryOpen} />
+      ) : null}
+      {pending
+        ? null
+        : messages.map((m) => {
         if (m.role === "user") {
           return (
             <div className="msg user" key={m.id}>

@@ -62,6 +62,11 @@ def _file_entry(path: Path, *, title: str, kind: str) -> dict[str, Any]:
     }
 
 
+# 会话目录里的流水账，不是给用户看的分析产物。
+_PROCESS_FILE_NAMES = {"meta.json", "messages.ndjson", "latest_summary.json"}
+_ARTIFACT_SUFFIXES = {".md", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
+
+
 def list_conversation_files(conversation_id: str) -> list[dict[str, Any]]:
     d = paths.INTERNAL / "conversations" / conversation_id
     if not d.is_dir():
@@ -75,17 +80,15 @@ def list_conversation_files(conversation_id: str) -> list[dict[str, Any]]:
             titles = {}
     files: list[dict[str, Any]] = []
     for p in sorted(d.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
-        if not p.is_file() or p.name == "meta.json":
+        if not p.is_file() or p.name in _PROCESS_FILE_NAMES:
             continue
         suf = p.suffix.lower()
+        if suf not in _ARTIFACT_SUFFIXES:
+            continue
         if suf == ".md":
             kind = "md"
-        elif suf == ".json":
-            kind = "json"
-        elif suf in {".png", ".jpg", ".jpeg", ".gif", ".webp"}:
-            kind = "image"
         else:
-            kind = "file"
+            kind = "image"
         files.append(
             _file_entry(p, title=titles.get(p.name) or p.name, kind=kind)
         )
@@ -179,9 +182,7 @@ def delete_conversation(conversation_id: str) -> dict[str, Any]:
 
 
 def list_conversations_tree(*, limit: int = 40) -> list[dict[str, Any]]:
-    """按会话维度组织报告文件与关联 run 产物，供右侧文件树。"""
-    from .run_store import list_run_files, list_runs
-
+    """按会话列出分析产物，供右侧文件树。运行步骤和消息流水不放进来。"""
     root = paths.INTERNAL / "conversations"
     if not root.is_dir():
         return []
@@ -198,38 +199,6 @@ def list_conversations_tree(*, limit: int = 40) -> list[dict[str, Any]]:
             except Exception:  # noqa: BLE001
                 meta = {}
         files = list_conversation_files(cid)
-        run_metas = list_runs(limit=30, conversation_id=cid)
-        # meta.run_ids 兜底（DB/文件列表偶发遗漏时）
-        seen = {str(r.get("run_id") or "") for r in run_metas}
-        for rid in reversed(list(meta.get("run_ids") or [])):
-            rid = str(rid)
-            if rid and rid not in seen:
-                try:
-                    from .run_store import load_run
-
-                    bundle = load_run(rid)
-                    run_metas.append(bundle.get("meta") or {"run_id": rid})
-                    seen.add(rid)
-                except Exception:  # noqa: BLE001
-                    run_metas.append({"run_id": rid, "status": "unknown"})
-                    seen.add(rid)
-        runs: list[dict[str, Any]] = []
-        for rm in run_metas:
-            rid = str(rm.get("run_id") or "")
-            if not rid:
-                continue
-            runs.append(
-                {
-                    "run_id": rid,
-                    "status": rm.get("status"),
-                    "started_at": rm.get("started_at"),
-                    "finished_at": rm.get("finished_at"),
-                    "intent": rm.get("intent"),
-                    "query": (rm.get("query") or "")[:80],
-                    "source": rm.get("source"),
-                    "files": list_run_files(rid),
-                }
-            )
         updated = meta.get("updated_at")
         if not updated:
             updated = datetime.fromtimestamp(d.stat().st_mtime, TZ).strftime("%Y-%m-%d %H:%M:%S")
@@ -241,7 +210,7 @@ def list_conversations_tree(*, limit: int = 40) -> list[dict[str, Any]]:
                 "latest_run_id": meta.get("latest_run_id"),
                 "project_id": meta.get("project_id") or None,
                 "files": files,
-                "runs": runs,
+                "runs": [],
             }
         )
     return out

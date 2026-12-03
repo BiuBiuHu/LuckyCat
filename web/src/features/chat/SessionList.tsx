@@ -29,6 +29,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { artifactFiles } from "@/features/files/artifacts";
 import type { ChatProject, ConversationNode } from "@/features/files/types";
 
 type Props = {
@@ -53,9 +54,7 @@ function shortId(id: string): string {
 }
 
 function fileCount(c: ConversationNode): number {
-  return (
-    (c.files || []).length + (c.runs || []).reduce((n, r) => n + (r.files || []).length, 0)
-  );
+  return artifactFiles(c.files).length;
 }
 
 function sortByUpdated(a: ConversationNode, b: ConversationNode): number {

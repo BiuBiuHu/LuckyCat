@@ -1,16 +1,7 @@
 import type { ReactNode } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  FileCode2,
-  FileJson,
-  FileText,
-  Folder,
-  FolderOpen,
-  Image as ImageIcon,
-  PlayCircle,
-} from "lucide-react";
+import { FileCode2, FileJson, FileText, Image as ImageIcon } from "lucide-react";
 import { apiUrl } from "@/api/client";
+import { artifactFiles } from "./artifacts";
 import type { ConversationNode, TreeFile } from "./types";
 
 export type TreeOpenTarget =
@@ -21,23 +12,7 @@ type Props = {
   focus: ConversationNode;
   selectedId?: string;
   onOpen: (target: TreeOpenTarget) => void;
-  openFolders: Record<string, boolean>;
-  onToggleFolder: (key: string) => void;
 };
-
-function shortId(id: string): string {
-  return id.length > 12 ? `${id.slice(0, 8)}…` : id;
-}
-
-function statusLabel(st?: string): string {
-  const m: Record<string, string> = {
-    done: "完成",
-    failed: "失败",
-    cancelled: "取消",
-    running: "运行中",
-  };
-  return m[st || ""] || st || "";
-}
 
 function isImageFile(file: TreeFile): boolean {
   const name = (file.name || "").toLowerCase();
@@ -129,16 +104,9 @@ function Row({
   );
 }
 
-export function FileTree({
-  focus,
-  selectedId,
-  onOpen,
-  openFolders,
-  onToggleFolder,
-}: Props) {
+export function FileTree({ focus, selectedId, onOpen }: Props) {
   const cid = focus.conversation_id;
-  const runs = focus.runs || [];
-  const files = focus.files || [];
+  const files = artifactFiles(focus.files);
 
   return (
     <div className="ft-tree" role="tree" aria-label="本对话文件">
@@ -156,91 +124,6 @@ export function FileTree({
           />
         );
       })}
-
-      {runs.length ? (
-        <>
-          <Row
-            depth={0}
-            icon={
-              openFolders[`runs:${cid}`] ? (
-                <FolderOpen size={18} strokeWidth={1.75} className="ft-icon ft-icon-folder" />
-              ) : (
-                <Folder size={18} strokeWidth={1.75} className="ft-icon ft-icon-folder" />
-              )
-            }
-            label={`runs（${runs.length}）`}
-            twist={
-              openFolders[`runs:${cid}`] ? (
-                <ChevronDown size={15} strokeWidth={2} />
-              ) : (
-                <ChevronRight size={15} strokeWidth={2} />
-              )
-            }
-            onClick={() => onToggleFolder(`runs:${cid}`)}
-          />
-          {openFolders[`runs:${cid}`]
-            ? runs.map((run) => {
-                const rid = run.run_id;
-                const runKey = `run:${rid}`;
-                const open = !!openFolders[runKey];
-                return (
-                  <div key={runKey}>
-                    <Row
-                      depth={1}
-                      selected={false}
-                      icon={
-                        open ? (
-                          <FolderOpen
-                            size={18}
-                            strokeWidth={1.75}
-                            className="ft-icon ft-icon-folder"
-                          />
-                        ) : (
-                          <PlayCircle
-                            size={18}
-                            strokeWidth={1.75}
-                            className="ft-icon ft-icon-run"
-                          />
-                        )
-                      }
-                      label={shortId(rid)}
-                      meta={statusLabel(run.status)}
-                      twist={
-                        open ? (
-                          <ChevronDown size={15} strokeWidth={2} />
-                        ) : (
-                          <ChevronRight size={15} strokeWidth={2} />
-                        )
-                      }
-                      onClick={() => onToggleFolder(runKey)}
-                    />
-                    {open
-                      ? (run.files || []).map((f) => {
-                          const id = `rf:${rid}:${f.name}`;
-                          const target: TreeOpenTarget = {
-                            kind: "rfile",
-                            rid,
-                            file: f,
-                            id,
-                          };
-                          return (
-                            <Row
-                              key={id}
-                              depth={2}
-                              selected={selectedId === id}
-                              icon={<FileGlyph target={target} />}
-                              label={f.title || f.name}
-                              onClick={() => onOpen(target)}
-                            />
-                          );
-                        })
-                      : null}
-                  </div>
-                );
-              })
-            : null}
-        </>
-      ) : null}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { artifactFiles } from "./artifacts";
 import { FileTree, type TreeOpenTarget } from "./FileTree";
 import { MarkdownViewer } from "./MarkdownViewer";
 import type { ConversationNode, OpenTab } from "./types";
@@ -130,10 +131,6 @@ export function FilesIde({
     writeTreeOpen(conversationId, openFolders);
   }, [conversationId, openFolders]);
 
-  const toggleFolder = useCallback((key: string) => {
-    setOpenFolders((prev) => ({ ...prev, [key]: !prev[key] }));
-  }, []);
-
   const ensureFolderOpen = useCallback((...keys: string[]) => {
     setOpenFolders((prev) => {
       let changed = false;
@@ -155,10 +152,7 @@ export function FilesIde({
 
   const fileCount = useMemo(() => {
     if (!focus) return 0;
-    return (
-      (focus.files || []).length +
-      (focus.runs || []).reduce((n, r) => n + (r.files || []).length, 0)
-    );
+    return artifactFiles(focus.files).length;
   }, [focus]);
 
   const resetTabs = useCallback(() => {
@@ -451,14 +445,12 @@ export function FilesIde({
           ) : treeLoading && !focus ? (
             <LoadingState compact loading loadingLabel="加载中…" onRetry={() => void refresh()} />
           ) : !focus || fileCount === 0 ? (
-            <div className="empty">本会话生成的报告与 run 产物会出现在这里。</div>
+            <div className="empty">分析报告会出现在这里。</div>
           ) : (
             <div className="tree-host" hidden={false}>
               <FileTree
                 focus={focus}
                 selectedId={selectedId}
-                openFolders={openFolders}
-                onToggleFolder={toggleFolder}
                 onOpen={(t) => void onTreeOpen(t)}
               />
             </div>

@@ -207,6 +207,9 @@ export function ChatView({
           <div className="suggest">结合当前持仓，可先问今日哪些该卖、哪些可加仓。</div>
           <Thread
             messages={chat.messages}
+            opening={chat.opening}
+            threadError={chat.threadError}
+            onRetryOpen={chat.retryOpen}
             onCancel={() => void chat.cancelChat()}
             onOpenReport={openReport}
             onVerify={verify}

@@ -339,6 +339,15 @@
   margin: 0 auto;
 }
 
+.thread-loading {
+  overflow: hidden;
+}
+
+.thread-loading .loading-state {
+  flex: 1;
+  min-height: 100%;
+}
+
 .msg {
   max-width: min(720px, 100%);
   animation: rise 0.35s ease both;

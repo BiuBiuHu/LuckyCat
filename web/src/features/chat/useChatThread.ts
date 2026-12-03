@@ -29,6 +29,8 @@ export function useChatThread({
   onComplete,
 }: Opts) {
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
+  const [opening, setOpening] = useState(() => conversationId !== "");
+  const [threadError, setThreadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [statusKind, setStatusKind] = useState<ChatStatusKind>("live");
   const [statusText, setStatusText] = useState("已连接");
@@ -38,6 +40,8 @@ export function useChatThread({
   const liveIdRef = useRef<string | null>(null);
   const timerRef = useRef<number | null>(null);
   const suppressRestoreRef = useRef(false);
+  const openGen = useRef(0);
+  const [visibleFor, setVisibleFor] = useState(conversationId);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
@@ -64,11 +68,20 @@ export function useChatThread({
   }, []);
 
   const restore = useCallback(
-    async (cid: string) => {
+    async (cid: string, gen: number) => {
       if (!cid) {
-        setMessages([]);
+        if (openGen.current === gen) {
+          setOpening(false);
+          setThreadError("");
+          setMessages([]);
+        }
         return;
       }
+      setOpening(true);
+      setThreadError("");
+      setStatusKind("live");
+      setStatusText("正在打开会话…");
+      const openedAt = Date.now();
       try {
         const data = await api<{
           messages: { role: string; content?: string; run_id?: string }[];
@@ -151,26 +164,45 @@ export function useChatThread({
             };
           })
         );
+        const remain = 280 - (Date.now() - openedAt);
+        if (remain > 0) await new Promise((resolve) => window.setTimeout(resolve, remain));
+        if (openGen.current !== gen) return;
         setMessages(built);
+        setThreadError("");
+        setStatusKind("live");
+        setStatusText("已连接");
       } catch {
-        /* ignore */
+        if (openGen.current !== gen) return;
+        setMessages([]);
+        setThreadError("会话没有打开，请重试");
+        setStatusKind("err");
+        setStatusText("打开失败");
+      } finally {
+        if (openGen.current === gen) setOpening(false);
       }
     },
     []
   );
 
-  const restoredCidRef = useRef<string | null>(null);
+  if (visibleFor !== conversationId) {
+    setVisibleFor(conversationId);
+    if (suppressRestoreRef.current) {
+      setOpening(false);
+      setThreadError("");
+    } else {
+      setOpening(!!conversationId);
+      setThreadError("");
+      setMessages([]);
+    }
+  }
 
   useEffect(() => {
     if (suppressRestoreRef.current) {
       suppressRestoreRef.current = false;
-      restoredCidRef.current = conversationId;
       return;
     }
-    // 同会话不重复拉消息，避免侧栏折叠/父级重渲时线程闪白重载
-    if (restoredCidRef.current === conversationId) return;
-    restoredCidRef.current = conversationId;
-    void restore(conversationId);
+    const gen = ++openGen.current;
+    void restore(conversationId, gen);
   }, [conversationId, restore]);
 
   const cancelChat = useCallback(async () => {
@@ -194,6 +226,9 @@ export function useChatThread({
       const message = (text || "").trim();
       const images = pendingImages.slice(0, 3);
       if ((!message && !images.length) || busy) return;
+      openGen.current += 1;
+      setOpening(false);
+      setThreadError("");
       setLastQuery(message);
       if (!opts.skipUserBubble) {
         setMessages((prev) => [
@@ -479,6 +514,9 @@ export function useChatThread({
 
   const newConversation = useCallback(() => {
     abortRef.current?.abort();
+    openGen.current += 1;
+    setOpening(false);
+    setThreadError("");
     setMessages([]);
     setPendingImages([]);
     onConversationId("");
@@ -491,8 +529,19 @@ export function useChatThread({
     patchAssistant(id, { stepsOpen: open });
   }, [patchAssistant]);
 
+  const retryOpen = useCallback(() => {
+    const gen = ++openGen.current;
+    setOpening(!!conversationId);
+    setThreadError("");
+    setMessages([]);
+    void restore(conversationId, gen);
+  }, [conversationId, restore]);
+
   return {
     messages,
+    opening,
+    threadError,
+    retryOpen,
     busy,
     statusKind,
     statusText,
