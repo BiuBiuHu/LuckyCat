@@ -344,6 +344,51 @@ def chat_json(
         return _extract_json(_message_text(message))
 
 
+def chat_with_tools(
+    *,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    model: str | None = None,
+    temperature: float = 0.0,
+    timeout: float = 25.0,
+    thinking: bool | None = False,
+) -> dict[str, Any]:
+    """最外层助手的一轮补全。返回 content 和 tool_calls，不强制 JSON。"""
+    cfg = llm_config()
+    if not cfg["ready"]:
+        raise RuntimeError("未配置 LLM Key")
+    payload: dict[str, Any] = {
+        "model": model or cfg["model"],
+        "temperature": temperature,
+        "stream": False,
+        "messages": messages,
+        "tools": tools,
+    }
+    base = cfg["base_url"]
+    if _is_deepseek(base):
+        payload["thinking"] = {"type": "enabled" if thinking else "disabled"}
+    elif _is_dashscope(base):
+        payload["enable_thinking"] = False
+    url = f"{base}/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {cfg['api_key']}",
+        "Content-Type": "application/json",
+    }
+    with httpx.Client(timeout=timeout, trust_env=False) as client:
+        resp = client.post(url, headers=headers, json=payload)
+        if resp.status_code == 400:
+            payload.pop("thinking", None)
+            payload.pop("enable_thinking", None)
+            resp = client.post(url, headers=headers, json=payload)
+        resp.raise_for_status()
+        body = resp.json()
+    message = ((body.get("choices") or [{}])[0].get("message") or {})
+    return {
+        "content": message.get("content") or "",
+        "tool_calls": message.get("tool_calls") or [],
+    }
+
+
 def chat_text(
     *,
     system: str,

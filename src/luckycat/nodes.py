@@ -20,6 +20,12 @@ def _today() -> str:
 
 def _llm_json(state: PipelineState, *, system: str, user: str, step: str | None = None) -> dict[str, Any]:
     """优先流式：把 reasoning/content 增量推给 state['_on_llm_delta']，并写入 run llm trace。"""
+    from .agent_tools import empty_packet, with_facts
+
+    facts = state.get("facts")
+    if not (isinstance(facts, dict) and facts.get("ambient")):
+        facts = empty_packet()
+    user = with_facts(user, facts)
     import time as _time
 
     on_delta = state.get("_on_llm_delta")
@@ -176,7 +182,8 @@ _INTENT_SYSTEM = """你是 LuckyCat 的意图分类器。根据用户一句话�
 - scope: named / holdings / watchlist / all。点名的票、持仓、关注列表，或全部
 
 硬约束：不确定 intent 时选 chat，绝不要为了「有用」而选 portfolio_review。
-闲聊示例：「你是谁」「你好」「你能做什么」→ chat。"""
+闲聊示例：「你是谁」「你好」「你能做什么」→ chat。
+若用户消息里带了 facts，日期和交易日以 facts 为准，不要改写。"""
 
 
 _SCOPES = frozenset({"named", "holdings", "watchlist", "all"})
@@ -333,12 +340,12 @@ def intent_router(state: PipelineState) -> dict[str, Any]:
         if llm_ready():
             profile = str(state.get("_llm_profile") or "interactive")
             spec = resolve("intent", profile)
+            payload = {"message": q or "（空）", "universe": universe}
+            if state.get("facts"):
+                payload["facts"] = state.get("facts")
             out = chat_json(
                 system=_INTENT_SYSTEM,
-                user=json.dumps(
-                    {"message": q or "（空）", "universe": universe},
-                    ensure_ascii=False,
-                ),
+                user=json.dumps(payload, ensure_ascii=False),
                 model=model_name(spec),
                 temperature=0.0,
                 timeout=spec.timeout_s,

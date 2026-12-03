@@ -105,6 +105,7 @@ def _symbol_input(state: PortfolioState, plan: dict[str, Any]) -> dict[str, Any]
             "gate_note": state.get("gate_note") or "",
             "name": plan.get("name") or plan["code"],
             "held": bool(plan.get("held")),
+            "facts": state.get("facts") or {},
         },
     }
 
@@ -296,8 +297,12 @@ def run_analysis(
     on_card: CardCb | None = None,
     should_cancel: CancelCb | None = None,
     run_recorder: Any = None,
+    facts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    as_of_value = as_of or datetime.now(nodes.TZ).strftime("%Y-%m-%d")
+    from .agent_tools import empty_packet
+
+    packet = facts if isinstance(facts, dict) and facts.get("ambient") else empty_packet()
+    as_of_value = as_of or str((packet.get("ambient") or {}).get("as_of") or "") or datetime.now(nodes.TZ).strftime("%Y-%m-%d")
     rt = PipelineRuntime(
         mode=mode,
         profile=normalize_profile(profile),
@@ -316,6 +321,7 @@ def run_analysis(
         "symbols": list(symbols or []),
         "policy": policy,
         "as_of": as_of_value,
+        "facts": packet,
         "signals": {},
         "audits": {},
         "errors": [],

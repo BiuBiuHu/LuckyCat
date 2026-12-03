@@ -452,6 +452,12 @@ _CHAT_SYSTEM = (
     "若用户要复盘/深研/盯盘，提示他们直接说出具体需求（如「今日复盘」「513310 怎么样」）。"
 )
 
+
+def _chat_system() -> str:
+    from .agent_tools import ambient_facts, render_facts
+
+    return _CHAT_SYSTEM + "\n" + render_facts({"ambient": ambient_facts(), "lookups": []})
+
 _CHAT_FALLBACK = (
     "我是 LuckyCat，帮你做持仓复盘、单票深研与盯盘信号的研究助手（纸面研究，非投资建议）。"
     "可以说「今日复盘」「流动性门控」「513310 怎么样」来启动分析；闲聊我会直接回答，不会跑完整分析流水线。"
@@ -468,7 +474,7 @@ def _lightweight_chat_reply(query: str, *, mode: str) -> str:
 
         if not llm_ready():
             return _CHAT_FALLBACK
-        return chat_text(system=_CHAT_SYSTEM, user=q or "你好", temperature=0.3, timeout=45.0)
+        return chat_text(system=_chat_system(), user=q or "你好", temperature=0.3, timeout=45.0)
     except Exception:  # noqa: BLE001
         return _CHAT_FALLBACK
 
@@ -679,9 +685,97 @@ def run_chat(
         _guard()
 
     t_intent = time.monotonic()
-    emit(step="intent_router", status="running", label="意图路由")
-    routed = nodes.intent_router(state)
-    state.update(routed)
+    emit(step="outer", status="running", label="外层助手")
+    from .agent_tools import empty_packet
+    from .outer_agent import run_outer_agent
+
+    state["facts"] = empty_packet()
+    try:
+        outer = run_outer_agent(
+            query,
+            profile=state.get("_llm_profile") or "interactive",
+            should_cancel=_cancelled,
+        )
+    except Exception as e:  # noqa: BLE001
+        from .runtime import PipelineCancelled
+
+        if isinstance(e, PipelineCancelled):
+            raise
+        outer = None
+        emit(
+            step="outer",
+            status="failed",
+            label="外层助手",
+            summary=str(e),
+            detail=str(e),
+            error=str(e),
+        )
+    if outer is not None:
+        state["facts"] = outer.get("facts") or state["facts"]
+        ambient = (state["facts"] or {}).get("ambient") or {}
+        if ambient.get("as_of"):
+            state["as_of"] = ambient["as_of"]
+    if outer is not None and outer.get("action") == "reply":
+        reply = str(outer.get("reply") or "").strip() or "已完成。"
+        emit(
+            step="outer",
+            status="done",
+            label="外层助手",
+            summary=(outer.get("reason") or "直接回答")[:80],
+            detail=reply[:240],
+            elapsed_ms=int((time.monotonic() - t_intent) * 1000),
+        )
+        elapsed = time.monotonic() - t0
+        emit(step="done", status="done", label="结束", detail="outer")
+        return _finish_ok(
+            {
+                "ok": True,
+                "conversation_id": conversation_id,
+                "intent": "chat",
+                "mode": mode,
+                "elapsed_s": round(elapsed, 2),
+                "assistant_text": reply,
+                "report": None,
+                "files": list_conversation_files(conversation_id),
+                "summary": {"ok": True, "intent": "chat", "gate": None, "graph": False},
+                "verify": verify,
+            }
+        )
+    if outer is not None and outer.get("action") == "handoff" and outer.get("reason") != "无模型，交给原意图路由":
+        state["intent"] = outer.get("intent") or "chat"
+        state["symbols"] = list(outer.get("symbols") or state.get("symbols") or [])
+        state["decision"] = outer.get("decision") if isinstance(outer.get("decision"), bool) else True
+        state["scope"] = outer.get("scope") or "holdings"
+        state["reason"] = outer.get("reason") or ""
+        emit(
+            step="outer",
+            status="done",
+            label="外层助手",
+            summary=f"{state['intent']} · {state['reason']}",
+            detail=f"{state['intent']} · {state['reason']}",
+            elapsed_ms=int((time.monotonic() - t_intent) * 1000),
+        )
+    else:
+        if outer is not None:
+            emit(
+                step="outer",
+                status="done",
+                label="外层助手",
+                summary=str(outer.get("reason") or "交给意图路由")[:80],
+                detail=str(outer.get("reason") or ""),
+                elapsed_ms=int((time.monotonic() - t_intent) * 1000),
+            )
+        emit(step="intent_router", status="running", label="意图路由")
+        routed = nodes.intent_router(state)
+        state.update(routed)
+        emit(
+            step="intent_router",
+            status="done",
+            label="意图路由",
+            summary=f"{state.get('intent')} · {state.get('reason')}",
+            detail=f"{state.get('intent')} · {state.get('reason')}",
+            elapsed_ms=int((time.monotonic() - t_intent) * 1000),
+        )
     intent = state.get("intent") or "chat"
     if intent in ("deep_research", "deep"):
         intent = "deep_symbol"
@@ -859,6 +953,8 @@ def run_chat(
                     scope="named",
                     symbols=codes,
                     policy="by_intent",
+                    as_of=state.get("as_of"),
+                    facts=state.get("facts"),
                     on_step=_forward_step,
                     should_cancel=_cancelled,
                     on_llm_delta=_forward_llm,
@@ -980,6 +1076,7 @@ def run_chat(
                 symbols=list(state.get("symbols") or []),
                 policy="by_intent",
                 as_of=state.get("as_of"),
+                facts=state.get("facts"),
                 on_step=_forward_step,
                 should_cancel=_cancelled,
                 on_llm_delta=_forward_llm,

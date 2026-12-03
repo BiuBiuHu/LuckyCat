@@ -32,6 +32,7 @@ class PortfolioState(TypedDict, total=False):
     symbols: list[str]
     policy: str
     as_of: str
+    facts: dict[str, Any]
     portfolio: dict[str, Any]
     plan: list[dict[str, Any]]
     quotes: dict[str, Any]

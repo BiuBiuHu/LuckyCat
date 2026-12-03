@@ -41,6 +41,7 @@ def _spec(
 _TABLE: dict[str, dict[str, RoleSpec]] = {
     "interactive": {
         "intent": _spec("fast", False, None, 20),
+        "outer": _spec("fast", False, None, 25),
         "analyst_news": _spec("fast", False, None, 40),
         "analyst_fund": _spec("fast", False, None, 40),
         "bull": _spec("fast", True, "low", 90),
@@ -51,6 +52,7 @@ _TABLE: dict[str, dict[str, RoleSpec]] = {
     },
     "deep": {
         "intent": _spec("strong", True, "low", 45),
+        "outer": _spec("fast", False, None, 25),
         "analyst_news": _spec("strong", True, "max", 180),
         "analyst_fund": _spec("strong", True, "max", 180),
         "bull": _spec("strong", True, "max", 300),
@@ -63,6 +65,7 @@ _TABLE: dict[str, dict[str, RoleSpec]] = {
 
 _DEFAULTS = {
     "intent": _spec("strong", True, "low", 45),
+    "outer": _spec("fast", False, None, 25),
     "analyst_news": _spec("strong", True, "max", 180),
     "analyst_fund": _spec("strong", True, "max", 180),
     "bull": _spec("strong", True, "max", 300),

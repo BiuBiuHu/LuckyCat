@@ -395,7 +395,6 @@
   font-size: 0.95rem;
   line-height: 1.65;
   color: var(--ink);
-  white-space: pre-wrap;
 }
 
 .msg .meta-line {
@@ -658,6 +657,75 @@
   color: var(--lc-accent);
   font-weight: 700;
   letter-spacing: 0.04em;
+}
+
+.chat-md {
+  white-space: normal;
+  font-size: 0.95rem;
+  line-height: 1.65;
+}
+
+.chat-md > :first-child {
+  margin-top: 0;
+}
+
+.chat-md > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-md p,
+.chat-md ul,
+.chat-md ol,
+.chat-md blockquote {
+  margin: 0.45em 0;
+}
+
+.chat-md ul,
+.chat-md ol {
+  padding-left: 0.2em;
+  list-style-position: inside;
+}
+
+.chat-md ul {
+  list-style-type: disc;
+}
+
+.chat-md ol {
+  list-style-type: decimal;
+}
+
+.chat-md li {
+  display: list-item;
+}
+
+.chat-md strong {
+  font-weight: 700;
+}
+
+.chat-md a {
+  color: var(--lc-accent);
+}
+
+.chat-md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: rgba(15, 26, 22, 0.06);
+  border-radius: 4px;
+  padding: 0.05em 0.3em;
+}
+
+.chat-md pre {
+  margin: 0.5em 0;
+  padding: 8px 10px;
+  overflow: auto;
+  background: rgba(15, 26, 22, 0.05);
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+
+.chat-md pre code {
+  background: transparent;
+  padding: 0;
 }
 
 .signal-banner {
