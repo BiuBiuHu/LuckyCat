@@ -74,22 +74,28 @@ export function useChatThread({
           messages: { role: string; content?: string; run_id?: string }[];
         }>(`/api/conversations/${encodeURIComponent(cid)}/messages`);
         const msgs = data.messages || [];
-        let savedSignals: Record<string, SignalCard & { run_id?: string }> | null = null;
-        const signalsForRun = async (runId: string, lanes: AssistantMessage["lanes"]) => {
-          if (!lanes.length) return {};
-          if (!savedSignals) {
+        const savedSignals = new Map<string, Record<string, SignalCard & { run_id?: string }>>();
+        const signalsForRun = async (
+          runId: string,
+          lanes: AssistantMessage["lanes"],
+          asOf?: string
+        ) => {
+          if (!lanes.length || !asOf) return {};
+          let packed = savedSignals.get(asOf);
+          if (!packed) {
             try {
-              const packed = await api<{ signals?: Record<string, SignalCard & { run_id?: string }> }>(
-                "/api/signals"
+              const data = await api<{ signals?: Record<string, SignalCard & { run_id?: string }> }>(
+                `/api/signals?as_of=${encodeURIComponent(asOf)}`
               );
-              savedSignals = packed.signals || {};
+              packed = data.signals || {};
             } catch {
-              savedSignals = {};
+              packed = {};
             }
+            savedSignals.set(asOf, packed);
           }
           const cards: AssistantMessage["cards"] = {};
           for (const lane of lanes) {
-            const card = savedSignals[lane.code];
+            const card = packed[lane.code];
             if (card && card.run_id === runId) cards[lane.code] = card;
           }
           return cards;
@@ -112,14 +118,14 @@ export function useChatThread({
               try {
                 const run = await api<{
                   steps?: unknown[];
-                  meta?: { elapsed_s?: number | string };
+                  meta?: { elapsed_s?: number | string; as_of?: string };
                 }>(`/api/runs/${encodeURIComponent(m.run_id)}`);
                 const replayed = replaySteps(run.steps || []);
                 steps = replayed.steps;
                 lanes = replayed.lanes;
                 cards = Object.keys(replayed.cards).length
                   ? replayed.cards
-                  : await signalsForRun(m.run_id, replayed.lanes);
+                  : await signalsForRun(m.run_id, replayed.lanes, run.meta?.as_of);
                 if (run.meta?.elapsed_s != null) {
                   elapsedLabel = `耗时 ${run.meta.elapsed_s}s`;
                 }

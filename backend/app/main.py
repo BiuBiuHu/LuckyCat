@@ -367,9 +367,9 @@ def api_board(quotes: bool = True, overlay: bool = True) -> dict[str, Any]:
 
 
 @app.get("/api/signals")
-def api_signals() -> dict[str, Any]:
+def api_signals(as_of: str | None = None) -> dict[str, Any]:
     try:
-        return load_signals()
+        return load_signals(as_of)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
 
