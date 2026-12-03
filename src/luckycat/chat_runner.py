@@ -335,12 +335,11 @@ def _symbol_report_md(
         "## 证据",
         "",
     ]
-    for ev in card.get("evidence") or []:
-        if isinstance(ev, dict):
+    evidence = nodes.readable_evidence(card.get("evidence"))
+    if evidence:
+        for ev in evidence:
             lines.append(f"- [{ev.get('type') or 'FACT'}] {ev.get('text')} （{ev.get('source') or '—'}）")
-        else:
-            lines.append(f"- {ev}")
-    if not card.get("evidence"):
+    else:
         lines.append("- （无）")
     audit = (summary.get("audits") or {}).get(code) or {}
     if audit:

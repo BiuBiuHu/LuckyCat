@@ -1,6 +1,32 @@
 import { X } from "lucide-react";
 import { actionClass, priceBandText } from "@/lib/format";
-import type { HoldingRow } from "./types";
+import type { Evidence, HoldingRow } from "./types";
+
+function readableEvidence(items: Evidence[]): Evidence[] {
+  const merged: Evidence[] = [];
+  let buf: Evidence[] = [];
+  const flush = () => {
+    if (!buf.length) return;
+    const text = buf.map((item) => item.text || "").join("").trim();
+    if (text) merged.push({ ...buf[0], text });
+    buf = [];
+  };
+  for (const item of items) {
+    if (!item) continue;
+    const text = item.text || "";
+    const shard = text.length <= 1;
+    if (shard && buf.length && (buf[0].type !== item.type || buf[0].source !== item.source)) {
+      flush();
+    }
+    if (shard) buf.push(item);
+    else {
+      flush();
+      if (text.trim()) merged.push({ ...item, text: text.trim() });
+    }
+  }
+  flush();
+  return merged;
+}
 
 type Props = {
   row: HoldingRow;
@@ -11,11 +37,10 @@ type Props = {
 
 export function WhyPanel({ row, onClose, onAsk, onVerify }: Props) {
   const sig = row.signal || {};
-  const facts = (sig.evidence || []).filter((e) => e && e.type === "FACT");
-  const inferences = (sig.evidence || []).filter((e) => e && e.type === "INFERENCE");
-  const other = (sig.evidence || []).filter(
-    (e) => e && e.type !== "FACT" && e.type !== "INFERENCE"
-  );
+  const evidence = readableEvidence(sig.evidence || []);
+  const facts = evidence.filter((e) => e.type === "FACT");
+  const inferences = evidence.filter((e) => e.type === "INFERENCE");
+  const other = evidence.filter((e) => e.type !== "FACT" && e.type !== "INFERENCE");
   const reasoning = [...inferences, ...other];
 
   return (

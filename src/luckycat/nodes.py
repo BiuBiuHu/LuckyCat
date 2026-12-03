@@ -826,6 +826,60 @@ def _trader_dry(state: PipelineState) -> dict[str, Any]:
     return {"signal": card}
 
 
+def readable_evidence(raw: Any) -> list[dict[str, str]]:
+    """把模型返回的证据收成可读的几条。
+
+    整段字符串、或被拆成逐字的列表，都拼回原文，避免报告里一行一个字。
+    """
+    if isinstance(raw, str):
+        pieces: list[Any] = [raw]
+    elif isinstance(raw, dict):
+        pieces = [raw]
+    elif isinstance(raw, list):
+        pieces = list(raw)
+    else:
+        pieces = []
+
+    items: list[dict[str, str]] = []
+    for piece in pieces:
+        if isinstance(piece, dict):
+            text = str(piece.get("text") or "")
+            if not text.strip():
+                continue
+            items.append(
+                {
+                    "type": str(piece.get("type") or "INFERENCE"),
+                    "text": text,
+                    "source": str(piece.get("source") or "llm:trader"),
+                }
+            )
+        elif isinstance(piece, str) and piece.strip():
+            items.append({"type": "INFERENCE", "text": piece, "source": "llm:trader"})
+
+    merged: list[dict[str, str]] = []
+    buf: list[dict[str, str]] = []
+
+    def flush() -> None:
+        if not buf:
+            return
+        text = "".join(item["text"] for item in buf).strip()
+        if text:
+            merged.append({**buf[0], "text": text})
+        buf.clear()
+
+    for item in items:
+        shard = len(item["text"]) <= 1
+        if shard and buf and (buf[0]["type"] != item["type"] or buf[0]["source"] != item["source"]):
+            flush()
+        if shard:
+            buf.append(item)
+        else:
+            flush()
+            merged.append({**item, "text": item["text"].strip()})
+    flush()
+    return merged
+
+
 def _trader_llm(state: PipelineState) -> dict[str, Any]:
     from .llm_client import load_prompt
 
@@ -911,19 +965,7 @@ def _trader_llm(state: PipelineState) -> dict[str, Any]:
         else:
             card[list_key] = [str(x) for x in val if x is not None]
 
-    ev_norm: list[dict[str, Any]] = []
-    for e in card.get("evidence") or []:
-        if isinstance(e, dict):
-            ev_norm.append(
-                {
-                    "type": e.get("type") or "INFERENCE",
-                    "text": str(e.get("text") or ""),
-                    "source": str(e.get("source") or "llm:trader"),
-                }
-            )
-        elif isinstance(e, str) and e.strip():
-            ev_norm.append({"type": "INFERENCE", "text": e.strip(), "source": "llm:trader"})
-    card["evidence"] = ev_norm
+    card["evidence"] = readable_evidence(card.get("evidence"))
 
     if not card.get("evidence"):
         card["evidence"] = [

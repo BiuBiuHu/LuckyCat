@@ -512,9 +512,11 @@ def enrich_signal_display(
             pass
     one = card.get("one_liner")
     if not one:
-        for e in card.get("evidence") or []:
-            if isinstance(e, dict) and e.get("text"):
-                one = str(e["text"])[:80]
+        from .nodes import readable_evidence
+
+        for e in readable_evidence(card.get("evidence")):
+            if e.get("text"):
+                one = e["text"][:80]
                 break
     one = one or "见证据与规则"
     return {
