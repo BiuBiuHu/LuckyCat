@@ -95,9 +95,11 @@ type Props = {
   /** 管理员（站长）才看得到「用户与邀请」 */
   isAdmin?: boolean;
   emailLogin?: boolean;
+  /** 游客体验不含推送：不显示推送配置 */
+  isGuest?: boolean;
 };
 
-export function SettingsView({ isAdmin = false, emailLogin = false }: Props) {
+export function SettingsView({ isAdmin = false, emailLogin = false, isGuest = false }: Props) {
   const [data, setData] = useState<StatusPayload | null>(null);
   const [watchCfg, setWatchCfg] = useState<WatchSettingsPayload | null>(null);
   const [wechat, setWechat] = useState<WechatSettingsPayload | null>(null);
@@ -291,118 +293,127 @@ export function SettingsView({ isAdmin = false, emailLogin = false }: Props) {
       ) : (
         <div className="settings-grid">
           {isAdmin ? <AdminPanel emailLogin={emailLogin} /> : null}
-          <section className="settings-card" style={{ gridColumn: "1 / -1" }}>
-            <div className="daily-card-head" style={{ marginBottom: 8 }}>
-              <h2 className="m-0">微信推送</h2>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={testingWx || !wechat?.configured}
-                  onClick={() => void testWechat()}
-                >
-                  发送测试
-                </Button>
-                <Button type="button" size="sm" disabled={savingWx || wxLocked} onClick={() => void saveWechat()}>
-                  保存
-                </Button>
-              </div>
-            </div>
-            <p className="hint">
-              {wechat?.hint ||
-                "选择通道并填写 Token；密钥不会在页面回显。优先级：服务器环境变量 &gt; 本页保存。"}
-            </p>
-            <div className="settings-row" style={{ borderTop: 0, paddingTop: 4 }}>
-              <div>
-                <div className="settings-label">状态</div>
-                <div className="code">
-                  来源 {wechat?.source || "—"}
-                  {wechat?.token_hint ? ` · Token ${wechat.token_hint}` : ""}
-                  {wechat?.provider_label ? ` · ${wechat.provider_label}` : ""}
+          {isGuest ? (
+            <section className="settings-card" style={{ gridColumn: "1 / -1" }}>
+              <h2>推送</h2>
+              <p className="hint">
+                游客体验不含微信推送、每日日更和盘中提醒。注册后可以配置自己的推送通道。
+              </p>
+            </section>
+          ) : (
+            <section className="settings-card" style={{ gridColumn: "1 / -1" }}>
+              <div className="daily-card-head" style={{ marginBottom: 8 }}>
+                <h2 className="m-0">微信推送</h2>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={testingWx || !wechat?.configured}
+                    onClick={() => void testWechat()}
+                  >
+                    发送测试
+                  </Button>
+                  <Button type="button" size="sm" disabled={savingWx || wxLocked} onClick={() => void saveWechat()}>
+                    保存
+                  </Button>
                 </div>
               </div>
-              <Badge ok={!!(wechat?.configured ?? data?.wechat_configured)} />
-            </div>
-
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
-                gap: 12,
-                marginTop: 8,
-              }}
-            >
-              <label className="watch-setting-field">
-                <div className="settings-label">通道 Provider</div>
-                <select
-                  className="watch-setting-input"
-                  disabled={savingWx || wxLocked || !!wechat?.env_provider_set}
-                  value={wxProvider}
-                  onChange={(e) => setWxProvider(e.target.value)}
-                >
-                  <option value="">未选择</option>
-                  {(wechat?.providers || []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="watch-setting-field">
-                <div className="settings-label">Token / SendKey / Webhook</div>
-                <input
-                  className="watch-setting-input"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder={
-                    wechat?.token_set
-                      ? `已保存 ${wechat.token_hint || ""}（留空则不修改）`
-                      : "粘贴密钥，不会明文回显"
-                  }
-                  disabled={savingWx || wxLocked || !!wechat?.env_token_set}
-                  value={wxToken}
-                  onChange={(e) => setWxToken(e.target.value)}
-                />
-                {wechat?.token_set && !wechat?.env_token_set ? (
-                  <button
-                    type="button"
-                    className="code"
-                    style={{
-                      marginTop: 4,
-                      background: "transparent",
-                      border: 0,
-                      padding: 0,
-                      cursor: "pointer",
-                      textAlign: "left",
-                      color: "inherit",
-                    }}
-                    onClick={() => void clearWechatToken()}
-                  >
-                    清除已保存 Token
-                  </button>
-                ) : null}
-              </label>
-
-              <label className="watch-setting-field">
-                <div className="settings-label">WxPusher UIDs（可选）</div>
-                <input
-                  className="watch-setting-input"
-                  placeholder="UID_xxx,UID_yyy"
-                  disabled={savingWx || wxLocked}
-                  value={wxUids}
-                  onChange={(e) => setWxUids(e.target.value)}
-                />
-              </label>
-            </div>
-
-            {wxLocked ? (
-              <p className="hint" style={{ marginTop: 10 }}>
-                服务器环境变量已完整配置 Provider+Token，本页只读。改 `.env` 后重启 API / luckycat-watch。
+              <p className="hint">
+                {wechat?.hint ||
+                  "选择通道并填写 Token；密钥不会在页面回显。优先级：服务器环境变量 &gt; 本页保存。"}
               </p>
-            ) : null}
-          </section>
+              <div className="settings-row" style={{ borderTop: 0, paddingTop: 4 }}>
+                <div>
+                  <div className="settings-label">状态</div>
+                  <div className="code">
+                    来源 {wechat?.source || "—"}
+                    {wechat?.token_hint ? ` · Token ${wechat.token_hint}` : ""}
+                    {wechat?.provider_label ? ` · ${wechat.provider_label}` : ""}
+                  </div>
+                </div>
+                <Badge ok={!!(wechat?.configured ?? data?.wechat_configured)} />
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+                  gap: 12,
+                  marginTop: 8,
+                }}
+              >
+                <label className="watch-setting-field">
+                  <div className="settings-label">通道 Provider</div>
+                  <select
+                    className="watch-setting-input"
+                    disabled={savingWx || wxLocked || !!wechat?.env_provider_set}
+                    value={wxProvider}
+                    onChange={(e) => setWxProvider(e.target.value)}
+                  >
+                    <option value="">未选择</option>
+                    {(wechat?.providers || []).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="watch-setting-field">
+                  <div className="settings-label">Token / SendKey / Webhook</div>
+                  <input
+                    className="watch-setting-input"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={
+                      wechat?.token_set
+                        ? `已保存 ${wechat.token_hint || ""}（留空则不修改）`
+                        : "粘贴密钥，不会明文回显"
+                    }
+                    disabled={savingWx || wxLocked || !!wechat?.env_token_set}
+                    value={wxToken}
+                    onChange={(e) => setWxToken(e.target.value)}
+                  />
+                  {wechat?.token_set && !wechat?.env_token_set ? (
+                    <button
+                      type="button"
+                      className="code"
+                      style={{
+                        marginTop: 4,
+                        background: "transparent",
+                        border: 0,
+                        padding: 0,
+                        cursor: "pointer",
+                        textAlign: "left",
+                        color: "inherit",
+                      }}
+                      onClick={() => void clearWechatToken()}
+                    >
+                      清除已保存 Token
+                    </button>
+                  ) : null}
+                </label>
+
+                <label className="watch-setting-field">
+                  <div className="settings-label">WxPusher UIDs（可选）</div>
+                  <input
+                    className="watch-setting-input"
+                    placeholder="UID_xxx,UID_yyy"
+                    disabled={savingWx || wxLocked}
+                    value={wxUids}
+                    onChange={(e) => setWxUids(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              {wxLocked ? (
+                <p className="hint" style={{ marginTop: 10 }}>
+                  服务器环境变量已完整配置 Provider+Token，本页只读。改 `.env` 后重启 API / luckycat-watch。
+                </p>
+              ) : null}
+            </section>
+          )}
 
           <section className="settings-card">
             <h2>飞书</h2>

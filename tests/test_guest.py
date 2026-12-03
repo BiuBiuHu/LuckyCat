@@ -287,3 +287,19 @@ def test_guest_chat_and_run_stay_in_guest_space(app_main, multiuser, monkeypatch
     assert list((dirs[0] / "docs" / "signals" / "600519_SH").glob("*.json"))
     leaked = [p for p in (tmp_path / "owner").rglob("*") if p.is_file() and p.name != ".gitignore"]
     assert leaked == []
+
+
+def test_quota_message_is_not_missing_key(multiuser, monkeypatch) -> None:  # noqa: ANN001
+    """额度用完时说的是「次数用完了」，不是「没配 Key」。"""
+    from luckycat import guests, llm_client
+
+    monkeypatch.setenv("LLM_API_KEY", "test-key-not-real")
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.setenv("LUCKYCAT_GUEST_LLM_CALLS", "1")
+    gid = guests.create_guest()["id"]
+    with tenant.use(gid):
+        assert llm_client.not_ready_message("没配") == "没配"  # 还有额度时不误报
+        assert guests.llm_charge(gid) is True
+        assert llm_client.not_ready_message("没配") == guests.QUOTA_MESSAGE
+    with tenant.use(tenant.OWNER):
+        assert llm_client.not_ready_message("没配") == "没配"
