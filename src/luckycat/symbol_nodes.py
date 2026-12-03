@@ -56,6 +56,7 @@ def _pipe(state: SymbolState, rt: PipelineRuntime) -> dict[str, Any]:
         "signal": state.get("signal"),
         "errors": [],
         "analysis_depth": state.get("depth") or "full",
+        "facts": ctx.get("facts") or {},
         "_llm_profile": rt.profile,
         "_llm_lane": state["code"],
         "_should_cancel": rt.should_cancel,

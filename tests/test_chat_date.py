@@ -1,34 +1,24 @@
-"""闲聊里的「今天」按北京时间回答，不交给模型猜。"""
+"""日期回答来自时钟工具，不再交给模型猜。"""
 
 from datetime import datetime, timedelta, timezone
 
-from luckycat import chat_runner
+from luckycat.outer_agent import run_outer_agent
+
+TZ = timezone(timedelta(hours=8))
 
 
-def test_direct_date_reply_uses_beijing_clock(monkeypatch) -> None:  # noqa: ANN001
-    fixed = datetime(2026, 12, 3, 8, 35, tzinfo=timezone(timedelta(hours=8)))
-    monkeypatch.setattr(chat_runner, "_now", lambda: fixed)
-    text = chat_runner._direct_date_reply("今天是那天?")
-    assert text == "今天是2026年12月3日，星期四（北京时间）。"
-    assert chat_runner._direct_date_reply("今天星期几") == text
-    assert chat_runner._direct_date_reply("513310 今天怎么样") is None
+def test_date_question_does_not_call_the_model(monkeypatch) -> None:  # noqa: ANN001
+    fixed = datetime(2026, 12, 3, 8, 42, tzinfo=TZ)
+    monkeypatch.setattr("luckycat.agent_tools._now", lambda now=None: fixed)
+    monkeypatch.setattr("luckycat.agent_tools.is_trading_day", lambda *_a, **_k: True)
+    monkeypatch.setattr("luckycat.agent_tools.previous_trading_day", lambda *_a, **_k: "2026-12-02")
 
-
-def test_chat_system_states_beijing_today(monkeypatch) -> None:  # noqa: ANN001
-    fixed = datetime(2026, 12, 3, 8, 35, tzinfo=timezone(timedelta(hours=8)))
-    monkeypatch.setattr(chat_runner, "_now", lambda: fixed)
-    system = chat_runner._chat_system()
-    assert "2026年12月3日" in system
-    assert "星期四" in system
-
-
-def test_lightweight_chat_answers_date_without_model(monkeypatch) -> None:  # noqa: ANN001
-    fixed = datetime(2026, 12, 3, 8, 35, tzinfo=timezone(timedelta(hours=8)))
-    monkeypatch.setattr(chat_runner, "_now", lambda: fixed)
-
-    def _boom(**_kwargs):  # noqa: ANN003
+    def _boom(*_a, **_k):  # noqa: ANN002, ANN003
         raise AssertionError("日期问题不应调用模型")
 
-    monkeypatch.setattr("luckycat.llm_client.chat_text", _boom)
-    reply = chat_runner._lightweight_chat_reply("今天是那天？", mode="llm")
-    assert reply == "今天是2026年12月3日，星期四（北京时间）。"
+    monkeypatch.setattr("luckycat.llm_client.llm_ready", lambda: False)
+    monkeypatch.setattr("luckycat.llm_client.chat_with_tools", _boom)
+    reply = run_outer_agent("今天是那天？")
+    assert reply["action"] == "reply"
+    assert reply["reply"] == "今天是2026年12月3日，星期四（北京时间），是交易日。"
+    assert reply["facts"]["lookups"][0]["tool"] == "beijing_clock"
