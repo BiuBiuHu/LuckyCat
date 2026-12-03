@@ -40,14 +40,7 @@ body {
   gap: 18px;
 }
 .rail-brand { display: flex; gap: 10px; align-items: center; }
-.mark {
-  width: 40px; height: 40px; border-radius: 12px;
-  display: grid; place-items: center;
-  font-family: "Fraunces", Georgia, serif;
-  font-weight: 650;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
+.rail-logo { display: block; width: 40px; height: 40px; flex: 0 0 40px; }
 .name { font-family: "Fraunces", Georgia, serif; font-size: 1.25rem; letter-spacing: -0.02em; }
 .tag { color: rgba(232, 242, 236, 0.62); font-size: 0.75rem; }
 .rail-nav { display: flex; flex-direction: column; gap: 6px; }

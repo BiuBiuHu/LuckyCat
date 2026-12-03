@@ -10,6 +10,7 @@ import {
   Star,
 } from "lucide-react";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
+import luckyCatLogo from "@/assets/luckycat-logo.svg";
 import { Github } from "@/components/icons/Github";
 import { Button } from "@/components/ui/button";
 
@@ -72,7 +73,13 @@ export function Shell({
     >
       <aside className="rail" aria-label="导航">
         <div className="rail-brand">
-          <div className="mark">LC</div>
+          <img
+            className="rail-logo"
+            src={luckyCatLogo}
+            alt={railCollapsed ? "LuckyCat" : ""}
+            width={40}
+            height={40}
+          />
           {!railCollapsed ? (
             <div>
               <div className="name">LuckyCat</div>
