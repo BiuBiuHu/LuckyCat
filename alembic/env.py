@@ -33,6 +33,17 @@ def _url() -> str:
     return url
 
 
+def _tenant_schema() -> str | None:
+    import re
+
+    raw = (context.get_x_argument(as_dictionary=True).get("tenant_schema") or "").strip()
+    if not raw:
+        return None
+    if not re.fullmatch(r"tenant_u[0-9a-f]{16}", raw):
+        raise RuntimeError("tenant_schema 必须形如 tenant_u<16 位十六进制>")
+    return raw
+
+
 def run_migrations_offline() -> None:
     context.configure(
         url=_url(),
@@ -49,8 +60,19 @@ def run_migrations_online() -> None:
     cfg = config.get_section(config.config_ini_section) or {}
     cfg["sqlalchemy.url"] = _url()
     connectable = engine_from_config(cfg, prefix="sqlalchemy.", poolclass=pool.NullPool)
+    # 多用户：`alembic -x tenant_schema=tenant_u... upgrade head` 把迁移跑在某个用户的 schema 上
+    # （`python -m luckycat migrate-tenants` 会对每个用户跑一遍）。
+    # 迁移只管业务表；账号表（auth_*）是全局的，由 luckycat.accounts 首次使用时自动建，不走迁移。
+    schema = _tenant_schema()
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+        opts: dict = {}
+        if schema:
+            connection.exec_driver_sql(f'SET search_path TO "{schema}"')
+            connection.commit()
+            opts["version_table_schema"] = schema
+        context.configure(
+            connection=connection, target_metadata=target_metadata, compare_type=True, **opts
+        )
         with context.begin_transaction():
             context.run_migrations()
 

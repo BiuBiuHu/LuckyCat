@@ -1,4 +1,4 @@
-"""研究流水线全局运行锁：结束/异常/取消都必须释放。"""
+"""研究流水线运行锁（每个用户一把）：结束/异常/取消都必须释放。"""
 
 from __future__ import annotations
 
@@ -82,5 +82,26 @@ class PipelineRunLock:
             }
 
 
+class TenantRunLocks:
+    """每个用户一把锁：一个用户在跑分析不挡别人，取消也只影响自己。"""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: dict[str, PipelineRunLock] = {}
+
+    def _current(self) -> PipelineRunLock:
+        from . import tenant
+
+        tenant_id = tenant.current_id()
+        with self._guard:
+            lock = self._locks.get(tenant_id)
+            if lock is None:
+                lock = self._locks[tenant_id] = PipelineRunLock()
+            return lock
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._current(), name)
+
+
 # 进程单例（API 与单测可替换）
-pipeline_lock = PipelineRunLock()
+pipeline_lock = TenantRunLocks()

@@ -58,3 +58,7 @@ frontend/node_modules/
 .DS_Store
 .idea/
 .vscode/
+
+# 多用户：每个用户的数据目录、账号库（无 Postgres 时）
+data/tenants/
+data/auth.sqlite*

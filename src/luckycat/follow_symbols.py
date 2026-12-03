@@ -5,16 +5,20 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from . import paths
 
 TZ = ZoneInfo("Asia/Shanghai")
-STORE = paths.INTERNAL / "follow_symbols.json"
 _CODE_RE = re.compile(r"^\d{6}(\.(SH|SZ|BJ))?$", re.I)
 SOURCE_MANUAL = "manual"
 SOURCE_HOLDINGS = "holdings"
+
+
+def _store() -> Path:
+    return paths.INTERNAL / "follow_symbols.json"
 
 
 def _ts() -> str:
@@ -77,10 +81,11 @@ def _row_dict(
 
 
 def _read_file() -> list[dict[str, Any]]:
-    if not STORE.exists():
+    store = _store()
+    if not store.exists():
         return []
     try:
-        data = json.loads(STORE.read_text(encoding="utf-8")) or {}
+        data = json.loads(store.read_text(encoding="utf-8")) or {}
         rows = data.get("symbols") if isinstance(data, dict) else data
         out = []
         for r in rows or []:
@@ -103,7 +108,7 @@ def _read_file() -> list[dict[str, Any]]:
 
 def _write_file(rows: list[dict[str, Any]]) -> None:
     paths.INTERNAL.mkdir(parents=True, exist_ok=True)
-    STORE.write_text(
+    _store().write_text(
         json.dumps({"symbols": rows, "updated_at": _ts()}, ensure_ascii=False, indent=2)
         + "\n",
         encoding="utf-8",

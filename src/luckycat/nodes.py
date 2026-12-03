@@ -146,8 +146,9 @@ def _llm_json(state: PipelineState, *, system: str, user: str, step: str | None 
 
 
 def load_portfolio(state: PipelineState) -> dict[str, Any]:
-    path = paths.PORTFOLIO if paths.PORTFOLIO.exists() else paths.PORTFOLIO_EXAMPLE
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    from .portfolio_view import load_portfolio as _load_portfolio_file
+
+    data = _load_portfolio_file()
     return {
         "portfolio": data,
         "as_of": state.get("as_of") or data.get("as_of") or _today(),
