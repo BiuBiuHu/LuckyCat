@@ -7,6 +7,7 @@ import type {
   ChatResult,
   ChatStatusKind,
   PendingImage,
+  SignalCard,
   ThreadMessage,
 } from "./types";
 
@@ -73,6 +74,26 @@ export function useChatThread({
           messages: { role: string; content?: string; run_id?: string }[];
         }>(`/api/conversations/${encodeURIComponent(cid)}/messages`);
         const msgs = data.messages || [];
+        let savedSignals: Record<string, SignalCard & { run_id?: string }> | null = null;
+        const signalsForRun = async (runId: string, lanes: AssistantMessage["lanes"]) => {
+          if (!lanes.length) return {};
+          if (!savedSignals) {
+            try {
+              const packed = await api<{ signals?: Record<string, SignalCard & { run_id?: string }> }>(
+                "/api/signals"
+              );
+              savedSignals = packed.signals || {};
+            } catch {
+              savedSignals = {};
+            }
+          }
+          const cards: AssistantMessage["cards"] = {};
+          for (const lane of lanes) {
+            const card = savedSignals[lane.code];
+            if (card && card.run_id === runId) cards[lane.code] = card;
+          }
+          return cards;
+        };
         const built: ThreadMessage[] = await Promise.all(
           msgs.map(async (m) => {
             if (m.role === "user") {
@@ -96,7 +117,9 @@ export function useChatThread({
                 const replayed = replaySteps(run.steps || []);
                 steps = replayed.steps;
                 lanes = replayed.lanes;
-                cards = replayed.cards;
+                cards = Object.keys(replayed.cards).length
+                  ? replayed.cards
+                  : await signalsForRun(m.run_id, replayed.lanes);
                 if (run.meta?.elapsed_s != null) {
                   elapsedLabel = `耗时 ${run.meta.elapsed_s}s`;
                 }

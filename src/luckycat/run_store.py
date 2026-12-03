@@ -164,6 +164,19 @@ class RunRecorder:
         self._q.put(("step", row))
         return row
 
+    def emit_card(self, code: str, card: dict[str, Any]) -> dict[str, Any]:
+        """把一张信号卡写进这次运行，切回会话时还能读出来。"""
+        row = {
+            "ts": _ts(),
+            "run_id": self.run_id,
+            "kind": "card",
+            "code": code,
+            "step": f"{code}:card",
+            "card": card,
+        }
+        self._q.put(("step", row))
+        return row
+
     def _write_loop(self) -> None:
         while True:
             item = self._q.get()
