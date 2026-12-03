@@ -386,7 +386,7 @@ def api_auth_email_code(body: EmailCodeBody, request: Request) -> dict[str, Any]
     sent = send_mail(
         issued["email"],
         f"招财猫登录验证码：{issued['code']}",
-        f"你的招财猫登录验证码是 {issued['code']}\\n" + "\\n".join(lines),
+        f"你的招财猫登录验证码是 {issued['code']}\n" + "\n".join(lines),
         _mail_html("你的招财猫登录验证码", lines, highlight=issued["code"]),
     )
     if not sent.get("ok"):
@@ -441,13 +441,13 @@ def api_auth_invite_request(body: InviteRequestBody, request: Request) -> dict[s
         lines = [
             f"申请邮箱：{req['email']}",
             f"留言：{req.get('message') or '（没有留言）'}",
-            f"到「设置 → 用户与邀请」里批准或拒绝：{_public_base_url()}/settings",
+            f"到「设置 → 用户与邀请」里批准或拒绝：{_public_base_url()}/?view=settings",
         ]
         for admin in admins:
             sent = send_mail(
                 admin,
                 "招财猫：有人申请邀请码",
-                "\\n".join(lines),
+                "\n".join(lines),
                 _mail_html("有人申请招财猫的邀请码", lines),
             )
             notified = notified or bool(sent.get("ok"))
@@ -526,7 +526,7 @@ def _invite_mail(email: str, code: str) -> dict[str, Any]:
     return send_mail(
         email,
         "你可以使用招财猫了",
-        "\\n".join(lines),
+        "\n".join(lines),
         _mail_html("你可以使用招财猫了", lines),
     )
 
@@ -1860,12 +1860,13 @@ def _ws_origin_ok(ws: WebSocket) -> bool:
     origin = (ws.headers.get("origin") or "").strip().rstrip("/")
     if not origin:
         return True  # 非浏览器客户端不带 Origin，靠 Cookie 鉴权
-    host = origin.split("://", 1)[-1]
-    allowed_hosts = {
-        (ws.headers.get("host") or "").strip(),
-        _public_base_url().split("://", 1)[-1],
-    }
-    return host in allowed_hosts or origin in _origins or _cors_all
+
+    def hostname(value: str) -> str:
+        # 只比主机名：反代转发的 Host 常常不带端口
+        return value.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0].lower()
+
+    allowed = {hostname(ws.headers.get("host") or ""), hostname(_public_base_url())}
+    return hostname(origin) in allowed or origin in _origins or _cors_all
 
 
 def _ws_tenant(ws: WebSocket) -> str | None:

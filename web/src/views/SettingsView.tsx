@@ -3,6 +3,7 @@ import { api } from "@/api/client";
 import { LoadingState } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { AdminPanel } from "@/features/admin/AdminPanel";
 
 type StatusPayload = {
   llm_ready?: boolean;
@@ -90,7 +91,13 @@ const EDIT_ORDER = [
   "buy_push",
 ] as const;
 
-export function SettingsView() {
+type Props = {
+  /** 管理员（站长）才看得到「用户与邀请」 */
+  isAdmin?: boolean;
+  emailLogin?: boolean;
+};
+
+export function SettingsView({ isAdmin = false, emailLogin = false }: Props) {
   const [data, setData] = useState<StatusPayload | null>(null);
   const [watchCfg, setWatchCfg] = useState<WatchSettingsPayload | null>(null);
   const [wechat, setWechat] = useState<WechatSettingsPayload | null>(null);
@@ -283,6 +290,7 @@ export function SettingsView() {
         <LoadingState error={error} onRetry={() => void load()} />
       ) : (
         <div className="settings-grid">
+          {isAdmin ? <AdminPanel emailLogin={emailLogin} /> : null}
           <section className="settings-card" style={{ gridColumn: "1 / -1" }}>
             <div className="daily-card-head" style={{ marginBottom: 8 }}>
               <h2 className="m-0">微信推送</h2>
