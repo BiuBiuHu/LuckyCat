@@ -125,3 +125,46 @@ def run_daily(
         errs.append(f"release_window: {e}")
         out["errors"] = errs
     return out
+
+
+def run_daily_all(**kwargs: Any) -> dict[str, Any]:
+    """定时日更：站长照常跑，然后给其他有持仓或关注的用户各跑一遍（数据、提醒、推送各归各）。
+
+    返回值就是站长那一份的结果，另加 `members` 列出其他用户的概况，
+    所以调用方（run-daily.sh / systemd）的判断逻辑不用改。
+    """
+    from . import tenant
+    from .accounts import active_tenant_ids
+    from .follow_symbols import analysis_universe_codes
+
+    was_strict = tenant.is_strict()
+    tenant.set_strict(True)
+    try:
+        with tenant.use(tenant.OWNER):
+            out = run_daily(**kwargs)
+        members: list[dict[str, Any]] = []
+        if not out.get("skipped"):
+            for tenant_id in active_tenant_ids():
+                if tenant_id == tenant.OWNER:
+                    continue
+                try:
+                    with tenant.use(tenant_id):
+                        if not analysis_universe_codes():
+                            members.append({"user": tenant_id, "skipped": True, "reason": "没有持仓或关注"})
+                            continue
+                        res = run_daily(**kwargs)
+                    members.append(
+                        {
+                            "user": tenant_id,
+                            "ok": res.get("ok"),
+                            "skipped": bool(res.get("skipped")),
+                            "symbols": len(res.get("actions") or {}),
+                            "errors": res.get("errors") or [],
+                        }
+                    )
+                except Exception as e:  # noqa: BLE001
+                    members.append({"user": tenant_id, "ok": False, "errors": [f"{type(e).__name__}: {str(e)[:200]}"]})
+    finally:
+        tenant.set_strict(was_strict)
+    out["members"] = members
+    return out

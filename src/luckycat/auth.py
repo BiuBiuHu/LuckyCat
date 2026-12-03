@@ -1,4 +1,9 @@
-"""单操作员会话登录：HttpOnly Cookie + HMAC（凭据来自环境变量）。"""
+"""会话：HttpOnly Cookie + HMAC。
+
+两种登录方式共用同一种会话：
+- 邮箱验证码（见 `luckycat.accounts`）：多用户，每人一套数据；
+- 用户名密码（凭据来自环境变量）：站长的应急入口，登录后就是站长。
+"""
 
 from __future__ import annotations
 
@@ -11,6 +16,8 @@ import secrets
 import time
 from typing import Any
 
+from . import tenant
+
 COOKIE_NAME = "luckycat_session"
 SESSION_TTL_S = 60 * 60 * 24 * 14  # 14 天
 
@@ -19,7 +26,7 @@ def auth_disabled() -> bool:
     return os.environ.get("LUCKYCAT_AUTH_DISABLED", "").strip() == "1"
 
 
-def auth_configured() -> bool:
+def password_login_configured() -> bool:
     if auth_disabled():
         return False
     user = (os.environ.get("LUCKYCAT_AUTH_USER") or "").strip()
@@ -27,6 +34,19 @@ def auth_configured() -> bool:
     ph = (os.environ.get("LUCKYCAT_AUTH_PASSWORD_HASH") or "").strip()
     secret = (os.environ.get("LUCKYCAT_AUTH_SECRET") or "").strip()
     return bool(user and secret and (pwd or ph))
+
+
+def email_login_configured() -> bool:
+    if auth_disabled():
+        return False
+    from .accounts import email_login_enabled
+
+    return email_login_enabled()
+
+
+def auth_configured() -> bool:
+    """任一种登录方式可用就要求登录；都没配时不拦（本地开发）。"""
+    return password_login_configured() or email_login_configured()
 
 
 def _secret() -> bytes:
@@ -76,7 +96,7 @@ def _stored_password_ok(password: str) -> bool:
 
 
 def authenticate(username: str, password: str) -> bool:
-    if not auth_configured():
+    if not password_login_configured():
         return False
     expect_user = (os.environ.get("LUCKYCAT_AUTH_USER") or "").strip()
     if not hmac.compare_digest(username.strip(), expect_user):
@@ -86,9 +106,11 @@ def authenticate(username: str, password: str) -> bool:
     return _stored_password_ok(password)
 
 
-def issue_session(username: str) -> str:
+def issue_session(username: str, *, user_id: str = tenant.OWNER, role: str = "owner") -> str:
     payload = {
         "u": username,
+        "uid": user_id,
+        "r": role,
         "iat": int(time.time()),
         "exp": int(time.time()) + SESSION_TTL_S,
         "n": secrets.token_hex(8),
@@ -112,7 +134,12 @@ def parse_session(token: str | None) -> dict[str, Any] | None:
         user = str(payload.get("u") or "")
         if not user:
             return None
-        return {"username": user, "exp": payload.get("exp")}
+        # 没有 uid 的是多用户之前签发的会话，那时只有站长一个人
+        uid = str(payload.get("uid") or tenant.OWNER)
+        if not tenant.valid_id(uid):
+            return None
+        role = "owner" if uid == tenant.OWNER else "member"
+        return {"username": user, "user_id": uid, "role": role, "exp": payload.get("exp")}
     except Exception:  # noqa: BLE001
         return None
 
