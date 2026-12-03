@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from . import paths, tenant
 from .db.config import write_files_enabled
 from .db import repos as db_repos
 from .db.safe import db_read, db_write
@@ -117,7 +117,7 @@ class RunRecorder:
         self._q: queue.Queue = queue.Queue()
         self._started = time.monotonic()
         self._writer = threading.Thread(
-            target=self._write_loop,
+            target=tenant.bind(self._write_loop),
             name=f"run-writer-{self.run_id}",
             daemon=True,
         )
@@ -532,7 +532,7 @@ def append_message(
         **(extra or {}),
     }
     if write_files_enabled():
-        d = paths.INTERNAL / "conversations" / conversation_id
+        d = paths.INTERNAL / "conversations" / paths.safe_segment(conversation_id)
         d.mkdir(parents=True, exist_ok=True)
         _append_ndjson(d / "messages.ndjson", row)
     extra_payload = dict(extra or {})
@@ -550,7 +550,7 @@ def append_message(
 
 
 def _list_messages_files(conversation_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
-    path = paths.INTERNAL / "conversations" / conversation_id / "messages.ndjson"
+    path = paths.INTERNAL / "conversations" / paths.safe_segment(conversation_id) / "messages.ndjson"
     if not path.is_file():
         return []
     rows: list[dict[str, Any]] = []
@@ -580,7 +580,7 @@ def list_messages(conversation_id: str, *, limit: int = 200) -> list[dict[str, A
 def link_run_to_conversation(conversation_id: str, run_id: str) -> None:
     ts = _ts()
     if write_files_enabled():
-        meta_path = paths.INTERNAL / "conversations" / conversation_id / "meta.json"
+        meta_path = paths.INTERNAL / "conversations" / paths.safe_segment(conversation_id) / "meta.json"
         meta: dict[str, Any] = {}
         if meta_path.exists():
             try:
