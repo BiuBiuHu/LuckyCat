@@ -150,6 +150,15 @@ def llm_ready() -> bool:
     return llm_config()["ready"]
 
 
+def not_ready_message(default: str = "未配置模型密钥") -> str:
+    """模型不可用时给人看的原因：游客额度用完和没配 Key 是两回事。"""
+    if llm_config().get("blocked") == "guest_quota":
+        from .guests import QUOTA_MESSAGE
+
+        return QUOTA_MESSAGE
+    return default
+
+
 class LlmCancelled(Exception):
     """调用方取消了正在进行或排队中的模型调用。"""
 
