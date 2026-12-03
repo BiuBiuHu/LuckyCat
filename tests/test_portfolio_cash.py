@@ -31,7 +31,6 @@ def test_summarize_includes_cash_in_weight(tmp_path, monkeypatch) -> None:  # no
         encoding="utf-8",
     )
     monkeypatch.setattr(paths, "PORTFOLIO", port)
-    monkeypatch.setattr(pv, "PORTFOLIO", port)
 
     snap = pv.snapshot(port)
     assert snap["cash_filled"] is True
@@ -63,7 +62,6 @@ def test_summarize_null_cash_treated_as_zero(tmp_path, monkeypatch) -> None:  # 
         encoding="utf-8",
     )
     monkeypatch.setattr(paths, "PORTFOLIO", port)
-    monkeypatch.setattr(pv, "PORTFOLIO", port)
     snap = pv.snapshot(port)
     assert snap["cash_filled"] is False
     assert snap["totals"]["cash_effective"] == 0.0
@@ -81,9 +79,7 @@ def test_update_cash_and_api(tmp_path, monkeypatch) -> None:  # noqa: ANN001
         encoding="utf-8",
     )
     monkeypatch.setattr(paths, "PORTFOLIO", port)
-    monkeypatch.setattr(pv, "PORTFOLIO", port)
     monkeypatch.setattr(paths, "PORTFOLIO_EXAMPLE", port)
-    monkeypatch.setattr(pv, "PORTFOLIO_EXAMPLE", port)
 
     snap = pv.update_cash_cny(12345.678)
     assert snap["cash_cny"] == 12345.68

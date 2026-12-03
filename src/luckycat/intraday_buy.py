@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from a_share_data.realtime import plain_code
 
+from . import tenant
 from .alerts import append_intraday_alert
 from .board_view import _signal_for_position
 from .intraday_watch import (
@@ -532,7 +533,8 @@ def review_buy_candidates(
         )
 
     with ThreadPoolExecutor(max_workers=min(4, len(to_call))) as pool:
-        futures = [(c, pool.submit(one, c)) for c in to_call]
+        run_one = tenant.bind(one)
+        futures = [(c, pool.submit(run_one, c)) for c in to_call]
         for c, fut in futures:
             allowed = {c["rule_action"], "持有"}
             try:

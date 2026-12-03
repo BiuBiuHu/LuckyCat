@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from . import paths, tenant
 
 TZ = timezone(timedelta(hours=8))
 SETTINGS_FILE = "wechat.json"
@@ -33,6 +33,13 @@ PROVIDER_LABELS = {
     "wecom_bot": "企业微信群机器人",
     "openclaw-weixin": "个人微信（ClawBot 扫码）",
 }
+
+
+def _owner_env(name: str) -> str:
+    """环境变量里的推送配置是站长的，其他用户只认自己在设置页填的。"""
+    if not tenant.is_owner():
+        return ""
+    return os.environ.get(name) or ""
 
 
 def _path() -> Path:
@@ -86,9 +93,9 @@ def load_wechat_overrides() -> dict[str, str]:
 
 def effective_wechat() -> dict[str, str]:
     """env 优先，否则文件覆盖。"""
-    env_p = (os.environ.get("WECHAT_PUSH_PROVIDER") or "").strip().lower()
-    env_t = (os.environ.get("WECHAT_PUSH_TOKEN") or "").strip()
-    env_u = (os.environ.get("WECHAT_PUSH_UIDS") or "").strip()
+    env_p = _owner_env("WECHAT_PUSH_PROVIDER").strip().lower()
+    env_t = _owner_env("WECHAT_PUSH_TOKEN").strip()
+    env_u = _owner_env("WECHAT_PUSH_UIDS").strip()
     file_o = load_wechat_overrides()
     provider = env_p or (file_o.get("provider") or "").lower()
     token = env_t or file_o.get("token") or ""
@@ -98,8 +105,8 @@ def effective_wechat() -> dict[str, str]:
 
 def wechat_settings_public(*, owner: str | None = None) -> dict[str, Any]:
     """给前端的安全视图：无完整密钥。"""
-    env_p = (os.environ.get("WECHAT_PUSH_PROVIDER") or "").strip().lower()
-    env_t = (os.environ.get("WECHAT_PUSH_TOKEN") or "").strip()
+    env_p = _owner_env("WECHAT_PUSH_PROVIDER").strip().lower()
+    env_t = _owner_env("WECHAT_PUSH_TOKEN").strip()
     file_o = load_wechat_overrides()
     eff = effective_wechat()
     masked = _mask_token(eff["token"])

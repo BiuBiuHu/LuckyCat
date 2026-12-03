@@ -14,7 +14,8 @@ from . import paths
 
 logger = logging.getLogger("luckycat.chat_projects")
 TZ = ZoneInfo("Asia/Shanghai")
-PROJECTS_FILE = paths.INTERNAL / "chat_projects.json"
+def _projects_file() -> Path:
+    return paths.INTERNAL / "chat_projects.json"
 
 
 def _ts() -> str:
@@ -22,10 +23,11 @@ def _ts() -> str:
 
 
 def _read_file_store() -> dict[str, Any]:
-    if not PROJECTS_FILE.exists():
+    projects_file = _projects_file()
+    if not projects_file.exists():
         return {"projects": [], "updated_at": None}
     try:
-        data = json.loads(PROJECTS_FILE.read_text(encoding="utf-8")) or {}
+        data = json.loads(projects_file.read_text(encoding="utf-8")) or {}
         if not isinstance(data, dict):
             return {"projects": [], "updated_at": None}
         projects = data.get("projects") or []
@@ -39,14 +41,14 @@ def _read_file_store() -> dict[str, Any]:
 def _write_file_store(projects: list[dict[str, Any]]) -> None:
     paths.INTERNAL.mkdir(parents=True, exist_ok=True)
     payload = {"projects": projects, "updated_at": _ts()}
-    PROJECTS_FILE.write_text(
+    _projects_file().write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
 def _conv_meta_path(conversation_id: str) -> Path:
-    return paths.INTERNAL / "conversations" / conversation_id / "meta.json"
+    return paths.INTERNAL / "conversations" / paths.safe_segment(conversation_id) / "meta.json"
 
 
 def _read_conv_meta(conversation_id: str) -> dict[str, Any]:

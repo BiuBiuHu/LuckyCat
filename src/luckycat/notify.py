@@ -10,7 +10,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
-from . import paths
+from . import paths, tenant
 from .board_view import load_signals, previous_as_of
 from .schema import DISCLAIMER
 
@@ -73,6 +73,9 @@ def _http_json(
 
 
 def feishu_webhook_url() -> str | None:
+    # 环境变量里的 Webhook 是站长的，不给其他用户用
+    if not tenant.is_owner():
+        return None
     url = (
         os.environ.get("FEISHU_WEBHOOK")
         or os.environ.get("FEISHU_WEBHOOK_URL")
