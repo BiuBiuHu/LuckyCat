@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import { ProcessPanel } from "./ProcessPanel";
 import { SignalCardList } from "./SignalCardList";
 import { ReportCard } from "./ReportCard";
@@ -19,15 +18,8 @@ export function Thread({
   onVerify,
   onToggleSteps,
 }: Props) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages]);
-
   return (
-    <div className="thread" ref={ref} aria-live="polite">
+    <div className="thread" aria-live="polite">
       {messages.map((m) => {
         if (m.role === "user") {
           return (
