@@ -73,6 +73,7 @@ PYTHONPATH=src python -m luckycat ui
 - 命令行：`python -m luckycat invite-create [--email …]`、`invite-list`、`invite-requests`、`user-list`、`migrate-tenants`（表结构升级后给每个用户的 schema 跑迁移）。
 - 站长密码登录（`LUCKYCAT_AUTH_PASSWORD_HASH`）保留作应急入口；`LUCKYCAT_EMAIL_LOGIN=0` 可临时关掉邮箱登录。
 - 日更和盯盘会给每个有持仓或关注的用户各跑一遍；用模型的调用都走站长的 LLM Key。
+- 游客体验：登录页点「不注册，先以游客身份体验」，得到一份示例持仓的临时空间，可以自己改持仓、加关注、跑复盘、对话，别人看不到。约 24 小时后连数据一起清除；不含日更、盯盘提醒和推送。游客的模型调用有上限（默认每人 40 次、全体每天 400 次），用完后退回规则版结果。`LUCKYCAT_GUEST_LOGIN=0` 关闭，其余开关见 `.env.example`。
 
 ## 上海机 / Mac Worker（旧一体式 UI）
 

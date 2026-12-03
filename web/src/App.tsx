@@ -7,7 +7,8 @@ import { ChatView } from "@/views/ChatView";
 import { DailyView } from "@/views/DailyView";
 import { FollowView } from "@/views/FollowView";
 import { HoldingsView } from "@/views/HoldingsView";
-import { LoginView, type AuthMethods } from "@/views/LoginView";
+import { Button } from "@/components/ui/button";
+import { LoginView, type AuthMethods, type GuestInfo } from "@/views/LoginView";
 import { SettingsView } from "@/views/SettingsView";
 import { WatchView } from "@/views/WatchView";
 
@@ -30,18 +31,42 @@ function readView(): AppView {
   return "holdings";
 }
 
-const NO_METHODS: AuthMethods = { email: false, password: true };
+const NO_METHODS: AuthMethods = { email: false, password: true, guest: false };
+
+function hoursLeft(expiresAt?: string | null): number | null {
+  if (!expiresAt) return null;
+  const ms = new Date(expiresAt).getTime() - Date.now();
+  return Number.isFinite(ms) ? Math.max(0, ms / 3_600_000) : null;
+}
+
+function guestBannerText(guest: GuestInfo | undefined): string {
+  const parts = ["游客体验：示例持仓可以随便改，只有你自己能看到"];
+  const h = hoursLeft(guest?.expires_at);
+  if (h != null) {
+    parts.push(h >= 1 ? `数据约 ${Math.round(h)} 小时后清除` : "数据不到 1 小时后清除");
+  }
+  if (guest?.llm_left != null) {
+    parts.push(
+      guest.llm_left > 0
+        ? `模型分析还能用 ${guest.llm_left} 次`
+        : "模型体验次数已用完，现在是规则版结果"
+    );
+  }
+  parts.push("不含每日日更、盘中提醒和推送");
+  return parts.join(" · ");
+}
 const LAST_USER_KEY = "luckycat.user";
 
 type AuthState =
   | { status: "loading" }
-  | { status: "guest"; authRequired: boolean; methods: AuthMethods }
+  | { status: "out"; authRequired: boolean; methods: AuthMethods }
   | {
       status: "in";
       username: string;
       role: string;
       authRequired: boolean;
       methods: AuthMethods;
+      guest?: GuestInfo;
     };
 
 export default function App() {
@@ -52,6 +77,7 @@ export default function App() {
   );
   const [statusLines, setStatusLines] = useState<string[]>(["检测中…"]);
   const [runMode, setRunMode] = useState("dry_run");
+  const [loginOpen, setLoginOpen] = useState(false);
   const [filesRefreshKey, setFilesRefreshKey] = useState(0);
   const [clearTabsKey, setClearTabsKey] = useState(0);
   const [openRequest, setOpenRequest] = useState<OpenTab | null>(null);
@@ -84,6 +110,7 @@ export default function App() {
         role?: string | null;
         auth_required?: boolean;
         methods?: AuthMethods;
+        guest?: GuestInfo;
       }>("/api/auth/me");
       const methods = me.methods || NO_METHODS;
       if (me.authenticated) {
@@ -93,13 +120,14 @@ export default function App() {
           role: me.role || "owner",
           authRequired: !!me.auth_required,
           methods,
+          guest: me.guest,
         });
       } else {
-        setAuth({ status: "guest", authRequired: me.auth_required !== false, methods });
+        setAuth({ status: "out", authRequired: me.auth_required !== false, methods });
       }
     } catch {
       setAuth((prev) => ({
-        status: "guest",
+        status: "out",
         authRequired: true,
         methods: prev.status === "loading" ? NO_METHODS : prev.methods,
       }));
@@ -111,8 +139,10 @@ export default function App() {
     if (auth.status !== "in") return;
     try {
       const last = localStorage.getItem(LAST_USER_KEY);
-      if (last && last !== auth.username) setConversationId("");
-      localStorage.setItem(LAST_USER_KEY, auth.username);
+      // 游客每次都是新空间，不沿用上一个人的会话指针
+      const who = auth.role === "guest" ? `guest:${auth.guest?.expires_at || ""}` : auth.username;
+      if (last && last !== who) setConversationId("");
+      localStorage.setItem(LAST_USER_KEY, who);
     } catch {
       /* ignore */
     }
@@ -134,36 +164,52 @@ export default function App() {
     else localStorage.removeItem("luckycat.conversation_id");
   }, [conversationId]);
 
+  const signedIn = auth.status === "in";
+  const guestSession = auth.status === "in" && auth.role === "guest";
+
   useEffect(() => {
-    if (auth.status !== "in") return;
-    api<{
-      llm_model?: string;
-      default_mode?: string;
-      release_window?: {
-        trading_day_count?: number;
-        target_trading_days?: number;
-        complete?: boolean;
-      };
-    }>("/api/status")
-      .then((s) => {
-        setRunMode(s.default_mode || "dry_run");
-        const win = s.release_window || {};
-        const c = win.trading_day_count || 0;
-        const t = win.target_trading_days || 3;
-        // 飞书/微信配置态不进侧栏，统一在「设置」页
-        setStatusLines([
-          `mode: ${s.default_mode || "—"}`,
-          win.complete ? `观察窗口已完成 ${c}/${t}` : `观察窗口 ${c}/${t} 交易日`,
-        ]);
-      })
-      .catch((e) => {
-        if (e instanceof AuthRequiredError) {
-          void refreshAuth();
-          return;
-        }
-        setStatusLines(["API 未连通（开发时请起 FastAPI 或配代理）"]);
-      });
-  }, [auth.status, refreshAuth]);
+    if (!signedIn) return;
+    const load = () =>
+      api<{
+        llm_model?: string;
+        default_mode?: string;
+        release_window?: {
+          trading_day_count?: number;
+          target_trading_days?: number;
+          complete?: boolean;
+        };
+        guest?: GuestInfo;
+      }>("/api/status")
+        .then((s) => {
+          setRunMode(s.default_mode || "dry_run");
+          if (s.guest) {
+            const guest = s.guest;
+            setAuth((prev) =>
+              prev.status === "in" && prev.role === "guest" ? { ...prev, guest } : prev
+            );
+          }
+          const win = s.release_window || {};
+          const c = win.trading_day_count || 0;
+          const t = win.target_trading_days || 3;
+          // 飞书/微信配置态不进侧栏，统一在「设置」页
+          setStatusLines([
+            `mode: ${s.default_mode || "—"}`,
+            win.complete ? `观察窗口已完成 ${c}/${t}` : `观察窗口 ${c}/${t} 交易日`,
+          ]);
+        })
+        .catch((e) => {
+          if (e instanceof AuthRequiredError) {
+            void refreshAuth();
+            return;
+          }
+          setStatusLines(["API 未连通（开发时请起 FastAPI 或配代理）"]);
+        });
+    void load();
+    // 游客的剩余次数和运行模式会随使用变化：切页时刷新，另外每半分钟刷新一次
+    if (!guestSession) return;
+    const id = window.setInterval(() => void load(), 30_000);
+    return () => window.clearInterval(id);
+  }, [signedIn, guestSession, refreshAuth, view, filesRefreshKey]);
 
   const onConversationId = useCallback((id: string) => setConversationId(id), []);
   const onFilesRefresh = useCallback(() => setFilesRefreshKey((k) => k + 1), []);
@@ -199,19 +245,24 @@ export default function App() {
     );
   }
 
-  if (auth.status === "guest" && auth.authRequired) {
+  const isGuest = guestSession;
+
+  if ((auth.status === "out" && auth.authRequired) || (isGuest && loginOpen)) {
     return (
       <LoginView
         methods={auth.methods}
-        onLoggedIn={(user) =>
+        onBack={isGuest ? () => setLoginOpen(false) : undefined}
+        onLoggedIn={(user) => {
+          setLoginOpen(false);
           setAuth({
             status: "in",
             username: user.email || user.username,
             role: user.role,
             authRequired: true,
             methods: auth.methods,
-          })
-        }
+            guest: user.guest,
+          });
+        }}
       />
     );
   }
@@ -250,6 +301,7 @@ export default function App() {
     main = (
       <SettingsView
         isAdmin={auth.status === "in" && auth.role === "owner"}
+        isGuest={isGuest}
         emailLogin={auth.status === "in" && auth.methods.email}
       />
     );
@@ -267,10 +319,22 @@ export default function App() {
       />
     ) : null;
 
-  const lines =
-    auth.status === "in"
-      ? [`${auth.role === "owner" ? "管理员" : "用户"}: ${auth.username}`, ...statusLines]
-      : statusLines;
+  const who =
+    auth.status !== "in"
+      ? null
+      : isGuest
+        ? "游客体验"
+        : `${auth.role === "owner" ? "管理员" : "用户"}: ${auth.username}`;
+  const lines = who ? [who, ...statusLines] : statusLines;
+
+  const banner = isGuest ? (
+    <div className="guest-banner" role="status">
+      <span>{guestBannerText(auth.guest)}</span>
+      <Button type="button" size="sm" onClick={() => setLoginOpen(true)}>
+        注册 / 登录
+      </Button>
+    </div>
+  ) : null;
 
   return (
     <Shell
@@ -278,6 +342,8 @@ export default function App() {
       onViewChange={setView}
       statusLines={lines}
       onLogout={auth.status === "in" && auth.authRequired ? () => void logout() : undefined}
+      logoutLabel={isGuest ? "退出体验" : "退出登录"}
+      banner={banner}
       main={main}
       side={side}
     />

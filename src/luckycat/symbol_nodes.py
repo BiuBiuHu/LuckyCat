@@ -174,10 +174,10 @@ def _debate_side(
         rt.steps.done(step, summary="；".join((dry.get(role) or {}).get("points") or [])[:2] or "—")
         return {role: dry.get(role) or {"points": []}}
     try:
-        from .llm_client import llm_ready, load_prompt
+        from .llm_client import llm_ready, load_prompt, not_ready_message
 
         if not llm_ready():
-            raise RuntimeError("未配置模型密钥")
+            raise RuntimeError(not_ready_message())
         pipe = _pipe(state, rt)
         pipe["_llm_role"] = role
         meta: dict[str, Any] = {}
@@ -229,10 +229,10 @@ def node_judge(state: SymbolState, config: RunnableConfig) -> dict[str, Any]:
         rt.steps.done(step, summary=str(judge.get("lean") or "中性"))
         return {"judge": judge}
     try:
-        from .llm_client import llm_ready, load_prompt
+        from .llm_client import llm_ready, load_prompt, not_ready_message
 
         if not llm_ready():
-            raise RuntimeError("未配置模型密钥")
+            raise RuntimeError(not_ready_message())
         pipe = _pipe(state, rt)
         pipe["_llm_role"] = "judge"
         meta: dict[str, Any] = {}
@@ -289,10 +289,10 @@ def node_trader(state: SymbolState, config: RunnableConfig) -> dict[str, Any]:
     fallback = False
     try:
         if rt.mode == "llm":
-            from .llm_client import llm_ready
+            from .llm_client import llm_ready, not_ready_message
 
             if not llm_ready():
-                raise RuntimeError("未配置模型密钥")
+                raise RuntimeError(not_ready_message())
             pipe["_llm_role"] = "trader"
             pipe["_llm_meta_out"] = meta
             out = nodes._trader_llm(pipe)

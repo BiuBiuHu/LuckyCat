@@ -24,6 +24,8 @@ type Props = {
   /** 仅 chat 等需要右栏时传入；大盘/日更不传则全宽主区 */
   side?: ReactNode | null;
   onLogout?: () => void;
+  logoutLabel?: string;
+  banner?: ReactNode;
 };
 
 const RAIL_COLLAPSE_KEY = "luckycat.rail-collapsed";
@@ -43,6 +45,8 @@ export function Shell({
   main,
   side = null,
   onLogout,
+  logoutLabel = "退出登录",
+  banner = null,
 }: Props) {
   const showSide = view === "chat" && side != null;
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
@@ -150,44 +154,47 @@ export function Shell({
               type="button"
               className="rail-logout"
               onClick={onLogout}
-              title="退出登录"
+              title={logoutLabel}
             >
-              {railCollapsed ? "退出" : "退出登录"}
+              {railCollapsed ? logoutLabel.slice(0, 2) : logoutLabel}
             </button>
           ) : null}
           {!railCollapsed ? <div className="cap muted">React SPA · API only</div> : null}
         </div>
       </aside>
 
-      {showSide ? (
-        <Group
-          id="luckycat-shell-main-side-v3"
-          orientation="horizontal"
-          className="shell-workspace"
-          defaultLayout={defaultLayout}
-          onLayoutChanged={onLayoutChanged}
-        >
-          <Panel id="main" minSize="40%" defaultSize="64%" className="shell-panel">
-            <section className="stage chat-stage">{main}</section>
-          </Panel>
-          <Separator className="panel-sep" title="拖拽调整对话/主区与文件栏宽度" />
-          <Panel
-            id="side"
-            minSize="280px"
-            defaultSize="36%"
-            maxSize="50%"
-            className="shell-panel"
+      <div className="shell-body">
+        {banner}
+        {showSide ? (
+          <Group
+            id="luckycat-shell-main-side-v3"
+            orientation="horizontal"
+            className="shell-workspace"
+            defaultLayout={defaultLayout}
+            onLayoutChanged={onLayoutChanged}
           >
-            <aside className="side" aria-label="详情侧栏">
-              {side}
-            </aside>
-          </Panel>
-        </Group>
-      ) : (
-        <div className="shell-workspace shell-workspace-solo">
-          <section className="stage">{main}</section>
-        </div>
-      )}
+            <Panel id="main" minSize="40%" defaultSize="64%" className="shell-panel">
+              <section className="stage chat-stage">{main}</section>
+            </Panel>
+            <Separator className="panel-sep" title="拖拽调整对话/主区与文件栏宽度" />
+            <Panel
+              id="side"
+              minSize="280px"
+              defaultSize="36%"
+              maxSize="50%"
+              className="shell-panel"
+            >
+              <aside className="side" aria-label="详情侧栏">
+                {side}
+              </aside>
+            </Panel>
+          </Group>
+        ) : (
+          <div className="shell-workspace shell-workspace-solo">
+            <section className="stage">{main}</section>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

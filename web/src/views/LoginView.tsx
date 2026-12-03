@@ -4,17 +4,22 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export type AuthMethods = { email: boolean; password: boolean };
+export type AuthMethods = { email: boolean; password: boolean; guest?: boolean };
+
+export type GuestInfo = { expires_at?: string | null; llm_left?: number };
 
 export type LoggedInUser = {
   username: string;
   email: string | null;
   role: string;
+  guest?: GuestInfo;
 };
 
 type Props = {
   methods: AuthMethods;
   onLoggedIn: (user: LoggedInUser) => void;
+  /** 游客点「注册 / 登录」进来时给：可以不登录、回到游客体验 */
+  onBack?: () => void;
 };
 
 type Mode = "email" | "request" | "password";
@@ -24,6 +29,7 @@ type LoginResponse = {
   username: string;
   email?: string | null;
   role?: string;
+  guest?: GuestInfo;
 };
 
 const INVITE_CODES = new Set(["AUTH_INVITE_REQUIRED", "AUTH_INVITE_INVALID"]);
@@ -33,7 +39,7 @@ function errorText(err: unknown, fallback: string): string {
   return err instanceof Error && err.message === "Failed to fetch" ? "网络不通，请稍后再试" : fallback;
 }
 
-export function LoginView({ methods, onLoggedIn }: Props) {
+export function LoginView({ methods, onLoggedIn, onBack }: Props) {
   const [mode, setMode] = useState<Mode>(methods.email ? "email" : "password");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -148,6 +154,48 @@ export function LoginView({ methods, onLoggedIn }: Props) {
     }
   };
 
+  const enterAsGuest = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await api<LoginResponse>("/api/auth/guest", { method: "POST" });
+      onLoggedIn({
+        username: res.username || "游客",
+        email: null,
+        role: "guest",
+        guest: res.guest,
+      });
+    } catch (err) {
+      setError(errorText(err, "游客体验暂时进不去"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const guestEntry = onBack ? (
+    <button type="button" className="login-link" onClick={onBack}>
+      先不登录，回到游客体验
+    </button>
+  ) : methods.guest ? (
+    <div className="login-guest">
+      <div className="login-or">或者</div>
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full"
+        disabled={busy}
+        onClick={() => void enterAsGuest()}
+      >
+        不注册，先以游客身份体验
+      </Button>
+      <p className="login-guest-hint">
+        给你一份示例持仓，可以随便改；数据只有你能看到，约一天后自动清除。
+      </p>
+    </div>
+  ) : null;
+
   const brand = (
     <div className="login-brand">
       <div className="mark">LC</div>
@@ -253,6 +301,7 @@ export function LoginView({ methods, onLoggedIn }: Props) {
               用邮箱验证码登录
             </button>
           ) : null}
+          {guestEntry}
           {foot}
         </form>
       </div>
@@ -337,6 +386,7 @@ export function LoginView({ methods, onLoggedIn }: Props) {
             </button>
           ) : null}
         </div>
+        {guestEntry}
         {foot}
       </form>
     </div>
