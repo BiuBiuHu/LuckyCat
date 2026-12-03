@@ -57,7 +57,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 /** 关注页短轮询间隔（毫秒）；仅页面可见时刷新行情 */
-const QUOTE_POLL_MS = 30_000;
+const QUOTE_POLL_MS = 5_000;
 
 export function FollowView() {
   const [items, setItems] = useState<FollowItem[]>([]);

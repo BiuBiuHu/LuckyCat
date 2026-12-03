@@ -13,7 +13,7 @@ type Props = {
 };
 
 /** 大盘短轮询间隔（毫秒）；仅页面可见时刷新行情 */
-const QUOTE_POLL_MS = 30_000;
+const QUOTE_POLL_MS = 5_000;
 
 export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
   const [data, setData] = useState<DashboardData | null>(null);

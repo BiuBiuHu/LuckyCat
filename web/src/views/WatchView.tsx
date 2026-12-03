@@ -106,7 +106,7 @@ type Props = {
   onAsk?: (query: string) => void;
 };
 
-const WATCH_POLL_MS = 30_000;
+const WATCH_POLL_MS = 5_000;
 
 const ADD_EMPTY =
   "暂无加仓/可开仓信号。触价看日更卡价位带（带内闭区间）；关注无日更卡不可开仓；涨幅过大或已满仓不加；红灯暂缓且不催单。";
@@ -507,7 +507,7 @@ export function WatchView({ onAsk }: Props) {
         <div>
           <h1>盯盘 · 买卖信号</h1>
           <p className="hint">
-            日更骨架 + 盘中 overlay。现价与关注页同源；可见时约 30s 刷新。研究信号，非投资建议。
+            日更骨架 + 盘中 overlay。现价与关注页同源；可见时约 5s 刷新。研究信号，非投资建议。
           </p>
         </div>
         <div className="head-meta">
@@ -603,7 +603,7 @@ export function WatchView({ onAsk }: Props) {
             {board?.overlay_meta?.applied
               ? ` · overlay↑${board.overlay_meta.upgraded || 0}/+${board.overlay_meta.inserted || 0}`
               : ""}
-            {" · 可见时约 30s 刷新"}
+            {" · 可见时约 5s 刷新"}
           </div>
 
           <Tabs
