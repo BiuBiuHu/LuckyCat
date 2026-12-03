@@ -82,7 +82,62 @@ def main(argv: list[str] | None = None) -> int:
         help="自动拉行情秒数；0=仅手动。新浪全市场较慢，建议 ≥120",
     )
 
+    pi = sub.add_parser("invite-create", help="发一个邀请码（邮箱注册用）")
+    pi.add_argument("--email", default=None, help="只给这个邮箱用（对方直接用邮箱登录，不用填码）")
+    pi.add_argument("--note", default=None)
+    pi.add_argument("--max-uses", type=int, default=1)
+    pi.add_argument("--expires-days", type=int, default=30)
+    sub.add_parser("invite-list", help="邀请码列表")
+    sub.add_parser("user-list", help="已注册用户")
+    sub.add_parser("invite-requests", help="待处理的邀请码申请")
+
+    sub.add_parser(
+        "migrate-tenants",
+        help="数据库迁移：先跑站长的 public，再对每个用户的 schema 各跑一遍 alembic upgrade head",
+    )
+
     args = p.parse_args(argv)
+    if args.cmd == "migrate-tenants":
+        import subprocess
+
+        from . import paths
+        from .db.engine import list_tenant_schemas
+
+        failed = []
+        for schema in [None, *list_tenant_schemas()]:
+            cmd = [sys.executable, "-m", "alembic"]
+            if schema:
+                cmd += ["-x", f"tenant_schema={schema}"]
+            r = subprocess.run([*cmd, "upgrade", "head"], cwd=str(paths.REPO_ROOT))
+            print(json.dumps({"schema": schema or "public", "ok": r.returncode == 0}))
+            if r.returncode != 0:
+                failed.append(schema or "public")
+        return 1 if failed else 0
+
+    if args.cmd in ("invite-create", "invite-list", "user-list", "invite-requests"):
+        from . import accounts
+
+        try:
+            if args.cmd == "invite-create":
+                out: object = accounts.create_invite(
+                    email=args.email,
+                    note=args.note,
+                    max_uses=args.max_uses,
+                    expires_days=args.expires_days,
+                    created_by="cli",
+                )
+            elif args.cmd == "invite-list":
+                out = accounts.list_invites()
+            elif args.cmd == "user-list":
+                out = accounts.list_users()
+            else:
+                out = accounts.list_invite_requests("pending")
+        except accounts.AuthError as e:
+            print(json.dumps({"ok": False, "code": e.code, "error": e.message}, ensure_ascii=False))
+            return 1
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+
     if args.cmd == "run-portfolio":
         from .graph import run_portfolio
 
@@ -107,9 +162,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if out.get("board_path") else 1
 
     if args.cmd == "run-daily":
-        from .daily_job import run_daily
+        from .daily_job import run_daily_all
 
-        out = run_daily(
+        out = run_daily_all(
             mode=args.mode,
             as_of=args.as_of,
             liquidity_gate=args.gate,
