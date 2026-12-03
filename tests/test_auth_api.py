@@ -65,7 +65,7 @@ def test_requires_login_and_reports_methods(app_main, multiuser) -> None:  # noq
     assert c.get("/api/admin/users").status_code == 401
     me = c.get("/api/auth/me").json()
     assert me["authenticated"] is False
-    assert me["methods"] == {"email": True, "password": False}
+    assert me["methods"] == {"email": True, "password": False, "guest": True}
 
 
 def test_stranger_gets_no_mail(app_main, multiuser) -> None:  # noqa: ANN001
@@ -287,7 +287,7 @@ def test_password_login_is_owner(app_main, multiuser, monkeypatch) -> None:  # n
     assert c.post("/api/auth/login", json={"username": "boss", "password": "bad"}).status_code == 401
     assert c.post("/api/auth/login", json={"username": "boss", "password": "pw-for-test"}).status_code == 200
     me = c.get("/api/auth/me").json()
-    assert me["role"] == "owner" and me["methods"] == {"email": True, "password": True}
+    assert me["role"] == "owner" and me["methods"] == {"email": True, "password": True, "guest": True}
     assert c.get("/api/admin/users").status_code == 200
 
 

@@ -8,7 +8,7 @@ import pytest
 @pytest.fixture
 def multiuser(monkeypatch, tmp_path):  # noqa: ANN001
     """开启邮箱登录的隔离环境：站长和其他用户的数据都落在 tmp_path 下，发出的邮件收进 outbox。"""
-    from luckycat import accounts, mailer, paths, tenant
+    from luckycat import accounts, guests, mailer, paths, tenant
     from luckycat.db import engine as db_engine
 
     for name in (
@@ -24,6 +24,11 @@ def multiuser(monkeypatch, tmp_path):  # noqa: ANN001
         "LUCKYCAT_AUTH_ALLOWED_EMAILS",
         "LUCKYCAT_EMAIL_LOGIN",
         "LUCKYCAT_TENANT_STRICT",
+        "LUCKYCAT_GUEST_LOGIN",
+        "LUCKYCAT_GUEST_TTL_HOURS",
+        "LUCKYCAT_GUEST_MAX_PER_DAY",
+        "LUCKYCAT_GUEST_LLM_CALLS",
+        "LUCKYCAT_GUEST_LLM_CALLS_PER_DAY",
         "WECHAT_PUSH_PROVIDER",
         "WECHAT_PUSH_TOKEN",
         "FEISHU_WEBHOOK",
@@ -55,8 +60,10 @@ def multiuser(monkeypatch, tmp_path):  # noqa: ANN001
     monkeypatch.setattr(mailer, "send_mail", fake_send)
     db_engine.reset_engine()
     accounts.reset_store()
+    guests.reset_cache()
     was_strict = tenant.is_strict()
     yield outbox
     tenant.set_strict(was_strict)
+    guests.reset_cache()
     accounts.reset_store()
     db_engine.reset_engine()
