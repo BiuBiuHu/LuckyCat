@@ -407,6 +407,15 @@ def _persist_turn(conversation_id: str, *, user: str, assistant: str, extra: dic
 
 def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
     """微信顾问：外层路由 + 快路径回答（默认不跑完整复盘图）。"""
+    from . import tenant
+    from .weixin_clawbot import resolve_tenant_for_owner
+
+    tid = resolve_tenant_for_owner(owner)
+    with tenant.use(tid):
+        return _run_weixin_advisor_body(owner=owner, text=text)
+
+
+def _run_weixin_advisor_body(*, owner: str, text: str) -> dict[str, Any]:
     t0 = time.monotonic()
     timing: dict[str, Any] = {"owner": owner}
 

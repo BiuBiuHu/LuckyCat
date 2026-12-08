@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from . import paths, tenant
 
 TZ = timezone(timedelta(hours=8))
 
@@ -72,8 +72,22 @@ def assert_weixin_owner_allowed(username: str | None) -> str:
     return _safe_owner(u)
 
 
+def resolve_tenant_for_owner(owner: str | None) -> str:
+    """微信凭据目录名 → 租户 id。
+
+    密码站长用户名（如 admin）不是 u/g/owner 形态，映射到 tenant.OWNER；
+    邮箱多用户的 user_id（u… / g… / owner）原样使用。
+    """
+    o = (owner or "").strip()
+    if o and tenant.valid_id(o):
+        return o
+    return tenant.OWNER
+
+
 def _notify_base() -> Path:
-    d = paths.INTERNAL / "notify"
+    # 绑定索引与 weixin_users/ 统一挂在站长 INTERNAL，避免后台线程无租户上下文时炸；
+    # 子目录仍按 luckycat owner 名隔离。
+    d = paths.scoped("INTERNAL", tenant.OWNER) / "notify"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -668,59 +682,62 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
         return {"ok": True, "skipped": True, "reason": "rate_limited", "owner": target_owner}
 
     # 顾问与回发放到后台线程，避免阻塞 getupdates 长轮询
+    tid = resolve_tenant_for_owner(target_owner)
+
     def _advise_and_reply() -> None:
-        lock = owner_advisor_lock(target_owner)
-        if not lock.acquire(blocking=False):
+        with tenant.use(tid):
+            lock = owner_advisor_lock(target_owner)
+            if not lock.acquire(blocking=False):
+                try:
+                    if ctx:
+                        send_text_message(
+                            text="上一条还在处理，请稍候再问。",
+                            to_user_id=to,
+                            token=token,
+                            base_url=base,
+                            context_token=ctx,
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
+                return
             try:
-                if ctx:
-                    send_text_message(
-                        text="上一条还在处理，请稍候再问。",
-                        to_user_id=to,
-                        token=token,
-                        base_url=base,
-                        context_token=ctx,
-                    )
+                t0 = time.monotonic()
+                adv = run_weixin_advisor(owner=target_owner, text=text)
+                reply = str(adv.get("assistant_text") or "").strip()
+                send_s = None
+                if ctx and reply:
+                    creds2 = load_credentials(target_owner)
+                    tok2 = str(creds2.get("bot_token") or "").strip() or token
+                    ctx2 = str(creds2.get("context_token") or "").strip() or ctx
+                    t_send = time.monotonic()
+                    try:
+                        send_chunked_weixin_text(
+                            text=reply,
+                            to_user_id=to,
+                            token=tok2,
+                            base_url=base,
+                            context_token=ctx2,
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        if _is_stale_error(e):
+                            mark_session_expired(target_owner)
+                        raise
+                    send_s = round(time.monotonic() - t_send, 3)
+                timing = dict(adv.get("timing") or {})
+                timing.update(
+                    {
+                        "processing_send_s": processing_s,
+                        "send_s": send_s,
+                        "inbound_to_done_s": round(time.monotonic() - t_msg, 3),
+                        "bg_total_s": round(time.monotonic() - t0, 3),
+                        "async": True,
+                    }
+                )
+                log_latency(timing)
             except Exception:  # noqa: BLE001
                 pass
-            return
-        try:
-            t0 = time.monotonic()
-            adv = run_weixin_advisor(owner=target_owner, text=text)
-            reply = str(adv.get("assistant_text") or "").strip()
-            send_s = None
-            if ctx and reply:
-                creds2 = load_credentials(target_owner)
-                tok2 = str(creds2.get("bot_token") or "").strip() or token
-                ctx2 = str(creds2.get("context_token") or "").strip() or ctx
-                t_send = time.monotonic()
-                try:
-                    send_chunked_weixin_text(
-                        text=reply,
-                        to_user_id=to,
-                        token=tok2,
-                        base_url=base,
-                        context_token=ctx2,
-                    )
-                except Exception as e:  # noqa: BLE001
-                    if _is_stale_error(e):
-                        mark_session_expired(target_owner)
-                    raise
-                send_s = round(time.monotonic() - t_send, 3)
-            timing = dict(adv.get("timing") or {})
-            timing.update(
-                {
-                    "processing_send_s": processing_s,
-                    "send_s": send_s,
-                    "inbound_to_done_s": round(time.monotonic() - t_msg, 3),
-                    "bg_total_s": round(time.monotonic() - t0, 3),
-                    "async": True,
-                }
-            )
-            log_latency(timing)
-        except Exception:  # noqa: BLE001
-            pass
-        finally:
-            lock.release()
+            finally:
+                lock.release()
 
     threading.Thread(
         target=_advise_and_reply,
@@ -1123,10 +1140,12 @@ def stop_inbound_supervisor(*, join_timeout: float = 5.0) -> None:
 
 
 def _supervisor_loop() -> None:
-    migrate_legacy_credentials()
+    with tenant.use(tenant.OWNER):
+        migrate_legacy_credentials()
     while not _INBOUND_STOP.is_set():
         try:
-            _reconcile_owner_threads()
+            with tenant.use(tenant.OWNER):
+                _reconcile_owner_threads()
         except Exception:  # noqa: BLE001
             pass
         _INBOUND_WAKE.clear()
@@ -1172,51 +1191,53 @@ def _reconcile_owner_threads() -> None:
 
 def _owner_inbound_loop(owner: str, stop_ev: threading.Event) -> None:
     """单账号 getupdates 循环；断线指数退避，过期标需重新扫码。"""
+    tid = resolve_tenant_for_owner(owner)
     backoff = 1.0
     while not _INBOUND_STOP.is_set() and not stop_ev.is_set():
-        creds = load_credentials(owner)
-        token = str(creds.get("bot_token") or "").strip()
-        if not token:
-            stop_ev.wait(timeout=15.0)
-            continue
-        base = str(creds.get("base_url") or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
-        buf = str(creds.get("get_updates_buf") or "")
-        try:
-            resp = get_updates(
-                token=token,
-                base_url=base,
-                get_updates_buf=buf,
-                timeout=GETUPDATES_TIMEOUT_S,
-            )
-            if _is_stale_response(resp):
-                mark_session_expired(owner)
+        with tenant.use(tid):
+            creds = load_credentials(owner)
+            token = str(creds.get("bot_token") or "").strip()
+            if not token:
+                stop_ev.wait(timeout=15.0)
+                continue
+            base = str(creds.get("base_url") or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
+            buf = str(creds.get("get_updates_buf") or "")
+            try:
+                resp = get_updates(
+                    token=token,
+                    base_url=base,
+                    get_updates_buf=buf,
+                    timeout=GETUPDATES_TIMEOUT_S,
+                )
+                if _is_stale_response(resp):
+                    mark_session_expired(owner)
+                    backoff = 1.0
+                    break
+                ret = resp.get("ret")
+                if ret not in (None, 0):
+                    raise RuntimeError(f"getupdates ret={ret} errmsg={resp.get('errmsg')}")
+
+                new_buf = resp.get("get_updates_buf")
+                if new_buf is None:
+                    new_buf = buf
+                new_buf_s = str(new_buf)
+                if new_buf_s != buf:
+                    persist_updates_buf(new_buf_s, owner=owner)
+
+                msgs = resp.get("msgs") or resp.get("msg_list") or []
+                if isinstance(msgs, list):
+                    for msg in msgs:
+                        if _INBOUND_STOP.is_set() or stop_ev.is_set():
+                            break
+                        if isinstance(msg, dict):
+                            try:
+                                handle_inbound_message(msg, owner=owner)
+                            except Exception:  # noqa: BLE001
+                                pass
                 backoff = 1.0
-                break
-            ret = resp.get("ret")
-            if ret not in (None, 0):
-                raise RuntimeError(f"getupdates ret={ret} errmsg={resp.get('errmsg')}")
-
-            new_buf = resp.get("get_updates_buf")
-            if new_buf is None:
-                new_buf = buf
-            new_buf_s = str(new_buf)
-            if new_buf_s != buf:
-                persist_updates_buf(new_buf_s, owner=owner)
-
-            msgs = resp.get("msgs") or resp.get("msg_list") or []
-            if isinstance(msgs, list):
-                for msg in msgs:
-                    if _INBOUND_STOP.is_set() or stop_ev.is_set():
-                        break
-                    if isinstance(msg, dict):
-                        try:
-                            handle_inbound_message(msg, owner=owner)
-                        except Exception:  # noqa: BLE001
-                            pass
-            backoff = 1.0
-        except Exception as e:  # noqa: BLE001
-            if _is_stale_error(e):
-                mark_session_expired(owner)
-                break
-            stop_ev.wait(timeout=backoff)
-            backoff = min(backoff * 2.0, INBOUND_BACKOFF_MAX_S)
+            except Exception as e:  # noqa: BLE001
+                if _is_stale_error(e):
+                    mark_session_expired(owner)
+                    break
+                stop_ev.wait(timeout=backoff)
+                backoff = min(backoff * 2.0, INBOUND_BACKOFF_MAX_S)
