@@ -798,6 +798,70 @@ def api_notify_wechat_put(body: WechatSettingsBody) -> dict[str, Any]:
         raise HTTPException(500, str(e)) from e
 
 
+class WeixinLoginStartBody(BaseModel):
+    force: bool = False
+
+
+class WeixinLoginPollBody(BaseModel):
+    session_id: str
+    verify_code: str | None = None
+
+
+@app.post("/api/notify/weixin/login/start")
+async def api_weixin_login_start(body: WeixinLoginStartBody | None = None) -> dict[str, Any]:
+    """发起个人微信 ClawBot 扫码登录；返回可直接展示的二维码 URL。"""
+
+    force = bool(body.force) if body else False
+
+    def _do() -> dict[str, Any]:
+        from luckycat.weixin_clawbot import start_login
+
+        return start_login(force=force)
+
+    try:
+        return await _run_in_thread(_do)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)[:300]) from e
+
+
+@app.post("/api/notify/weixin/login/poll")
+async def api_weixin_login_poll(body: WeixinLoginPollBody) -> dict[str, Any]:
+    """长轮询扫码状态；confirmed 时落盘凭据（脱敏响应）。"""
+
+    session_id = (body.session_id or "").strip()
+    if not session_id:
+        raise HTTPException(422, "缺少 session_id")
+
+    def _do() -> dict[str, Any]:
+        from luckycat.weixin_clawbot import poll_login
+
+        return poll_login(session_id, verify_code=body.verify_code)
+
+    try:
+        out = await _run_in_thread(_do)
+        # 绝不回传 bot_token
+        if isinstance(out, dict):
+            for k in ("bot_token", "token", "Authorization"):
+                out.pop(k, None)
+        return out
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)[:300]) from e
+
+
+@app.post("/api/notify/weixin/logout")
+def api_weixin_logout() -> dict[str, Any]:
+    """清除本机 ClawBot 凭据。"""
+    from luckycat.notify_settings import wechat_settings_public
+    from luckycat.weixin_clawbot import disconnect
+
+    try:
+        out = disconnect()
+        pub = wechat_settings_public()
+        return {**out, "wechat": pub}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)[:300]) from e
+
+
 @app.post("/api/notify/test")
 async def api_notify_test(body: NotifyTestBody | None = None) -> dict[str, Any]:
     """手动发一条测试推送，验证 WECHAT_PUSH_* / FEISHU_WEBHOOK。"""
@@ -814,10 +878,16 @@ async def api_notify_test(body: NotifyTestBody | None = None) -> dict[str, Any]:
         # 绝不把可能含 token 的原始错误全文直接放大；已有通道层 scrub
         if isinstance(out, dict) and out.get("error"):
             from luckycat.notify import wechat_token
+            from luckycat.weixin_clawbot import load_credentials
 
             tok = wechat_token()
-            if tok and tok in str(out.get("error")):
-                out = {**out, "error": str(out["error"]).replace(tok, "***")}
+            err = str(out.get("error"))
+            if tok and tok in err:
+                err = err.replace(tok, "***")
+            bot = str(load_credentials().get("bot_token") or "")
+            if bot and bot in err:
+                err = err.replace(bot, "***")
+            out = {**out, "error": err}
         return out
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e

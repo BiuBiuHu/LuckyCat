@@ -4,12 +4,22 @@
 
 ## 配置（勿提交真实密钥）
 
-在 `.env`（ECS：`/opt/luckycat/.env`）填写：
+### 个人微信（推荐）
+
+设置页选「个人微信（ClawBot 扫码）」→ 扫码连接。后端直连微信 iLink（`@tencent-weixin/openclaw-weixin` 同协议），**不依赖 OpenClaw Gateway**。
+
+- 凭据：`internal/notify/weixin_clawbot.json`（已 gitignore）
+- 登录 API：`POST /api/notify/weixin/login/start` · `…/poll` · `…/logout`
+- 入站对话（长轮询 getupdates）为后续步骤；当前先做提醒推送
+
+### 其它通道
+
+在 `.env`（ECS：`/opt/luckycat/.env`）或设置页填写：
 
 | 变量 | 说明 |
 |------|------|
-| `WECHAT_PUSH_PROVIDER` | `serverchan` / `pushplus` / `wxpusher` / `wecom_bot` |
-| `WECHAT_PUSH_TOKEN` | Server酱 SendKey；PushPlus token；WxPusher appToken；或企微机器人 **整段 webhook URL** |
+| `WECHAT_PUSH_PROVIDER` | `serverchan` / `pushplus` / `wxpusher` / `wecom_bot` / `openclaw-weixin` |
+| `WECHAT_PUSH_TOKEN` | Server酱 SendKey；PushPlus token；WxPusher appToken；或企微机器人 **整段 webhook URL**（ClawBot 扫码无需） |
 | `WECHAT_PUSH_UIDS` | 仅 WxPusher：用户 UID，逗号分隔 |
 | `PUBLIC_BASE_URL` | 详情链接前缀，默认 `https://ecardaily.top` |
 

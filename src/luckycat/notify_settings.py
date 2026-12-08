@@ -31,7 +31,7 @@ PROVIDER_LABELS = {
     "pushplus": "PushPlus",
     "wxpusher": "WxPusher",
     "wecom_bot": "企业微信群机器人",
-    "openclaw-weixin": "OpenClaw 个人微信",
+    "openclaw-weixin": "个人微信（ClawBot 扫码）",
 }
 
 
@@ -103,10 +103,23 @@ def wechat_settings_public() -> dict[str, Any]:
     file_o = load_wechat_overrides()
     eff = effective_wechat()
     masked = _mask_token(eff["token"])
-    if env_p and env_t:
+    claw = _clawbot_public_safe()
+    is_claw = eff["provider"] == "openclaw-weixin"
+    if is_claw and claw.get("connected"):
+        configured = True
+        if not masked["token_set"]:
+            masked = {
+                "token_set": True,
+                "token_hint": claw.get("token_hint") or "扫码已连接",
+            }
+    else:
+        configured = bool(eff["provider"] and eff["token"])
+    if env_p and env_t and not is_claw:
         source = "env"
     elif env_p or env_t:
         source = "env+override"
+    elif is_claw and claw.get("connected"):
+        source = "clawbot"
     elif file_o.get("provider") or file_o.get("token"):
         source = "override"
     else:
@@ -117,7 +130,7 @@ def wechat_settings_public() -> dict[str, Any]:
         "providers": [{"id": p, "label": PROVIDER_LABELS.get(p, p)} for p in PROVIDERS],
         "provider": eff["provider"] or None,
         "provider_label": PROVIDER_LABELS.get(eff["provider"]) if eff["provider"] else None,
-        "configured": bool(eff["provider"] and eff["token"]),
+        "configured": configured,
         "token_set": masked["token_set"],
         "token_hint": masked["token_hint"],
         "uids": eff["uids"] or "",
@@ -127,22 +140,31 @@ def wechat_settings_public() -> dict[str, Any]:
         "env_token_set": bool(env_t),
         "hint": (
             "选择通道并填入 Token/SendKey/Webhook；保存后立即对 API 生效。"
-            "OpenClaw 个人微信：Token 填 Gateway hooks token，"
-            "「收件人 to」填扫码登录后的微信用户 id（勿提交仓库）。"
+            "个人微信（ClawBot）：在下方扫码登录，凭据存本机/租户目录，勿提交仓库。"
             "盯盘常驻进程会读同一配置文件。密钥不会在接口中回显。"
         ),
         "disclaimer": "研究信号提醒，非投资建议。Token 仅存本机 internal/notify/，勿提交 git。",
         "uids_label": (
-            "收件人 to（OpenClaw 微信用户 id）"
+            "收件人（扫码后自动填入，一般无需改）"
             if eff["provider"] == "openclaw-weixin"
             else "WxPusher UIDs（可选）"
         ),
         "uids_placeholder": (
-            "扫码登录后的微信用户 id"
+            "扫码登录后自动写入"
             if eff["provider"] == "openclaw-weixin"
             else "UID_xxx,UID_yyy"
         ),
+        "clawbot": claw,
     }
+
+
+def _clawbot_public_safe() -> dict[str, Any]:
+    try:
+        from .weixin_clawbot import credentials_public
+
+        return credentials_public()
+    except Exception:  # noqa: BLE001
+        return {"connected": False}
 
 
 def save_wechat_settings(
