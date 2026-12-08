@@ -206,8 +206,15 @@ def tool_lookup_symbol(text: str) -> dict[str, Any]:
     return {"text": raw, "codes": codes, "matches": matches}
 
 
-def execute_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+def execute_tool(
+    name: str,
+    arguments: dict[str, Any] | None = None,
+    *,
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """执行工具。context 可含 owner / image_session_id / image_recognize_calls。"""
     args = arguments or {}
+    ctx = context or {}
     if name == "beijing_clock":
         return tool_beijing_clock()
     if name == "trading_day":
@@ -216,4 +223,40 @@ def execute_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str
         return tool_normalize_code(str(args.get("text") or ""))
     if name == "lookup_symbol":
         return tool_lookup_symbol(str(args.get("text") or ""))
+    if name == "image_recognize":
+        from .portfolio_tools import tool_image_recognize
+
+        sid = str(ctx.get("image_session_id") or "").strip()
+        calls = int(ctx.get("image_recognize_calls") or 0)
+        out = tool_image_recognize(
+            session_id=sid,
+            focus=str(args.get("focus") or ""),
+            image_id=(str(args["image_id"]).strip() if args.get("image_id") else None),
+            call_count=calls,
+        )
+        if out.get("ok") or out.get("call_count"):
+            ctx["image_recognize_calls"] = int(out.get("call_count") or calls)
+        return out
+    if name == "update_portfolio":
+        from .portfolio_tools import tool_update_portfolio
+
+        owner = str(ctx.get("owner") or "").strip()
+        if not owner:
+            return {"ok": False, "error": "未绑定用户，无法更新持仓"}
+        return tool_update_portfolio(
+            owner=owner,
+            action=str(args.get("action") or ""),
+            positions=list(args.get("positions") or []),
+            codes=list(args.get("codes") or []),
+            cash_cny=args.get("cash_cny"),
+            confirmed=bool(args.get("confirmed")),
+            reason=str(args.get("reason") or ""),
+        )
+    if name == "undo_portfolio":
+        from .portfolio_tools import tool_undo_portfolio
+
+        owner = str(ctx.get("owner") or "").strip()
+        if not owner:
+            return {"ok": False, "error": "未绑定用户，无法撤销持仓"}
+        return tool_undo_portfolio(owner=owner)
     return {"error": f"未知工具 {name}"}

@@ -488,6 +488,7 @@ def run_chat(
     conversation_id: str | None = None,
     verify: bool = False,
     images: list[dict[str, Any]] | None = None,
+    owner: str | None = None,
     on_step: StepCb | None = None,
     on_llm_delta: StepCb | None = None,
     on_card: StepCb | None = None,
@@ -509,7 +510,19 @@ def run_chat(
     if not query and not norm_images:
         raise ValueError("消息为空")
     if not query and norm_images:
-        query = "请识别附图中的持仓/行情/信号信息，并给出可执行的研究结论。"
+        query = "请识别附图中的持仓/行情信息；若要更新我的持仓，先确认再写入。"
+    chat_owner = (owner or "").strip() or None
+    image_session_id: str | None = None
+    if norm_images:
+        from .image_session import create_session, put_data_url
+
+        image_session_id = create_session(prefix=f"chat-{conversation_id}")
+        for im in norm_images:
+            put_data_url(
+                image_session_id,
+                im["data_url"],
+                name=str(im.get("name") or "upload.png"),
+            )
 
     symbols = _extract_codes(query)
     cfg = llm_config()
@@ -620,70 +633,15 @@ def run_chat(
     )
     _guard()
 
-    vision_note = ""
-    saved_images: list[str] = []
+    # 图片走会话临时目录 + outer image_recognize 工具（最多 3 轮）；不再把原图永久落进会话
     if norm_images:
-        t_vis = time.monotonic()
         emit(
             step="vision",
-            status="running",
-            label="图片识别",
-            summary=f"{len(norm_images)} 张 · {vision_model()}",
+            status="done",
+            label="图片入会话",
+            summary=f"{len(norm_images)} 张临时图 · 将由 image_recognize 处理",
+            detail=image_session_id or "",
         )
-        try:
-            saved_images = _save_chat_images(cdir, norm_images)
-            titles = {n: f"上传图片 {n}" for n in saved_images}
-            _update_meta(cdir, conversation_id, titles)
-            if mode == "llm" and cfg.get("ready"):
-                vision_note = chat_vision(
-                    prompt=(
-                        "请识别这些图片中的文字与关键标的信息（代码、名称、价格、仓位、买卖信号等），"
-                        "用简洁中文分点输出；若像持仓/行情截图请尽量提取可操作字段。"
-                        f"\n用户补充：{query}"
-                    ),
-                    images=norm_images,
-                )
-            else:
-                vision_note = (
-                    "（当前为 dry_run 或未配置 LLM Key，已保存图片，跳过 DeepSeek 识图调用）\n"
-                    + "\n".join(f"- {n}" for n in saved_images)
-                )
-            vision_md = (
-                f"# 图片识别\n\n> 模型：{vision_model() if mode == 'llm' and cfg.get('ready') else 'skipped'}\n\n"
-                f"{vision_note}\n"
-            )
-            vname = f"vision-{_now().strftime('%Y%m%d-%H%M%S')}.md"
-            (cdir / vname).write_text(vision_md, encoding="utf-8")
-            _update_meta(cdir, conversation_id, {vname: "图片识别"})
-            query = f"{query}\n\n[图片识别]\n{vision_note}".strip()
-            state["query"] = query
-            state["symbols"] = _extract_codes(query) or symbols
-            symbols = state["symbols"]
-            recorder.update_meta(
-                query=query[:500],
-                symbols=symbols,
-                vision_files=saved_images,
-                vision_report=vname,
-            )
-            emit(
-                step="vision",
-                status="done",
-                label="图片识别",
-                summary=f"已识别 {len(saved_images)} 张",
-                detail=(vision_note or "")[:240],
-                elapsed_ms=int((time.monotonic() - t_vis) * 1000),
-            )
-        except Exception as e:  # noqa: BLE001
-            emit(
-                step="vision",
-                status="failed",
-                label="图片识别",
-                summary=str(e),
-                detail=str(e),
-                error=str(e),
-                elapsed_ms=int((time.monotonic() - t_vis) * 1000),
-            )
-            raise
         _guard()
 
     t_intent = time.monotonic()
@@ -693,11 +651,23 @@ def run_chat(
 
     state["facts"] = empty_packet()
     try:
-        outer = run_outer_agent(
-            query,
-            profile=state.get("_llm_profile") or "interactive",
-            should_cancel=_cancelled,
-        )
+        try:
+            outer = run_outer_agent(
+                query,
+                profile=state.get("_llm_profile") or "interactive",
+                should_cancel=_cancelled,
+                owner=chat_owner,
+                image_session_id=image_session_id,
+            )
+        finally:
+            if image_session_id:
+                try:
+                    from .image_session import destroy_session
+
+                    destroy_session(image_session_id)
+                except Exception:  # noqa: BLE001
+                    pass
+                image_session_id = None
     except Exception as e:  # noqa: BLE001
         from .runtime import PipelineCancelled
 

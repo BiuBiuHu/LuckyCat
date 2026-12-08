@@ -129,6 +129,11 @@ chmod 755 "\$REMOTE"
 chmod -R a+rX "\$REMOTE/web/dist" 2>/dev/null || true
 chmod 600 "\$REMOTE/.env" "\$REMOTE/configs/portfolio.yaml"
 mkdir -p "\$REMOTE/internal/notify"
+# 安装/更新依赖（忽略环境死代理）
+if [[ -x "\$REMOTE/.venv/bin/pip" && -f "\$REMOTE/requirements.txt" ]]; then
+  env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
+    "\$REMOTE/.venv/bin/pip" install -q -r "\$REMOTE/requirements.txt" || true
+fi
 systemctl restart luckycat-api
 if [[ '${LUCKYCAT_RESTART_WATCH:-}' == '1' ]]; then
   systemctl restart luckycat-watch || true

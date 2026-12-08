@@ -46,11 +46,13 @@ SESSION_EXPIRED_REASON = "微信会话已过期，请重新扫码登录"
 GUEST_NAMES = frozenset({"guest", "anonymous", "anon"})
 
 MessageItemType_TEXT = 1
+MessageItemType_IMAGE = 2
 MessageType_USER = 1
 MessageType_BOT = 2
 MessageState_FINISH = 2
 GETUPDATES_TIMEOUT_S = 35.0
 INBOUND_BACKOFF_MAX_S = 60.0
+DEFAULT_CDN_BASE = "https://novac2c.cdn.weixin.qq.com/c2c"
 
 
 def _safe_owner(username: str) -> str:
@@ -613,8 +615,43 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
     if ctx:
         remembered = remember_context_token(from_user or bound or None, ctx, owner=target_owner)
 
-    # 无文字：只记 context（例如系统事件）
-    if not text:
+    # 入站图片 → 会话临时目录（处理后删除）
+    image_session_id: str | None = None
+    n_images = 0
+    try:
+        from .image_session import create_session, destroy_session, put_image
+        from .weixin_media import (
+            DEFAULT_CDN_BASE as _CDN,
+            download_and_decrypt_image_item,
+            extract_inbound_images,
+            sniff_mime,
+        )
+
+        img_items = extract_inbound_images(msg)
+        if img_items:
+            image_session_id = create_session(prefix=f"wx-{target_owner}")
+            cdn = str(creds.get("cdn_base_url") or _CDN).strip() or _CDN
+            for img in img_items[:3]:
+                try:
+                    raw = download_and_decrypt_image_item(img, cdn_base_url=cdn)
+                    put_image(
+                        image_session_id,
+                        data=raw,
+                        mime=sniff_mime(raw),
+                        name="weixin.png",
+                    )
+                    n_images += 1
+                except Exception:  # noqa: BLE001
+                    continue
+            if n_images == 0:
+                destroy_session(image_session_id)
+                image_session_id = None
+    except Exception:  # noqa: BLE001
+        image_session_id = None
+        n_images = 0
+
+    # 无文字且无图：只记 context
+    if not text and not image_session_id:
         return {
             "ok": True,
             "remembered": remembered,
@@ -651,6 +688,13 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
         except Exception as e:  # noqa: BLE001
             if _is_stale_error(e):
                 mark_session_expired(target_owner)
+                if image_session_id:
+                    try:
+                        from .image_session import destroy_session as _ds
+
+                        _ds(image_session_id)
+                    except Exception:  # noqa: BLE001
+                        pass
                 return {"ok": False, "reason": "stale", "owner": target_owner}
 
     if not check_rate_limit(target_owner):
@@ -665,7 +709,17 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
                 )
             except Exception:  # noqa: BLE001
                 pass
+        if image_session_id:
+            try:
+                from .image_session import destroy_session as _ds
+
+                _ds(image_session_id)
+            except Exception:  # noqa: BLE001
+                pass
         return {"ok": True, "skipped": True, "reason": "rate_limited", "owner": target_owner}
+
+    sid = image_session_id
+    inbound_text = text
 
     # 顾问与回发放到后台线程，避免阻塞 getupdates 长轮询
     def _advise_and_reply() -> None:
@@ -682,10 +736,21 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
                     )
             except Exception:  # noqa: BLE001
                 pass
+            if sid:
+                try:
+                    from .image_session import destroy_session as _ds
+
+                    _ds(sid)
+                except Exception:  # noqa: BLE001
+                    pass
             return
         try:
             t0 = time.monotonic()
-            adv = run_weixin_advisor(owner=target_owner, text=text)
+            adv = run_weixin_advisor(
+                owner=target_owner,
+                text=inbound_text,
+                image_session_id=sid,
+            )
             reply = str(adv.get("assistant_text") or "").strip()
             send_s = None
             if ctx and reply:
@@ -714,12 +779,20 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
                     "inbound_to_done_s": round(time.monotonic() - t_msg, 3),
                     "bg_total_s": round(time.monotonic() - t0, 3),
                     "async": True,
+                    "n_images": n_images,
                 }
             )
             log_latency(timing)
         except Exception:  # noqa: BLE001
             pass
         finally:
+            if sid:
+                try:
+                    from .image_session import destroy_session as _ds
+
+                    _ds(sid)
+                except Exception:  # noqa: BLE001
+                    pass
             lock.release()
 
     threading.Thread(
@@ -733,7 +806,9 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
         "remembered": remembered,
         "replied": False,
         "async": True,
-        "has_text": True,
+        "has_text": bool(text),
+        "has_images": bool(n_images),
+        "n_images": n_images,
         "owner": target_owner,
         "processing_send_s": processing_s,
     }

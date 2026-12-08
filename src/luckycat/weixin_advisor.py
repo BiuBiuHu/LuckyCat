@@ -47,6 +47,13 @@ _HOLDINGS_LIST_ASK = re.compile(
 )
 _REVIEW_HINT = re.compile(r"怎么样|如何|该不该|买卖|加仓|减仓|复盘|建议|看法|分析")
 _GATE_ONLY = re.compile(r"^门控[「\"']")
+# 确认/承接上一轮待写入方案：禁止走无历史的 holdings_list / flash
+_CONFIRM_ASK = re.compile(
+    r"^(确认|确认更新|确认写入|确认替换|整仓替换|同意|可以|是的|好的|没错|"
+    r"按这个|按上表|按方案|写入|执行|ok|okay|yes)[！!。.\s]*$",
+    re.I,
+)
+_DEFAULT_HISTORY_TURNS = 8  # 近 N 轮（一轮=user+assistant）
 
 
 def _env_int(name: str, default: int) -> int:
@@ -71,6 +78,10 @@ def rate_per_min() -> int:
 def weixin_conversation_id(owner: str) -> str:
     safe = re.sub(r"[^a-zA-Z0-9._-]+", "_", (owner or "").strip())[:48] or "user"
     return f"wx-{safe}"
+
+
+def history_turn_limit() -> int:
+    return max(2, min(20, _env_int("LUCKYCAT_WEIXIN_HISTORY_TURNS", _DEFAULT_HISTORY_TURNS)))
 
 
 def _chat_mode() -> str:
@@ -182,6 +193,198 @@ def _ensure_conv_meta(conversation_id: str, owner: str) -> None:
     _write_json(meta_path, meta)
 
 
+def _conv_meta_path(conversation_id: str) -> Path:
+    return paths.INTERNAL / "conversations" / conversation_id / "meta.json"
+
+
+def _read_conv_meta(conversation_id: str) -> dict[str, Any]:
+    p = _conv_meta_path(conversation_id)
+    if not p.is_file():
+        return {}
+    try:
+        return json_load(p) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _write_conv_meta_patch(conversation_id: str, patch: dict[str, Any]) -> None:
+    from .chat_runner import _write_json
+
+    meta = _read_conv_meta(conversation_id)
+    meta.update(patch)
+    meta["updated_at"] = _ts()
+    d = paths.INTERNAL / "conversations" / conversation_id
+    d.mkdir(parents=True, exist_ok=True)
+    _write_json(d / "meta.json", meta)
+
+
+def load_recent_history(conversation_id: str, *, max_turns: int | None = None) -> list[dict[str, str]]:
+    """读取同一微信会话近 N 轮 user/assistant（稳定 conversation_id=wx-<owner>）。"""
+    n = max_turns if max_turns is not None else history_turn_limit()
+    path = paths.INTERNAL / "conversations" / conversation_id / "messages.ndjson"
+    if not path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                o = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(o, dict):
+                continue
+            role = str(o.get("role") or "")
+            if role not in {"user", "assistant"}:
+                continue
+            content = str(o.get("content") or "").strip()
+            if not content:
+                continue
+            rows.append({"role": role, "content": content})
+    except OSError:
+        return []
+    # 取末尾约 2N 条消息
+    return rows[-(max(1, n) * 2) :]
+
+
+def get_pending_portfolio_update(conversation_id: str) -> dict[str, Any] | None:
+    meta = _read_conv_meta(conversation_id)
+    pending = meta.get("pending_portfolio_update")
+    if not isinstance(pending, dict):
+        return None
+    positions = pending.get("positions")
+    if not isinstance(positions, list) or not positions:
+        return None
+    return pending
+
+
+def set_pending_portfolio_update(conversation_id: str, pending: dict[str, Any] | None) -> None:
+    if pending is None:
+        meta = _read_conv_meta(conversation_id)
+        if "pending_portfolio_update" in meta:
+            meta.pop("pending_portfolio_update", None)
+            meta["updated_at"] = _ts()
+            from .chat_runner import _write_json
+
+            _write_json(_conv_meta_path(conversation_id), meta)
+        return
+    _write_conv_meta_patch(conversation_id, {"pending_portfolio_update": pending})
+
+
+def clear_pending_portfolio_update(conversation_id: str) -> None:
+    set_pending_portfolio_update(conversation_id, None)
+
+
+def _extract_pending_from_outer(
+    outer: dict[str, Any], *, owner: str | None = None
+) -> dict[str, Any] | None:
+    """从工具结果提取待确认方案：优先 update_portfolio 预览，其次识图结构化。"""
+    lookups = ((outer.get("facts") or {}).get("lookups") or []) if isinstance(outer, dict) else []
+    for item in reversed(list(lookups)):
+        if not isinstance(item, dict):
+            continue
+        if item.get("tool") == "update_portfolio":
+            res = item.get("result") or {}
+            if res.get("ok") and not res.get("needs_confirmation"):
+                return None  # 已写入
+            if res.get("needs_confirmation"):
+                preview = res.get("preview") or {}
+                positions = preview.get("positions") or res.get("positions") or []
+                if positions:
+                    return {
+                        "action": str((item.get("arguments") or {}).get("action") or "replace"),
+                        "positions": positions,
+                        "cash_cny": preview.get("cash_cny", res.get("cash_cny")),
+                        "reason": str((item.get("arguments") or {}).get("reason") or "待确认持仓变更"),
+                        "source": "update_portfolio_preview",
+                        "saved_at": _ts(),
+                    }
+        if item.get("tool") == "image_recognize":
+            res = item.get("result") or {}
+            structured = res.get("structured") if isinstance(res, dict) else None
+            if isinstance(structured, dict) and structured.get("positions"):
+                positions = list(structured.get("positions") or [])
+                # 尽量规范化代码/股数，确认时可直接写入
+                try:
+                    from .portfolio_tools import normalize_position_rows
+                    from .portfolio_store import primary_owner
+
+                    norm = normalize_position_rows(
+                        positions,
+                        owner=(owner or "").strip() or primary_owner(),
+                        require_shares_cost=True,
+                    )
+                    if norm.get("positions"):
+                        positions = norm["positions"]
+                except Exception:  # noqa: BLE001
+                    pass
+                if not positions:
+                    continue
+                return {
+                    "action": "replace",
+                    "positions": positions,
+                    "cash_cny": structured.get("cash_cny"),
+                    "reason": "截图识别待确认整仓替换",
+                    "source": "image_recognize",
+                    "extract_text": str(res.get("text") or "")[:2000],
+                    "saved_at": _ts(),
+                }
+    return None
+
+
+def _vision_extract_for_log(outer: dict[str, Any]) -> str:
+    lookups = ((outer.get("facts") or {}).get("lookups") or []) if isinstance(outer, dict) else []
+    chunks: list[str] = []
+    for item in lookups:
+        if not isinstance(item, dict) or item.get("tool") != "image_recognize":
+            continue
+        res = item.get("result") or {}
+        if not res.get("ok"):
+            continue
+        text = str(res.get("text") or "").strip()
+        if text:
+            chunks.append(text[:2000])
+        structured = res.get("structured")
+        if isinstance(structured, dict) and structured.get("positions"):
+            chunks.append(
+                "[结构化]\n" + json.dumps(structured, ensure_ascii=False)[:2000]
+            )
+    return "\n".join(chunks)
+
+
+def _portfolio_updated_ok(outer: dict[str, Any]) -> bool:
+    lookups = ((outer.get("facts") or {}).get("lookups") or []) if isinstance(outer, dict) else []
+    for item in lookups:
+        if not isinstance(item, dict):
+            continue
+        if item.get("tool") in ("update_portfolio", "undo_portfolio"):
+            res = item.get("result") or {}
+            if res.get("ok") and not res.get("needs_confirmation"):
+                return True
+    return False
+
+
+def _apply_pending_update(
+    *,
+    owner: str,
+    pending: dict[str, Any],
+) -> dict[str, Any]:
+    from .agent_tools import execute_tool
+
+    return execute_tool(
+        "update_portfolio",
+        {
+            "action": str(pending.get("action") or "replace"),
+            "positions": list(pending.get("positions") or []),
+            "cash_cny": pending.get("cash_cny"),
+            "confirmed": True,
+            "reason": str(pending.get("reason") or "用户确认待执行方案"),
+        },
+        context={"owner": owner},
+    )
+
+
 def _looks_like_holdings_list_ask(query: str) -> bool:
     q = re.sub(r"\s+", "", (query or "").strip())
     if not q:
@@ -189,6 +392,18 @@ def _looks_like_holdings_list_ask(query: str) -> bool:
     if _REVIEW_HINT.search(q):
         return False
     return bool(_HOLDINGS_LIST_ASK.search(q))
+
+
+def _looks_like_confirm(query: str) -> bool:
+    q = re.sub(r"\s+", "", (query or "").strip())
+    if not q:
+        return False
+    if _CONFIRM_ASK.match(q):
+        return True
+    # 「海光代码没错」「确认替换」等短承接
+    if len(q) <= 24 and re.search(r"(确认|没错|同意|整仓替换|按上表|写入)", q):
+        return True
+    return False
 
 
 def _is_gate_only_blurb(text: str) -> bool:
@@ -244,11 +459,12 @@ def format_advisor_reply(
     return body
 
 
-def _holdings_snapshot_text() -> str:
+def _holdings_snapshot_text(owner: str | None = None) -> str:
     """持仓快照（不强制刷新行情，避免拖慢微信）。"""
-    from .portfolio_view import load_portfolio, summarize_portfolio
+    from .portfolio_store import load_portfolio_for, primary_owner
+    from .portfolio_view import summarize_portfolio
 
-    snap = summarize_portfolio(load_portfolio())
+    snap = summarize_portfolio(load_portfolio_for(owner or primary_owner()))
     totals = snap.get("totals") or {}
     lines = [
         f"持仓共 {totals.get('position_count') or 0} 只",
@@ -291,16 +507,73 @@ def _flash_phrase(system: str, user: str, *, timeout: float = 20.0) -> str | Non
         return None
 
 
-def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+def _weixin_fast_answer(
+    query: str,
+    outer: dict[str, Any],
+    *,
+    owner: str | None = None,
+    has_images: bool = False,
+    has_history: bool = False,
+    has_pending: bool = False,
+) -> tuple[str, str, dict[str, Any]]:
     """返回 (reply, path, meta)。禁止完整 LangGraph 持仓复盘；禁止门控摘要当答案。"""
     intent = str(outer.get("intent") or "chat")
     meta: dict[str, Any] = {"intent": intent, "include_gate_supplement": False}
+    confirmish = _looks_like_confirm(query) or has_pending
+
+    # 工具已更新/撤销持仓：优先用工具摘要
+    facts_lookups = (outer.get("facts") or {}).get("lookups") or []
+    for item in reversed(list(facts_lookups)):
+        if not isinstance(item, dict):
+            continue
+        if item.get("tool") in ("update_portfolio", "undo_portfolio"):
+            res = item.get("result") or {}
+            if res.get("ok") and res.get("summary_text"):
+                return str(res["summary_text"]), f"tool_{item.get('tool')}", meta
+            if res.get("needs_confirmation") and res.get("message"):
+                preview = res.get("preview") or {}
+                lines = [str(res.get("message"))]
+                for p in preview.get("positions") or []:
+                    lines.append(
+                        f"- {p.get('name') or ''} {p.get('code')} "
+                        f"{p.get('shares')}股@{p.get('cost')}"
+                    )
+                return "\n".join(lines), "tool_needs_confirm", meta
+
+    # 有图时以外层 reply 为主（已含识图/工具结果）
+    if has_images and outer.get("action") == "reply" and str(outer.get("reply") or "").strip():
+        reply = str(outer["reply"]).strip()
+        if not _is_gate_only_blurb(reply):
+            return reply, "outer_image_reply", meta
+
+    # 确认语 / 待确认方案：绝不能掉进无历史的 holdings_list / flash
+    if confirmish:
+        if outer.get("action") == "reply" and str(outer.get("reply") or "").strip():
+            reply = str(outer["reply"]).strip()
+            if not _is_gate_only_blurb(reply):
+                return reply, "outer_reply", meta
+        return (
+            "我还没拿到可执行的待确认持仓方案。请先发持仓截图，或说明要增删改的代码/股数/成本。",
+            "confirm_missing_pending",
+            meta,
+        )
 
     # 「持仓是什么」优先本地持仓快照：外层 lookup 可能空转，不能盖过真实 portfolio
-    if _looks_like_holdings_list_ask(query) or (
-        intent == "portfolio_review" and re.search(r"是什么|有哪些|列表|明细", query or "")
+    # 有会话历史承接时也不要用列表快路径盖掉外层对确认/变更的 reply
+    if (not has_images) and (not has_history) and (
+        _looks_like_holdings_list_ask(query)
+        or (intent == "portfolio_review" and re.search(r"是什么|有哪些|列表|明细", query or ""))
     ):
-        facts = _holdings_snapshot_text()
+        facts = _holdings_snapshot_text(owner)
+        return f"你当前持仓如下：\n{facts}", "holdings_list", meta
+
+    # 有历史时：列表问句仍可走本地快照，但若外层已直接 reply 则优先外层
+    if (not has_images) and _looks_like_holdings_list_ask(query):
+        if outer.get("action") == "reply" and str(outer.get("reply") or "").strip():
+            reply = str(outer["reply"]).strip()
+            if not _is_gate_only_blurb(reply):
+                return reply, "outer_reply", meta
+        facts = _holdings_snapshot_text(owner)
         return f"你当前持仓如下：\n{facts}", "holdings_list", meta
 
     if outer.get("action") == "reply" and str(outer.get("reply") or "").strip():
@@ -328,7 +601,12 @@ def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, di
         return "流动性门控暂不可用，请稍后再问。", "macro_error", meta
 
     symbols = [str(c) for c in (outer.get("symbols") or []) if str(c).strip()]
-    facts = _holdings_snapshot_text()
+    facts = _holdings_snapshot_text(owner)
+
+    # 有历史时 flash 也要带上最近对话，避免「像新会话」
+    history_hint = ""
+    if has_history:
+        history_hint = "\n（本轮已附带同一微信会话的近期对话，请承接上文，不要当成新会话。）"
 
     if intent == "deep_symbol" and symbols:
         phrased = _flash_phrase(
@@ -337,7 +615,10 @@ def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, di
                 "只依据给定事实，不要编造价格；不要下单；"
                 "不要把流动性门控或免责声明当作答案正文；结尾不要写免责声明。"
             ),
-            user=f"用户原问题：{query}\n相关代码：{', '.join(symbols)}\n持仓事实：\n{facts}",
+            user=(
+                f"用户原问题：{query}\n相关代码：{', '.join(symbols)}\n"
+                f"持仓事实：\n{facts}{history_hint}"
+            ),
             timeout=25.0,
         )
         if phrased and not _is_gate_only_blurb(phrased):
@@ -355,8 +636,9 @@ def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, di
             "不要启动冗长复盘，不要下单，不要编造持仓；"
             "禁止只回复门控颜色或「以持有/观察为主」这类空话；"
             "结尾不要写免责声明。"
+            + ("若上文已有识图/待确认方案，必须承接，不要装作没见过。" if has_history else "")
         ),
-        user=f"用户原问题：{query}\n\n持仓事实：\n{facts}",
+        user=f"用户原问题：{query}\n\n持仓事实：\n{facts}{history_hint}",
         timeout=20.0,
     )
     if phrased and not _is_gate_only_blurb(phrased):
@@ -405,14 +687,22 @@ def _persist_turn(conversation_id: str, *, user: str, assistant: str, extra: dic
         pass
 
 
-def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
-    """微信顾问：外层路由 + 快路径回答（默认不跑完整复盘图）。"""
+def run_weixin_advisor(
+    *,
+    owner: str,
+    text: str,
+    image_session_id: str | None = None,
+) -> dict[str, Any]:
+    """微信顾问：稳定会话 + 近 N 轮历史 + 外层工具（识图/持仓）+ 快路径。"""
     t0 = time.monotonic()
     timing: dict[str, Any] = {"owner": owner}
+    has_images = bool(image_session_id)
 
     query = (text or "").strip()
-    if not query:
+    if not query and not has_images:
         return {"ok": False, "reason": "empty", "assistant_text": EMPTY_TEXT, "timing": timing}
+    if not query and has_images:
+        query = "请识别附图中的持仓信息，必要时向我确认后更新我的持仓。"
 
     limit = max_in_chars()
     if len(query) > limit:
@@ -420,15 +710,28 @@ def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
 
     cid = weixin_conversation_id(owner)
     _ensure_conv_meta(cid, owner)
+    history = load_recent_history(cid)
+    pending = get_pending_portfolio_update(cid)
     mode = _chat_mode()
     timing["mode"] = mode
     timing["query_preview"] = query[:80]
+    timing["has_images"] = has_images
+    timing["conversation_id"] = cid
+    timing["history_msgs"] = len(history)
+    timing["has_pending"] = bool(pending)
 
     t_outer = time.monotonic()
     try:
         from .outer_agent import run_outer_agent
 
-        outer = run_outer_agent(query, profile="interactive")
+        outer = run_outer_agent(
+            query,
+            profile="interactive",
+            owner=owner,
+            image_session_id=image_session_id,
+            history=history,
+            pending_update=pending,
+        )
     except Exception as e:  # noqa: BLE001
         timing["outer_s"] = round(time.monotonic() - t_outer, 3)
         timing["path"] = "outer_failed"
@@ -448,8 +751,61 @@ def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
     timing["outer_intent"] = outer.get("intent")
     timing["outer_reason"] = str(outer.get("reason") or "")[:120]
 
+    # 确认语 + 仍有 pending，但外层没写入：确定性补刀，避免再问「你有哪些持仓」
+    applied_pending = False
+    if (
+        _looks_like_confirm(query)
+        and pending
+        and pending.get("positions")
+        and not _portfolio_updated_ok(outer)
+    ):
+        apply_res = _apply_pending_update(owner=owner, pending=pending)
+        lookups = (outer.setdefault("facts", {}).setdefault("lookups", []))
+        lookups.append(
+            {
+                "tool": "update_portfolio",
+                "arguments": {
+                    "action": pending.get("action") or "replace",
+                    "confirmed": True,
+                    "reason": "confirm_pending_fallback",
+                },
+                "result": apply_res,
+            }
+        )
+        if apply_res.get("ok") and apply_res.get("summary_text"):
+            outer["action"] = "reply"
+            outer["reply"] = str(apply_res["summary_text"])
+            applied_pending = True
+            timing["pending_applied"] = True
+        elif apply_res.get("message"):
+            outer["action"] = "reply"
+            outer["reply"] = str(apply_res.get("message"))
+            timing["pending_apply_error"] = str(apply_res.get("error") or "")[:120]
+
+    # 同步 pending：写入成功则清；否则从本轮工具/识图刷新
+    if _portfolio_updated_ok(outer):
+        clear_pending_portfolio_update(cid)
+        pending = None
+    else:
+        extracted = _extract_pending_from_outer(outer, owner=owner)
+        if extracted:
+            set_pending_portfolio_update(cid, extracted)
+            pending = extracted
+        # 保留旧 pending（确认失败时）
+
     t_ans = time.monotonic()
-    raw_reply, path, meta = _weixin_fast_answer(query, outer)
+    raw_reply, path, meta = _weixin_fast_answer(
+        query,
+        outer,
+        owner=owner,
+        has_images=has_images,
+        has_history=bool(history),
+        has_pending=bool(pending) or applied_pending,
+    )
+    if applied_pending and path.startswith("tool_"):
+        path = "confirm_pending_apply"
+    elif applied_pending and path == "outer_reply":
+        path = "confirm_pending_apply"
     timing["answer_s"] = round(time.monotonic() - t_ans, 3)
     timing["path"] = path
     timing["intent"] = meta.get("intent") or outer.get("intent")
@@ -461,9 +817,20 @@ def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
         gate_note=meta.get("gate_note"),
         include_gate_supplement=bool(meta.get("include_gate_supplement")),
     )
+
+    user_log = query
+    if has_images:
+        user_log = f"{query}\n[附图]"
+        vision_log = _vision_extract_for_log(outer)
+        if vision_log:
+            user_log = f"{user_log}\n[识图提取]\n{vision_log}"
+    if pending and not _portfolio_updated_ok(outer):
+        # 把待确认方案也写进本轮 assistant 附加上下文，下一轮 history 可读
+        pass
+
     _persist_turn(
         cid,
-        user=query,
+        user=user_log,
         assistant=reply,
         extra={
             "intent": outer.get("intent"),
@@ -471,6 +838,10 @@ def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
             "mode": mode,
             "outer_action": outer.get("action"),
             "outer_reason": str(outer.get("reason") or "")[:120],
+            "has_images": has_images,
+            "history_msgs": len(history),
+            "had_pending": bool(get_pending_portfolio_update(cid)) or applied_pending,
+            "pending_applied": applied_pending,
         },
     )
     timing["total_s"] = round(time.monotonic() - t0, 3)

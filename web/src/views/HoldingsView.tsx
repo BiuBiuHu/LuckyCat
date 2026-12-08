@@ -26,6 +26,8 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
   const [cashDraft, setCashDraft] = useState("");
   const [cashEditing, setCashEditing] = useState(false);
   const [cashSaving, setCashSaving] = useState(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const inFlight = useRef(false);
   const cashEditingRef = useRef(cashEditing);
   cashEditingRef.current = cashEditing;
@@ -165,6 +167,49 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
     }
   };
 
+  const importScreenshot = async (file: File) => {
+    if (importBusy) return;
+    setImportBusy(true);
+    setStatusKind("busy");
+    setStatusText("识别持仓截图…");
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("读图失败"));
+        reader.readAsDataURL(file);
+      });
+      if (!dataUrl.startsWith("data:image/")) {
+        throw new Error("请选择图片文件");
+      }
+      const out = await api<{ assistant_text?: string; ok?: boolean }>("/api/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          message:
+            "这是我的持仓截图。请先识别内容；若要整仓更新，先把清单给我确认，我同意后再写入。",
+          mode: runMode,
+          async: false,
+          images: [{ data_url: dataUrl, name: file.name || "holdings.png" }],
+        }),
+      });
+      const text = String(out?.assistant_text || "").trim();
+      setStatusKind("live");
+      setStatusText(
+        text
+          ? `顾问：${text.slice(0, 100)}${text.length > 100 ? "…" : ""}`
+          : "识图完成（可到对话页继续确认）"
+      );
+      await load();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setStatusKind("err");
+      setStatusText(msg === "Failed to fetch" ? "网络失败，请重试" : msg);
+    } finally {
+      setImportBusy(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  };
+
   const t = data?.totals || {};
   const rows = data?.rows || [];
   const c = data?.board_counts || {};
@@ -188,6 +233,24 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
           <button type="button" className="ghost" onClick={() => void refreshQuotes()}>
             刷新行情
           </button>
+          <button
+            type="button"
+            className="ghost"
+            disabled={importBusy}
+            onClick={() => fileRef.current?.click()}
+          >
+            {importBusy ? "识别中…" : "截图导入"}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void importScreenshot(f);
+            }}
+          />
           <button
             type="button"
             className="send"

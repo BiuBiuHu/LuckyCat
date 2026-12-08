@@ -955,6 +955,7 @@ def _do_chat(
     mode: str,
     verify: bool,
     images: list[dict[str, Any]] | None = None,
+    owner: str | None = None,
     step_queue: list[dict[str, Any]] | None = None,
     manage_lock: bool = True,
     lock_generation: int | None = None,
@@ -989,6 +990,7 @@ def _do_chat(
             conversation_id=conversation_id,
             verify=verify,
             images=images,
+            owner=owner,
             on_step=on_step,
             on_llm_delta=on_llm_delta,
             on_card=on_card,
@@ -1011,6 +1013,7 @@ async def _job_chat(
     mode: str,
     verify: bool,
     images: list[dict[str, Any]] | None = None,
+    owner: str | None = None,
 ) -> dict[str, Any] | None:
     try:
         gen = pipeline_lock.acquire()
@@ -1060,6 +1063,7 @@ async def _job_chat(
             mode=mode,
             verify=verify,
             images=images,
+            owner=owner,
             step_queue=step_queue,
             manage_lock=False,
             lock_generation=gen,
@@ -1097,7 +1101,7 @@ def _chat_images_payload(body: ChatBody) -> list[dict[str, Any]]:
 
 
 @app.post("/api/chat")
-async def api_chat(body: ChatBody) -> dict[str, Any]:
+async def api_chat(request: Request, body: ChatBody) -> dict[str, Any]:
     import uuid
 
     message = (body.message or "").strip()
@@ -1106,6 +1110,7 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
         raise HTTPException(400, "缺少 message")
     mode = (body.mode or "").strip() or _default_chat_mode()
     conversation_id = (body.conversation_id or "").strip() or uuid.uuid4().hex[:12]
+    owner = str(getattr(request.state, "user", None) or "").strip() or None
     if body.async_mode:
         asyncio.create_task(
             _job_chat(
@@ -1114,6 +1119,7 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
                 mode=mode,
                 verify=body.verify,
                 images=images,
+                owner=owner,
             )
         )
         return {
@@ -1157,6 +1163,7 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
                 mode=mode,
                 verify=body.verify,
                 images=images,
+                owner=owner,
                 step_queue=step_queue,
                 manage_lock=True,
             )
@@ -1171,7 +1178,7 @@ async def api_chat(body: ChatBody) -> dict[str, Any]:
 
 
 @app.post("/api/chat/stream")
-async def api_chat_stream(body: ChatBody):
+async def api_chat_stream(request: Request, body: ChatBody):
     """SSE：步骤与 LLM 增量与落盘同源事件推送。"""
     import uuid
 
@@ -1184,6 +1191,7 @@ async def api_chat_stream(body: ChatBody):
         raise HTTPException(400, "缺少 message")
     mode = (body.mode or "").strip() or _default_chat_mode()
     conversation_id = (body.conversation_id or "").strip() or uuid.uuid4().hex[:12]
+    owner = str(getattr(request.state, "user", None) or "").strip() or None
     step_queue: list[dict[str, Any]] = []
 
     def sse(event: str, data: dict[str, Any]) -> str:
@@ -1234,6 +1242,7 @@ async def api_chat_stream(body: ChatBody):
             mode=mode,
             verify=body.verify,
             images=images,
+            owner=owner,
             step_queue=step_queue,
             manage_lock=False,
             lock_generation=lock_gen,
