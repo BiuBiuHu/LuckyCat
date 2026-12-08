@@ -95,8 +95,46 @@ def main(argv: list[str] | None = None) -> int:
         "migrate-tenants",
         help="数据库迁移：先跑站长的 public，再对每个用户的 schema 各跑一遍 alembic upgrade head",
     )
+    pm = sub.add_parser(
+        "migrate-portfolios",
+        help="把 internal/portfolios/<owner>/ 遗留持仓迁到 tenant 规范路径（dry-run 默认）",
+    )
+    pm.add_argument(
+        "--apply",
+        action="store_true",
+        help="真正执行迁移；默认只打印将要迁移的目录",
+    )
+    pm.add_argument(
+        "--force",
+        action="store_true",
+        help="规范路径已存在时仍覆盖（危险；站长全局仓慎用）",
+    )
 
     args = p.parse_args(argv)
+    if args.cmd == "migrate-portfolios":
+        from . import portfolio_store as pstore
+
+        owners = pstore.list_legacy_portfolio_owners()
+        rows = []
+        for o in owners:
+            if not args.apply:
+                rows.append({"owner": o, "action": "dry-run", "legacy": str(pstore.legacy_portfolio_path(o))})
+                continue
+            try:
+                dest = pstore.migrate_legacy_portfolio(o, force=bool(args.force))
+                rows.append(
+                    {
+                        "owner": o,
+                        "ok": True,
+                        "migrated": dest is not None,
+                        "path": str(dest) if dest else None,
+                    }
+                )
+            except Exception as e:  # noqa: BLE001
+                rows.append({"owner": o, "ok": False, "error": str(e)[:200]})
+        print(json.dumps({"apply": bool(args.apply), "count": len(owners), "rows": rows}, ensure_ascii=False))
+        return 0 if all(r.get("ok", True) for r in rows) else 1
+
     if args.cmd == "migrate-tenants":
         import subprocess
 
