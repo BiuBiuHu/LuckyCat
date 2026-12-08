@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterator
 
 import yaml
 
-from . import paths
+from . import paths, tenant
 from .alerts import append_intraday_alert, load_intraday_alerts
 from .board_view import _signal_for_position, load_signals
 from .notify import (
@@ -342,16 +342,20 @@ def _f(value: Any) -> float | None:
 
 
 def load_positions() -> list[dict[str, Any]]:
-    path = paths.PORTFOLIO if paths.PORTFOLIO.exists() else paths.PORTFOLIO_EXAMPLE
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    from .portfolio_view import load_portfolio
+
+    data = load_portfolio()
     positions = data.get("positions") if isinstance(data, dict) else None
     return [p for p in (positions or []) if isinstance(p, dict) and p.get("code")]
 
 
 def load_watchlist() -> list[dict[str, Any]]:
     """关注板块：configs/watchlist.yaml，没有则用 watchlist.example.yaml。"""
-    for name in ("watchlist.yaml", "watchlist.example.yaml"):
-        path = paths.CONFIGS / name
+    for path in (
+        paths.CONFIGS / "watchlist.yaml",
+        paths.CONFIGS / "watchlist.example.yaml",
+        paths.WATCHLIST_EXAMPLE,
+    ):
         if not path.exists():
             continue
         try:
@@ -995,7 +999,8 @@ def _review_candidates(
         )
 
     with ThreadPoolExecutor(max_workers=min(4, len(to_call))) as pool:
-        futures = [(c, pool.submit(one, c)) for c in to_call]
+        run_one = tenant.bind(one)
+        futures = [(c, pool.submit(run_one, c)) for c in to_call]
         for c, fut in futures:
             try:
                 c["review"] = normalize_review(fut.result(), hard=c["hard"])
@@ -1561,38 +1566,36 @@ def _log(obj: dict[str, Any]) -> None:
     print(json.dumps(obj, ensure_ascii=False), flush=True)
 
 
-def run_loop(*, max_ticks: int | None = None) -> None:
-    """常驻进程：睡到下一个检查时刻再跑一轮；非交易时段只写心跳。"""
-    cfg = load_config()
-    _log({"event": "watch-loop start", "interval_sec": cfg.interval_sec, "enabled": cfg.enabled})
-    last_tick: datetime | None = None
-    done = 0
-    while max_ticks is None or done < max_ticks:
-        cfg = load_config()
-        now = datetime.now(TZ)
-        base = max(now, last_tick) if last_tick else now
+def _watch_tenants() -> list[str]:
+    from .accounts import active_tenant_ids
+
+    return active_tenant_ids()
+
+
+def _has_watch_universe() -> bool:
+    """这个用户有没有东西可盯（持仓或关注）。"""
+    try:
+        if load_positions():
+            return True
+        from .follow_symbols import list_follow_symbols
+
+        return bool(list_follow_symbols())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _tick_all(tenants: list[str]) -> None:
+    """对每个用户各跑一轮，各用各的持仓、阈值、提醒和推送；一个人出错不影响其他人。"""
+    for tenant_id in tenants:
         try:
-            nxt = next_tick(base, cfg.interval_sec) if cfg.enabled else None
-        except Exception as e:  # noqa: BLE001
-            _log({"event": "next_tick error", "error": type(e).__name__})
-            nxt = None
-        _heartbeat(nxt, cfg)
-        if nxt is None:
-            _time.sleep(60)
-            continue
-        wait = (nxt - now).total_seconds()
-        if wait > 30:
-            _time.sleep(30)
-            continue
-        if wait > 0:
-            _time.sleep(wait)
-        last_tick = nxt
-        done += 1
-        try:
-            out = run_once(scheduled=True, cfg=cfg)
+            with tenant.use(tenant_id):
+                if tenant_id != tenant.OWNER and not _has_watch_universe():
+                    continue
+                out = run_once(scheduled=True)
             _log(
                 {
                     "event": "tick",
+                    "user": tenant_id,
                     "at": out.get("at"),
                     "ok": out.get("ok"),
                     "skipped": out.get("skipped"),
@@ -1605,4 +1608,56 @@ def run_loop(*, max_ticks: int | None = None) -> None:
                 }
             )
         except Exception as e:  # noqa: BLE001
-            _log({"event": "tick error", "error": f"{type(e).__name__}: {str(e)[:200]}"})
+            _log(
+                {
+                    "event": "tick error",
+                    "user": tenant_id,
+                    "error": f"{type(e).__name__}: {str(e)[:200]}",
+                }
+            )
+
+
+def run_loop(*, max_ticks: int | None = None) -> None:
+    """常驻进程：睡到下一个检查时刻再给每个用户跑一轮；非交易时段只写心跳。
+
+    检查间隔是进程级的，取站长的设置；其余阈值每个用户用自己的。
+    """
+    was_strict = tenant.is_strict()
+    tenant.set_strict(True)
+    try:
+        with tenant.use(tenant.OWNER):
+            cfg = load_config()
+        _log({"event": "watch-loop start", "interval_sec": cfg.interval_sec, "enabled": cfg.enabled})
+        last_tick: datetime | None = None
+        done = 0
+        while max_ticks is None or done < max_ticks:
+            with tenant.use(tenant.OWNER):
+                cfg = load_config()
+            tenants = _watch_tenants()
+            now = datetime.now(TZ)
+            base = max(now, last_tick) if last_tick else now
+            try:
+                nxt = next_tick(base, cfg.interval_sec) if cfg.enabled else None
+            except Exception as e:  # noqa: BLE001
+                _log({"event": "next_tick error", "error": type(e).__name__})
+                nxt = None
+            for tenant_id in tenants:
+                try:
+                    with tenant.use(tenant_id):
+                        _heartbeat(nxt, cfg)
+                except Exception as e:  # noqa: BLE001
+                    _log({"event": "heartbeat error", "user": tenant_id, "error": type(e).__name__})
+            if nxt is None:
+                _time.sleep(60)
+                continue
+            wait = (nxt - now).total_seconds()
+            if wait > 30:
+                _time.sleep(30)
+                continue
+            if wait > 0:
+                _time.sleep(wait)
+            last_tick = nxt
+            done += 1
+            _tick_all(tenants)
+    finally:
+        tenant.set_strict(was_strict)

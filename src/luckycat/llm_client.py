@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from . import paths
+from . import paths, tenant
 
 # 官方文档（api-docs.deepseek.com，2026-12 查证）：
 # - 现行模型 id：deepseek-flash（V4.1-Flash）、deepseek-v4-pro（更高能力旗舰）
@@ -109,17 +109,54 @@ def llm_config() -> dict[str, Any]:
         or os.environ.get("LLM_MODEL_FAST")
         or DEFAULT_MODEL
     )
-    return {
+    out: dict[str, Any] = {
         "api_key": key,
         "base_url": base,
         "model": model,
         "ready": bool(key),
         "provider": provider,
     }
+    if key and _guest_blocked(charge=False):
+        out.update(api_key="", ready=False, blocked="guest_quota")
+    return out
+
+
+def _guest_blocked(*, charge: bool) -> bool:
+    """游客用的是站长的 Key，有次数上限。charge=True 时记一次调用。"""
+    # 严格模式下没有用户上下文会在这里报错，而不是当成站长放行
+    guest_id = tenant.current_id()
+    if not tenant.is_guest(guest_id):
+        return False
+    from . import guests
+
+    return not (guests.llm_charge(guest_id) if charge else guests.llm_allowed(guest_id))
+
+
+def _call_config(missing: str = "未配置 LLM Key") -> dict[str, Any]:
+    """真正要发请求时用：没 Key 报错；游客在这里扣一次额度，扣不到也报错。"""
+    cfg = llm_config()
+    if cfg["ready"] and _guest_blocked(charge=True):
+        cfg = {**cfg, "api_key": "", "ready": False, "blocked": "guest_quota"}
+    if not cfg["ready"]:
+        if cfg.get("blocked") == "guest_quota":
+            from .guests import QUOTA_MESSAGE
+
+            raise RuntimeError(QUOTA_MESSAGE)
+        raise RuntimeError(missing)
+    return cfg
 
 
 def llm_ready() -> bool:
     return llm_config()["ready"]
+
+
+def not_ready_message(default: str = "未配置模型密钥") -> str:
+    """模型不可用时给人看的原因：游客额度用完和没配 Key 是两回事。"""
+    if llm_config().get("blocked") == "guest_quota":
+        from .guests import QUOTA_MESSAGE
+
+        return QUOTA_MESSAGE
+    return default
 
 
 class LlmCancelled(Exception):
@@ -228,12 +265,10 @@ def _build_chat_payload(
     thinking: bool | None = None,
     json_mode: bool = True,
 ) -> tuple[dict[str, Any], dict[str, str], str]:
-    cfg = llm_config()
-    if not cfg["ready"]:
-        raise RuntimeError(
-            "未配置 LLM Key：DeepSeek 请设 LLM_API_KEY_DS（或 DEEPSEEK_API_KEY）；"
-            "百炼请设 DASHSCOPE_API_KEY / LLM_API_KEY_QWen"
-        )
+    cfg = _call_config(
+        "未配置 LLM Key：DeepSeek 请设 LLM_API_KEY_DS（或 DEEPSEEK_API_KEY）；"
+        "百炼请设 DASHSCOPE_API_KEY / LLM_API_KEY_QWen"
+    )
     payload: dict[str, Any] = {
         "model": model or cfg["model"],
         "temperature": temperature,
@@ -354,9 +389,7 @@ def chat_with_tools(
     thinking: bool | None = False,
 ) -> dict[str, Any]:
     """最外层助手的一轮补全。返回 content 和 tool_calls，不强制 JSON。"""
-    cfg = llm_config()
-    if not cfg["ready"]:
-        raise RuntimeError("未配置 LLM Key")
+    cfg = _call_config()
     payload: dict[str, Any] = {
         "model": model or cfg["model"],
         "temperature": temperature,
@@ -398,9 +431,7 @@ def chat_text(
     timeout: float = 60.0,
 ) -> str:
     """轻量纯文本回复（闲聊/身份）；不要求 JSON，不启分析图。"""
-    cfg = llm_config()
-    if not cfg["ready"]:
-        raise RuntimeError("未配置 LLM Key")
+    cfg = _call_config()
     payload: dict[str, Any] = {
         "model": model or cfg["model"],
         "temperature": temperature,
@@ -453,11 +484,7 @@ def chat_vision(
     timeout: float = 180.0,
 ) -> str:
     """多模态识图：images 为 [{data_url, name?}]，返回纯文本（不含密钥）。"""
-    cfg = llm_config()
-    if not cfg["ready"]:
-        raise RuntimeError(
-            "未配置 LLM Key：DeepSeek 请设 LLM_API_KEY_DS（或 DEEPSEEK_API_KEY）"
-        )
+    cfg = _call_config("未配置 LLM Key：DeepSeek 请设 LLM_API_KEY_DS（或 DEEPSEEK_API_KEY）")
     if not images:
         raise ValueError("缺少图片")
     content: list[dict[str, Any]] = [

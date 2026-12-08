@@ -5,19 +5,49 @@ export function apiUrl(path: string): string {
   return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-export class AuthRequiredError extends Error {
-  constructor(message = "未登录") {
+/** 接口返回的业务错误。code 是后端给的稳定标识（如 AUTH_INVITE_REQUIRED），界面按它分支。 */
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  extra: Record<string, unknown>;
+
+  constructor(message: string, status: number, code = "", extra: Record<string, unknown> = {}) {
     super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.extra = extra;
+  }
+}
+
+export class AuthRequiredError extends ApiError {
+  constructor(message = "未登录", code = "", extra: Record<string, unknown> = {}) {
+    super(message, 401, code, extra);
     this.name = "AuthRequiredError";
   }
 }
 
-async function parseError(resp: Response): Promise<string> {
+type ParsedError = { message: string; code: string; extra: Record<string, unknown> };
+
+async function parseError(resp: Response): Promise<ParsedError> {
+  const text = await resp.text().catch(() => "");
   try {
-    const data = await resp.json();
-    return data.detail || data.error || "";
+    const data = JSON.parse(text);
+    const detail = data?.detail;
+    if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+      return {
+        message: String(detail.message || ""),
+        code: String(detail.code || ""),
+        extra: detail as Record<string, unknown>,
+      };
+    }
+    if (Array.isArray(detail)) {
+      // FastAPI 的参数校验错误
+      return { message: "输入有误，请检查后重试", code: "VALIDATION", extra: {} };
+    }
+    return { message: String(detail || data?.error || ""), code: "", extra: {} };
   } catch {
-    return await resp.text().catch(() => "");
+    return { message: text.slice(0, 200), code: "", extra: {} };
   }
 }
 
@@ -35,11 +65,12 @@ export async function api<T = unknown>(
     credentials: "include",
   });
   if (resp.status === 401) {
-    throw new AuthRequiredError(await parseError(resp) || "未登录");
+    const err = await parseError(resp);
+    throw new AuthRequiredError(err.message || "未登录", err.code, err.extra);
   }
   if (!resp.ok) {
-    const detail = await parseError(resp);
-    throw new Error(detail || `HTTP ${resp.status}`);
+    const err = await parseError(resp);
+    throw new ApiError(err.message || `HTTP ${resp.status}`, resp.status, err.code, err.extra);
   }
   if (resp.status === 204) return undefined as T;
   const ct = resp.headers.get("content-type") || "";

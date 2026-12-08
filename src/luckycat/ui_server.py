@@ -20,7 +20,7 @@ from .board_view import (
     pipeline_summary,
     save_latest_pipeline,
 )
-from .paths import PORTFOLIO
+from . import paths
 from .portfolio_view import refresh_and_persist, snapshot
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -200,7 +200,7 @@ def _watch_portfolio(quote_interval_sec: float | None) -> None:
     last_mtime: float | None = None
     last_quote = 0.0
     while not _stop.is_set():
-        path = PORTFOLIO if PORTFOLIO.exists() else None
+        path = paths.PORTFOLIO if paths.PORTFOLIO.exists() else None
         if path is not None:
             try:
                 mtime = path.stat().st_mtime

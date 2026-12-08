@@ -64,6 +64,17 @@ PYTHONPATH=src python -m luckycat ui
 产出补充：`internal/paper-ledger/`、`internal/alerts/`（相对昨日卖出/加仓变化）。  
 **阿里云上线**见 `deploy/aliyun/README.md`；公网域名经 Cloudflare Tunnel。
 
+## 登录与多用户
+
+`web/` 控制台支持邮箱验证码登录（无密码，首次验证即注册）。每个用户一套独立数据：持仓、关注、对话、信号、盯盘状态、推送设置互相看不到；部署者（站长）的数据仍在仓库根目录，其他用户在 `data/tenants/<用户 id>/` 与 Postgres 的 `tenant_<用户 id>` schema。
+
+- 开启条件：`.env` 里有 `LUCKYCAT_AUTH_SECRET`、`LUCKYCAT_OWNER_EMAIL`（站长邮箱，用它登录即管理员）和一个发信通道（`EMAIL_SERVICE_URL` + `EMAIL_SERVICE_API_KEY`，或 Resend / SMTP）。变量说明见 `.env.example`。
+- 注册凭邀请：陌生邮箱在登录页点「申请邀请码」，站长收到邮件后在「设置 → 用户与邀请」里批准；也可以直接发邀请或生成一次性邀请码。
+- 命令行：`python -m luckycat invite-create [--email …]`、`invite-list`、`invite-requests`、`user-list`、`migrate-tenants`（表结构升级后给每个用户的 schema 跑迁移）。
+- 站长密码登录（`LUCKYCAT_AUTH_PASSWORD_HASH`）保留作应急入口；`LUCKYCAT_EMAIL_LOGIN=0` 可临时关掉邮箱登录。
+- 日更和盯盘会给每个有持仓或关注的用户各跑一遍；用模型的调用都走站长的 LLM Key。
+- 游客体验：登录页点「不注册，先以游客身份体验」，得到一份示例持仓的临时空间，可以自己改持仓、加关注、跑复盘、对话，别人看不到。约 24 小时后连数据一起清除；不含日更、盯盘提醒和推送。游客的模型调用有上限（默认每人 40 次、全体每天 400 次），用完后退回规则版结果。`LUCKYCAT_GUEST_LOGIN=0` 关闭，其余开关见 `.env.example`。
+
 ## 上海机 / Mac Worker（旧一体式 UI）
 
 ```bash

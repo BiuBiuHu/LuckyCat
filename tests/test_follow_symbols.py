@@ -32,10 +32,10 @@ def test_analysis_universe_merges_follow(monkeypatch) -> None:  # noqa: ANN001
 
 def test_sync_follow_from_portfolio_skips_existing(tmp_path, monkeypatch) -> None:  # noqa: ANN001
     from luckycat import follow_symbols as fs
+    from luckycat import paths
     from luckycat.db import safe as db_safe
 
-    store = tmp_path / "follow_symbols.json"
-    monkeypatch.setattr(fs, "STORE", store)
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
     monkeypatch.setattr(db_safe, "db_write", lambda fn: False)
     monkeypatch.setattr(db_safe, "db_read", lambda fn, default=None: default)
 

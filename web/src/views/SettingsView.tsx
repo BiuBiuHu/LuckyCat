@@ -4,6 +4,7 @@ import { api } from "@/api/client";
 import { LoadingState } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { AdminPanel } from "@/features/admin/AdminPanel";
 
 /** iLink 返回的 qrcode_img_content 实际是扫码链接，不是图片；仅 data:/图片 URL 才当 <img>。 */
 function isQrImageSrc(value: string): boolean {
@@ -174,7 +175,15 @@ const EDIT_ORDER = [
   "buy_push",
 ] as const;
 
-export function SettingsView() {
+type Props = {
+  /** 管理员（站长）才看得到「用户与邀请」 */
+  isAdmin?: boolean;
+  emailLogin?: boolean;
+  /** 游客体验不含推送：不显示推送配置 */
+  isGuest?: boolean;
+};
+
+export function SettingsView({ isAdmin = false, emailLogin = false, isGuest = false }: Props) {
   const [data, setData] = useState<StatusPayload | null>(null);
   const [watchCfg, setWatchCfg] = useState<WatchSettingsPayload | null>(null);
   const [wechat, setWechat] = useState<WechatSettingsPayload | null>(null);
@@ -531,6 +540,15 @@ export function SettingsView() {
         <LoadingState error={error} onRetry={() => void load()} />
       ) : (
         <div className="settings-grid">
+          {isAdmin ? <AdminPanel emailLogin={emailLogin} /> : null}
+          {isGuest ? (
+            <section className="settings-card" style={{ gridColumn: "1 / -1" }}>
+              <h2>推送</h2>
+              <p className="hint">
+                游客体验不含微信推送、每日日更和盘中提醒。注册后可以配置自己的推送通道。
+              </p>
+            </section>
+          ) : (
           <section className="settings-card" style={{ gridColumn: "1 / -1" }}>
             <div className="daily-card-head" style={{ marginBottom: 8 }}>
               <h2 className="m-0">微信推送</h2>
@@ -776,6 +794,7 @@ export function SettingsView() {
               </p>
             ) : null}
           </section>
+          )}
 
           <section className="settings-card">
             <h2>飞书</h2>

@@ -198,7 +198,10 @@ def test_confirm_applies_pending_not_holdings_flash(
     from luckycat import weixin_advisor as wa
     from luckycat.portfolio_store import write_portfolio_for
 
-    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path / "internal")
+    monkeypatch.setattr(paths, "CONFIGS", tmp_path / "configs")
+    monkeypatch.setattr(paths, "PORTFOLIO", tmp_path / "configs" / "portfolio.yaml")
+    monkeypatch.setattr(paths, "PORTFOLIO_EXAMPLE", tmp_path / "portfolio.example.yaml")
     monkeypatch.setenv("LUCKYCAT_AUTH_USER", "alice")
     write_portfolio_for(
         "alice",

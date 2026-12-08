@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import html
 import json
 import os
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -38,17 +41,37 @@ from luckycat.portfolio_view import (  # noqa: E402
     snapshot,
     update_cash_cny,
 )
+import luckycat.llm_client  # noqa: E402,F401  启动时读入 .env（登录与邮件配置在里面）
+from luckycat import tenant  # noqa: E402
 from luckycat.run_lock import pipeline_lock  # noqa: E402
 
 TZ = timezone(timedelta(hours=8))
 
+# 以下进程内状态都按用户分开：一个用户在刷新/在跑，不影响也不暴露给别人
 _lock = threading.Lock()
-_state: dict[str, Any] = {
-    "refreshing": False,
-    # running / last_error 以 pipeline_lock 为准（见 _status）
-}
-_clients: set[WebSocket] = set()
+_refreshing: set[str] = set()
+_clients: dict[WebSocket, str] = {}
 _clients_lock = asyncio.Lock()
+
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _safe_id(value: str | None, what: str = "id") -> str:
+    """会话/运行/项目的标识会拼进文件路径，只放行字母数字、下划线和连字符。"""
+    v = (value or "").strip()
+    if not _ID_RE.fullmatch(v):
+        raise HTTPException(400, f"{what} 格式无效")
+    return v
+
+
+def _safe_day(value: str | None) -> str | None:
+    v = (value or "").strip()
+    if not v:
+        return None
+    if not _DAY_RE.fullmatch(v):
+        raise HTTPException(400, "日期格式须为 YYYY-MM-DD")
+    return v
 
 
 def _request_cancel(conversation_id: str) -> None:
@@ -108,19 +131,24 @@ class ChatCancelBody(BaseModel):
 
 
 def _status() -> dict[str, Any]:
+    tenant_id = tenant.current_id()
     with _lock:
-        st = dict(_state)
+        refreshing = tenant_id in _refreshing
     snap = pipeline_lock.snapshot()
-    st["running"] = snap["running"]
-    st["last_error"] = snap["last_error"]
-    return st
+    return {
+        "refreshing": refreshing,
+        "running": snap["running"],
+        "last_error": snap["last_error"],
+    }
 
 
 async def _broadcast(obj: dict[str, Any]) -> None:
+    """只推给当前用户自己的连接。"""
+    tenant_id = tenant.current_id()
     dead: list[WebSocket] = []
     payload = json.dumps(obj, ensure_ascii=False)
     async with _clients_lock:
-        clients = list(_clients)
+        clients = [ws for ws, owner in _clients.items() if owner == tenant_id]
     for ws in clients:
         try:
             await ws.send_text(payload)
@@ -129,20 +157,36 @@ async def _broadcast(obj: dict[str, Any]) -> None:
     if dead:
         async with _clients_lock:
             for ws in dead:
-                _clients.discard(ws)
+                _clients.pop(ws, None)
 
 
 def _run_in_thread(fn, *args, **kwargs):
+    # run_in_executor 不带 contextvars，这里手动把当前用户带进工作线程
     loop = asyncio.get_running_loop()
-    return loop.run_in_executor(None, lambda: fn(*args, **kwargs))
+    ctx = contextvars.copy_context()
+    return loop.run_in_executor(None, lambda: ctx.run(fn, *args, **kwargs))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from luckycat import auth as luckycat_auth
+
+    # 多用户时，没带用户上下文的读写直接报错，而不是悄悄落到站长的数据上
+    tenant.set_strict(
+        luckycat_auth.email_login_configured() or luckycat_auth.guest_login_enabled()
+    )
+    if luckycat_auth.guest_login_enabled():
+        try:
+            from luckycat import guests
+
+            guests.purge_expired(force=True)
+        except Exception:  # noqa: BLE001
+            pass
     try:
         from luckycat.follow_symbols import sync_follow_from_portfolio
 
-        sync_follow_from_portfolio()
+        with tenant.use(tenant.OWNER):
+            sync_follow_from_portfolio()
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -160,6 +204,7 @@ async def lifespan(app: FastAPI):
             stop_inbound_supervisor()
         except Exception:  # noqa: BLE001
             pass
+        tenant.set_strict(False)
 
 
 app = FastAPI(
@@ -192,10 +237,49 @@ _AUTH_PUBLIC_PATHS = {
     "/api/auth/login",
     "/api/auth/logout",
     "/api/auth/me",
+    "/api/auth/email/code",
+    "/api/auth/email/login",
+    "/api/auth/invite-request",
+    "/api/auth/guest",
     "/docs",
     "/openapi.json",
     "/redoc",
 }
+
+
+def _session_from_token(token: str | None) -> dict[str, Any] | None:
+    """Cookie → 会话。账号被停用或删除后，旧 Cookie 立即作废（最多 30 秒缓存）。"""
+    from luckycat import accounts
+    from luckycat import auth as luckycat_auth
+
+    session = luckycat_auth.parse_session(token)
+    if not session:
+        return None
+    uid = session["user_id"]
+    if uid == tenant.OWNER:
+        # 站长可能只用密码登录、账号表里没有记录
+        session["email"] = session["username"] if "@" in session["username"] else None
+        return session
+    if tenant.is_guest(uid):
+        from luckycat import guests
+
+        if not luckycat_auth.guest_login_enabled():
+            return None
+        try:
+            if not guests.get_guest_cached(uid):
+                return None
+        except Exception:  # noqa: BLE001
+            return None
+        session["email"] = None
+        return session
+    try:
+        user = accounts.get_user_cached(uid)
+    except Exception:  # noqa: BLE001
+        return None
+    if not user or user.get("status") != "active":
+        return None
+    session["email"] = user.get("email")
+    return session
 
 
 @app.middleware("http")
@@ -208,14 +292,65 @@ async def luckycat_auth_middleware(request: Request, call_next):
     if not path.startswith("/api/"):
         return await call_next(request)
     if not luckycat_auth.auth_configured():
-        # 未配置凭据时不强制登录（本地开发）；生产 ECS 必须配置
-        return await call_next(request)
-    token = request.cookies.get(luckycat_auth.COOKIE_NAME)
-    session = luckycat_auth.parse_session(token)
+        # 未配置凭据时不强制登录（本地开发），数据就是站长那一套；生产 ECS 必须配置
+        request.state.user = "dev"
+        request.state.user_id = tenant.OWNER
+        request.state.role = "owner"
+        with tenant.use(tenant.OWNER):
+            return await call_next(request)
+    session = _session_from_token(request.cookies.get(luckycat_auth.COOKIE_NAME))
     if not session:
         return JSONResponse({"detail": "未登录"}, status_code=401)
     request.state.user = session.get("username")
-    return await call_next(request)
+    request.state.user_id = session["user_id"]
+    request.state.role = session["role"]
+    with tenant.use(session["user_id"]):
+        return await call_next(request)
+
+
+def _require_admin(request: Request) -> str:
+    if getattr(request.state, "role", None) != "owner":
+        raise HTTPException(403, "只有管理员可以操作")
+    return str(getattr(request.state, "user", "") or "owner")
+
+
+def _forbid_guest(request: Request, what: str) -> None:
+    if getattr(request.state, "role", None) == "guest":
+        raise HTTPException(403, {"code": "GUEST_FORBIDDEN", "message": f"游客体验不能{what}，注册后可用"})
+
+
+def _client_ip(request: Request) -> str:
+    for header in ("cf-connecting-ip", "x-real-ip"):
+        value = (request.headers.get(header) or "").strip()
+        if value:
+            return value[:64]
+    return (request.client.host if request.client else "")[:64]
+
+
+def _public_base_url() -> str:
+    return (os.environ.get("PUBLIC_BASE_URL") or "https://ecardaily.top").rstrip("/")
+
+
+def _auth_http(e: Exception) -> HTTPException:
+    from luckycat.accounts import AuthError
+
+    if isinstance(e, AuthError):
+        return HTTPException(e.status, {"code": e.code, "message": e.message, **e.extra})
+    return HTTPException(500, "登录服务出错，请稍后再试")
+
+
+def _require_email_login() -> None:
+    from luckycat import auth as luckycat_auth
+
+    if not luckycat_auth.email_login_configured():
+        raise HTTPException(503, "邮箱登录还没开通")
+
+
+def _set_session_cookie(response: Response, token: str, *, max_age: int | None = None) -> None:
+    from luckycat import auth as luckycat_auth
+
+    kw = luckycat_auth.cookie_kwargs(max_age=max_age)
+    response.set_cookie(value=token, **{k: v for k, v in kw.items() if k != "value"})
 
 
 class AuthLoginBody(BaseModel):
@@ -225,16 +360,176 @@ class AuthLoginBody(BaseModel):
 
 @app.post("/api/auth/login")
 def api_auth_login(body: AuthLoginBody, response: Response) -> dict[str, Any]:
+    """用户名密码：站长的应急入口，登录后就是站长。"""
     from luckycat import auth as luckycat_auth
 
-    if not luckycat_auth.auth_configured():
+    if not luckycat_auth.password_login_configured():
         raise HTTPException(503, "未配置登录凭据（LUCKYCAT_AUTH_*）")
     if not luckycat_auth.authenticate(body.username, body.password):
         raise HTTPException(401, "用户名或密码错误")
-    token = luckycat_auth.issue_session(body.username.strip())
-    kw = luckycat_auth.cookie_kwargs()
-    response.set_cookie(value=token, **{k: v for k, v in kw.items() if k != "value"})
-    return {"ok": True, "username": body.username.strip()}
+    _set_session_cookie(response, luckycat_auth.issue_session(body.username.strip()))
+    return {"ok": True, "username": body.username.strip(), "role": "owner"}
+
+
+class EmailCodeBody(BaseModel):
+    email: str
+    invite_code: str | None = None
+
+
+class EmailLoginBody(BaseModel):
+    email: str
+    code: str
+    invite_code: str | None = None
+
+
+class InviteRequestBody(BaseModel):
+    email: str
+    message: str | None = None
+
+
+def _mail_html(title: str, lines: list[str], *, highlight: str | None = None) -> str:
+    """邮件正文。lines 里的内容一律转义，不直接拼进 HTML。"""
+    body = "".join(
+        f'<p style="margin:0 0 12px;color:#333;font-size:14px;line-height:1.7">{html.escape(x)}</p>'
+        for x in lines
+    )
+    big = (
+        f'<p style="margin:16px 0;font-size:30px;font-weight:700;letter-spacing:6px;color:#111">'
+        f"{html.escape(highlight)}</p>"
+        if highlight
+        else ""
+    )
+    return (
+        '<div style="max-width:480px;margin:0 auto;padding:24px;font-family:-apple-system,'
+        'BlinkMacSystemFont,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif">'
+        f'<h2 style="margin:0 0 16px;font-size:18px;color:#111">{html.escape(title)}</h2>'
+        f"{big}{body}"
+        '<p style="margin:24px 0 0;color:#999;font-size:12px">招财猫 · 研究参考，不构成投资建议</p>'
+        "</div>"
+    )
+
+
+@app.post("/api/auth/email/code")
+def api_auth_email_code(body: EmailCodeBody, request: Request) -> dict[str, Any]:
+    """发登录验证码。没注册过的邮箱要先有邀请（邀请码、白名单或管理员批准）。"""
+    from luckycat import accounts
+    from luckycat.mailer import send_mail
+
+    _require_email_login()
+    try:
+        issued = accounts.issue_login_code(
+            body.email, ip=_client_ip(request), invite_code=body.invite_code
+        )
+    except Exception as e:  # noqa: BLE001
+        raise _auth_http(e) from e
+    minutes = accounts.CODE_TTL_S // 60
+    lines = [f"验证码 {minutes} 分钟内有效，只能用一次。", "如果不是你本人在登录，忽略这封邮件即可。"]
+    sent = send_mail(
+        issued["email"],
+        f"招财猫登录验证码：{issued['code']}",
+        f"你的招财猫登录验证码是 {issued['code']}\n" + "\n".join(lines),
+        _mail_html("你的招财猫登录验证码", lines, highlight=issued["code"]),
+    )
+    if not sent.get("ok"):
+        accounts.discard_login_code(issued["email"])
+        raise HTTPException(
+            502, {"code": "AUTH_MAIL_FAILED", "message": "验证码邮件没发出去，请稍后再试"}
+        )
+    return {
+        "ok": True,
+        "is_new": issued["is_new"],
+        "expires_in": issued["expires_in"],
+        "cooldown": accounts.SEND_COOLDOWN_S,
+    }
+
+
+@app.post("/api/auth/email/login")
+def api_auth_email_login(body: EmailLoginBody, response: Response) -> dict[str, Any]:
+    """校验验证码并登录；第一次登录即注册。"""
+    from luckycat import accounts
+    from luckycat import auth as luckycat_auth
+
+    _require_email_login()
+    try:
+        user = accounts.login_with_code(body.email, body.code, invite_code=body.invite_code)
+    except Exception as e:  # noqa: BLE001
+        raise _auth_http(e) from e
+    token = luckycat_auth.issue_session(user["email"], user_id=user["id"], role=user["role"])
+    _set_session_cookie(response, token)
+    return {
+        "ok": True,
+        "username": user["email"],
+        "email": user["email"],
+        "role": user["role"],
+        "is_new": user["is_new"],
+    }
+
+
+@app.post("/api/auth/invite-request")
+def api_auth_invite_request(body: InviteRequestBody, request: Request) -> dict[str, Any]:
+    """没有邀请码的人在登录页申请：登记后给管理员发一封邮件，管理员在设置页批准。"""
+    from luckycat import accounts
+    from luckycat.mailer import send_mail
+
+    _require_email_login()
+    try:
+        req = accounts.create_invite_request(body.email, body.message, ip=_client_ip(request))
+    except Exception as e:  # noqa: BLE001
+        raise _auth_http(e) from e
+    notified = False
+    if req.get("created"):
+        admins = accounts.owner_emails()
+        lines = [
+            f"申请邮箱：{req['email']}",
+            f"留言：{req.get('message') or '（没有留言）'}",
+            f"到「设置 → 用户与邀请」里批准或拒绝：{_public_base_url()}/?view=settings",
+        ]
+        for admin in admins:
+            sent = send_mail(
+                admin,
+                "招财猫：有人申请邀请码",
+                "\n".join(lines),
+                _mail_html("有人申请招财猫的邀请码", lines),
+            )
+            notified = notified or bool(sent.get("ok"))
+    return {"ok": True, "status": req["status"], "created": bool(req.get("created")), "notified": notified}
+
+
+GUEST_NAME = "游客"
+
+
+def _guest_public(guest: dict[str, Any]) -> dict[str, Any]:
+    return {"expires_at": guest["expires_at"], "llm_left": guest["llm_left"]}
+
+
+@app.post("/api/auth/guest")
+def api_auth_guest(request: Request, response: Response) -> dict[str, Any]:
+    """游客体验：不注册，拿一个临时空间（示例持仓，可自行改），到期自动清除。"""
+    from luckycat import auth as luckycat_auth
+    from luckycat import guests
+
+    if not luckycat_auth.guest_login_enabled():
+        raise HTTPException(503, "游客体验没有开放")
+    try:
+        # 同一个浏览器再点一次：还在有效期内就回到原来的空间，不重复开
+        current = luckycat_auth.parse_session(request.cookies.get(luckycat_auth.COOKIE_NAME))
+        guest = None
+        if current and tenant.is_guest(current["user_id"]):
+            guest = guests.get_guest(current["user_id"])
+        if guest is None:
+            guest = guests.create_guest(ip=_client_ip(request))
+    except Exception as e:  # noqa: BLE001
+        raise _auth_http(e) from e
+    ttl = max(60, guest["expires_ts"] - int(time.time()))
+    token = luckycat_auth.issue_session(GUEST_NAME, user_id=guest["id"], role="guest", ttl_s=ttl)
+    _set_session_cookie(response, token, max_age=ttl)
+    return {
+        "ok": True,
+        "username": GUEST_NAME,
+        "email": None,
+        "role": "guest",
+        "guest": _guest_public(guest),
+    }
 
 
 @app.post("/api/auth/logout")
@@ -250,17 +545,188 @@ def api_auth_logout(response: Response) -> dict[str, Any]:
 def api_auth_me(request: Request) -> dict[str, Any]:
     from luckycat import auth as luckycat_auth
 
+    methods = {
+        "email": luckycat_auth.email_login_configured(),
+        "password": luckycat_auth.password_login_configured(),
+        "guest": luckycat_auth.guest_login_enabled(),
+    }
     if not luckycat_auth.auth_configured():
-        return {"authenticated": True, "username": "dev", "auth_required": False}
-    token = request.cookies.get(luckycat_auth.COOKIE_NAME)
-    session = luckycat_auth.parse_session(token)
+        return {
+            "authenticated": True,
+            "username": "dev",
+            "email": None,
+            "role": "owner",
+            "auth_required": False,
+            "methods": methods,
+        }
+    session = _session_from_token(request.cookies.get(luckycat_auth.COOKIE_NAME))
     if not session:
-        return {"authenticated": False, "username": None, "auth_required": True}
-    return {
+        return {
+            "authenticated": False,
+            "username": None,
+            "email": None,
+            "role": None,
+            "auth_required": True,
+            "methods": methods,
+        }
+    out: dict[str, Any] = {
         "authenticated": True,
         "username": session.get("username"),
+        "email": session.get("email"),
+        "role": session.get("role"),
         "auth_required": True,
+        "methods": methods,
     }
+    if session.get("role") == "guest":
+        from luckycat import guests
+
+        guest = guests.get_guest(session["user_id"])
+        if guest:
+            out["guest"] = _guest_public(guest)
+    return out
+
+
+# ----- 管理员：用户、邀请码、邀请码申请 -----
+
+
+class AdminUserBody(BaseModel):
+    status: str
+
+
+class AdminInviteBody(BaseModel):
+    email: str | None = None
+    note: str | None = None
+    max_uses: int = 1
+    expires_days: int | None = 30
+    send_email: bool = False
+
+
+def _invite_mail(email: str, code: str) -> dict[str, Any]:
+    from luckycat.mailer import send_mail
+
+    lines = [
+        f"打开 {_public_base_url()} ，用这个邮箱（{email}）获取验证码就能登录，不用再填邀请码。",
+        f"如果换了别的邮箱注册，填邀请码：{code}",
+        "登录后先在「持仓」里添加你的持仓或在「关注」里添加标的，数据只有你自己能看到。",
+    ]
+    return send_mail(
+        email,
+        "你可以使用招财猫了",
+        "\n".join(lines),
+        _mail_html("你可以使用招财猫了", lines),
+    )
+
+
+async def _drop_connections(tenant_id: str) -> None:
+    async with _clients_lock:
+        targets = [ws for ws, owner in _clients.items() if owner == tenant_id]
+        for ws in targets:
+            _clients.pop(ws, None)
+    for ws in targets:
+        try:
+            await ws.close(code=4401)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@app.get("/api/admin/users")
+def api_admin_users(request: Request) -> dict[str, Any]:
+    from luckycat import accounts
+
+    _require_admin(request)
+    return {"users": accounts.list_users()}
+
+
+@app.patch("/api/admin/users/{user_id}")
+async def api_admin_user_update(
+    user_id: str, body: AdminUserBody, request: Request
+) -> dict[str, Any]:
+    """停用/启用账号。停用后对方的登录立即失效，数据保留。"""
+    from luckycat import accounts
+
+    _require_admin(request)
+    if not tenant.valid_id(user_id):
+        raise HTTPException(404, "用户不存在")
+    try:
+        user = await _run_in_thread(accounts.set_user_status, user_id, body.status)
+    except Exception as e:  # noqa: BLE001
+        raise _auth_http(e) from e
+    if user["status"] != "active":
+        await _drop_connections(user_id)
+    return {"ok": True, "user": user}
+
+
+@app.get("/api/admin/invites")
+def api_admin_invites(request: Request) -> dict[str, Any]:
+    from luckycat import accounts
+
+    _require_admin(request)
+    return {"invites": accounts.list_invites()}
+
+
+@app.post("/api/admin/invites")
+def api_admin_invite_create(body: AdminInviteBody, request: Request) -> dict[str, Any]:
+    """发邀请。填了邮箱就是只给这个邮箱用的一次性邀请（对方直接用邮箱登录）。"""
+    from luckycat import accounts
+
+    admin = _require_admin(request)
+    try:
+        invite = accounts.create_invite(
+            email=body.email or None,
+            note=body.note,
+            max_uses=body.max_uses,
+            expires_days=body.expires_days,
+            created_by=admin,
+        )
+    except Exception as e:  # noqa: BLE001
+        raise _auth_http(e) from e
+    mail = None
+    if body.send_email and invite.get("email"):
+        mail = _invite_mail(invite["email"], invite["code"])
+    return {"ok": True, "invite": invite, "mail_sent": bool(mail and mail.get("ok")) if mail else None}
+
+
+@app.delete("/api/admin/invites/{code}")
+def api_admin_invite_revoke(code: str, request: Request) -> dict[str, Any]:
+    from luckycat import accounts
+
+    _require_admin(request)
+    try:
+        return {"ok": True, "invite": accounts.revoke_invite(code)}
+    except Exception as e:  # noqa: BLE001
+        raise _auth_http(e) from e
+
+
+@app.get("/api/admin/invite-requests")
+def api_admin_invite_requests(request: Request, status: str | None = None) -> dict[str, Any]:
+    from luckycat import accounts
+
+    _require_admin(request)
+    if status not in (None, "pending", "approved", "rejected"):
+        raise HTTPException(400, "status 无效")
+    return {"requests": accounts.list_invite_requests(status)}
+
+
+@app.post("/api/admin/invite-requests/{request_id}/{decision}")
+def api_admin_invite_request_resolve(
+    request_id: int, decision: str, request: Request
+) -> dict[str, Any]:
+    """批准：给申请邮箱发一条专属邀请并邮件通知；拒绝：只改状态，不发邮件。"""
+    from luckycat import accounts
+
+    admin = _require_admin(request)
+    if decision not in ("approve", "reject"):
+        raise HTTPException(404, "未知操作")
+    try:
+        out = accounts.resolve_invite_request(
+            request_id, approve=decision == "approve", handled_by=admin
+        )
+    except Exception as e:  # noqa: BLE001
+        raise _auth_http(e) from e
+    mail = None
+    if out.get("invite"):
+        mail = _invite_mail(out["email"], out["invite"]["code"])
+    return {"ok": True, "request": out, "mail_sent": bool(mail and mail.get("ok")) if mail else None}
 
 
 @app.get("/healthz")
@@ -275,7 +741,8 @@ def api_status() -> dict[str, Any]:
         st["fetched_at"] = snapshot().get("fetched_at")
     except Exception as e:  # noqa: BLE001
         st["snapshot_error"] = str(e)
-    st["ws_clients"] = len(_clients)
+    tenant_id = tenant.current_id()
+    st["ws_clients"] = sum(1 for owner in list(_clients.values()) if owner == tenant_id)
     try:
         from luckycat.llm_client import llm_config
 
@@ -283,6 +750,12 @@ def api_status() -> dict[str, Any]:
         st["llm_ready"] = bool(cfg.get("ready"))
         st["llm_model"] = cfg.get("model")
         st["default_mode"] = "llm" if cfg.get("ready") else "dry_run"
+        if tenant.is_guest(tenant_id):
+            from luckycat import guests
+
+            guest = guests.get_guest(tenant_id)
+            if guest:
+                st["guest"] = _guest_public(guest)
     except Exception as e:  # noqa: BLE001
         st["llm_ready"] = False
         st["default_mode"] = "dry_run"
@@ -352,6 +825,59 @@ def api_portfolio_cash(body: PortfolioCashBody) -> dict[str, Any]:
         raise HTTPException(500, str(e)) from e
 
 
+class PositionBody(BaseModel):
+    code: str
+    shares: float
+    cost: float
+    name: str | None = None
+    notes: str | None = None
+    max_weight_pct: float | None = None
+
+
+def _positions_result(snap: dict[str, Any]) -> dict[str, Any]:
+    from luckycat.follow_symbols import sync_follow_from_portfolio
+
+    try:
+        sync_follow_from_portfolio()
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "positions": snap.get("positions"), "totals": snap.get("totals")}
+
+
+@app.put("/api/portfolio/positions")
+def api_portfolio_position_upsert(body: PositionBody) -> dict[str, Any]:
+    """新增或修改一只持仓（纸面记录，不是下单）。"""
+    from luckycat.portfolio_view import upsert_position
+
+    try:
+        snap = upsert_position(
+            body.code,
+            shares=body.shares,
+            cost=body.cost,
+            name=body.name,
+            notes=body.notes,
+            max_weight_pct=body.max_weight_pct,
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+    return _positions_result(snap)
+
+
+@app.delete("/api/portfolio/positions/{code}")
+def api_portfolio_position_delete(code: str) -> dict[str, Any]:
+    from luckycat.portfolio_view import remove_position
+
+    try:
+        snap = remove_position(code)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)) from e
+    return _positions_result(snap)
+
+
 @app.get("/api/dashboard")
 def api_dashboard(quotes: bool = True) -> dict[str, Any]:
     """P1 持仓大盘：持仓 + 行内信号 + 为什么字段。默认附带 realtime 现价/涨跌。"""
@@ -382,6 +908,7 @@ def api_board(quotes: bool = True, overlay: bool = True) -> dict[str, Any]:
 
 @app.get("/api/signals")
 def api_signals(as_of: str | None = None) -> dict[str, Any]:
+    as_of = _safe_day(as_of)
     try:
         return load_signals(as_of)
     except Exception as e:  # noqa: BLE001
@@ -489,7 +1016,7 @@ def api_alerts(as_of: str | None = None) -> dict[str, Any]:
     from luckycat.alerts import alerts_dir, load_alerts
     from luckycat.board_view import latest_as_of
 
-    day = as_of or latest_as_of()
+    day = _safe_day(as_of) or latest_as_of()
     data = load_alerts(day)
     latest_md = alerts_dir() / "latest.md"
     return {
@@ -563,8 +1090,8 @@ class WatchRunBody(BaseModel):
 
 
 _WATCH_RUN_GATE = threading.Lock()
-_WATCH_RUN_LAST = 0.0
-_WATCH_RUN_BUSY = False
+_WATCH_RUN_LAST: dict[str, float] = {}
+_WATCH_RUN_BUSY: set[str] = set()
 
 
 @app.post("/api/watch/run")
@@ -574,15 +1101,15 @@ def api_watch_run(request: Request, body: WatchRunBody) -> dict[str, Any]:
 
     from luckycat.intraday_watch import run_once
 
-    global _WATCH_RUN_LAST, _WATCH_RUN_BUSY
+    tenant_id = tenant.current_id()
     now = time.time()
     with _WATCH_RUN_GATE:
-        if _WATCH_RUN_BUSY:
+        if tenant_id in _WATCH_RUN_BUSY:
             raise HTTPException(409, "已有一轮盯盘在跑")
-        if now - _WATCH_RUN_LAST < 60:
+        if now - _WATCH_RUN_LAST.get(tenant_id, 0.0) < 60:
             raise HTTPException(429, "距上次跑一轮不足 60 秒")
-        _WATCH_RUN_BUSY = True
-        _WATCH_RUN_LAST = now
+        _WATCH_RUN_BUSY.add(tenant_id)
+        _WATCH_RUN_LAST[tenant_id] = now
     try:
         result = run_once(
             force=bool(body.force),
@@ -618,7 +1145,7 @@ def api_watch_run(request: Request, body: WatchRunBody) -> dict[str, Any]:
         raise HTTPException(500, str(e)) from e
     finally:
         with _WATCH_RUN_GATE:
-            _WATCH_RUN_BUSY = False
+            _WATCH_RUN_BUSY.discard(tenant_id)
 
 
 @app.get("/api/ledger")
@@ -627,7 +1154,7 @@ def api_ledger(as_of: str | None = None) -> dict[str, Any]:
     from luckycat.board_view import latest_as_of
     from luckycat.paper_ledger import load_ledger
 
-    day = as_of or latest_as_of()
+    day = _safe_day(as_of) or latest_as_of()
     data = load_ledger(day)
     return {"as_of": day, "empty": data is None, "ledger": data}
 
@@ -646,10 +1173,11 @@ def api_release_window() -> dict[str, Any]:
 
 
 def _do_refresh() -> dict[str, Any]:
+    tenant_id = tenant.current_id()
     with _lock:
-        if _state["refreshing"]:
+        if tenant_id in _refreshing:
             raise RuntimeError("已有刷新在进行中")
-        _state["refreshing"] = True
+        _refreshing.add(tenant_id)
     pipeline_lock.set_error(None)
     try:
         return refresh_and_persist()
@@ -658,7 +1186,7 @@ def _do_refresh() -> dict[str, Any]:
         raise
     finally:
         with _lock:
-            _state["refreshing"] = False
+            _refreshing.discard(tenant_id)
 
 
 def _do_run_portfolio(*, gate: str | None, mode: str) -> dict[str, Any]:
@@ -801,6 +1329,7 @@ def api_notify_wechat_put(request: Request, body: WechatSettingsBody) -> dict[st
     """保存微信推送覆盖到 internal/notify/wechat.json；env 仍优先。"""
     from luckycat.notify_settings import save_wechat_settings, wechat_settings_public
 
+    _forbid_guest(request, "配置推送")
     try:
         out = save_wechat_settings(
             provider=body.provider,
@@ -892,8 +1421,10 @@ def api_weixin_logout(request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/notify/test")
-async def api_notify_test(body: NotifyTestBody | None = None) -> dict[str, Any]:
+async def api_notify_test(request: Request, body: NotifyTestBody | None = None) -> dict[str, Any]:
     """手动发一条测试推送，验证 WECHAT_PUSH_* / FEISHU_WEBHOOK。"""
+
+    _forbid_guest(request, "发送推送")
 
     channel = (body.channel if body else "wechat") or "wechat"
 
@@ -924,9 +1455,12 @@ async def api_notify_test(body: NotifyTestBody | None = None) -> dict[str, Any]:
 
 @app.post("/api/run-symbol")
 async def api_run_symbol(body: RunSymbolBody) -> dict[str, Any]:
-    code = body.code.strip()
-    if not code:
-        raise HTTPException(400, "缺少 code")
+    from luckycat.follow_symbols import normalize_code
+
+    try:
+        code = normalize_code(body.code)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     try:
         out = await _run_in_thread(_do_run_symbol, code, mode=body.mode)
         if out.get("summary"):
@@ -1109,7 +1643,11 @@ async def api_chat(request: Request, body: ChatBody) -> dict[str, Any]:
     if not message and not images:
         raise HTTPException(400, "缺少 message")
     mode = (body.mode or "").strip() or _default_chat_mode()
-    conversation_id = (body.conversation_id or "").strip() or uuid.uuid4().hex[:12]
+    conversation_id = (
+        _safe_id(body.conversation_id, "conversation_id")
+        if (body.conversation_id or "").strip()
+        else uuid.uuid4().hex[:12]
+    )
     owner = str(getattr(request.state, "user", None) or "").strip() or None
     if body.async_mode:
         asyncio.create_task(
@@ -1190,7 +1728,11 @@ async def api_chat_stream(request: Request, body: ChatBody):
     if not message and not images:
         raise HTTPException(400, "缺少 message")
     mode = (body.mode or "").strip() or _default_chat_mode()
-    conversation_id = (body.conversation_id or "").strip() or uuid.uuid4().hex[:12]
+    conversation_id = (
+        _safe_id(body.conversation_id, "conversation_id")
+        if (body.conversation_id or "").strip()
+        else uuid.uuid4().hex[:12]
+    )
     owner = str(getattr(request.state, "user", None) or "").strip() or None
     step_queue: list[dict[str, Any]] = []
 
@@ -1320,9 +1862,7 @@ async def api_chat_stream(request: Request, body: ChatBody):
 
 @app.post("/api/chat/cancel")
 def api_chat_cancel(body: ChatCancelBody) -> dict[str, Any]:
-    cid = (body.conversation_id or "").strip()
-    if not cid:
-        raise HTTPException(400, "缺少 conversation_id")
+    cid = _safe_id(body.conversation_id, "conversation_id")
     # 必须同时标 conversation 取消 + 清全局 running，否则前端会一直卡「已有流水线在运行」
     out = pipeline_lock.cancel_and_unlock(cid)
     return {"ok": True, **out}
@@ -1336,6 +1876,8 @@ def api_list_runs(
 ) -> dict[str, Any]:
     from luckycat.run_store import list_runs, retention_days
 
+    if conversation_id:
+        conversation_id = _safe_id(conversation_id, "conversation_id")
     return {
         "runs": list_runs(
             limit=min(max(limit, 1), 200),
@@ -1350,6 +1892,7 @@ def api_list_runs(
 def api_get_run(run_id: str) -> dict[str, Any]:
     from luckycat.run_store import load_run
 
+    run_id = _safe_id(run_id, "run_id")
     try:
         return load_run(run_id)
     except FileNotFoundError as e:
@@ -1360,6 +1903,7 @@ def api_get_run(run_id: str) -> dict[str, Any]:
 def api_run_files(run_id: str) -> dict[str, Any]:
     from luckycat.run_store import list_run_files
 
+    run_id = _safe_id(run_id, "run_id")
     return {"run_id": run_id, "files": list_run_files(run_id)}
 
 
@@ -1368,6 +1912,7 @@ def api_run_file(run_id: str, name: str):
     from fastapi.responses import PlainTextResponse
     from luckycat.run_store import read_run_file
 
+    run_id = _safe_id(run_id, "run_id")
     try:
         text, media = read_run_file(run_id, name)
     except FileNotFoundError as e:
@@ -1414,6 +1959,7 @@ def api_create_chat_project(body: ProjectCreateBody) -> dict[str, Any]:
 def api_rename_chat_project(project_id: str, body: ProjectRenameBody) -> dict[str, Any]:
     from luckycat.chat_projects import rename_project
 
+    project_id = _safe_id(project_id, "project_id")
     try:
         return rename_project(project_id, body.name)
     except KeyError as e:
@@ -1426,6 +1972,7 @@ def api_rename_chat_project(project_id: str, body: ProjectRenameBody) -> dict[st
 def api_delete_chat_project(project_id: str, ungroup: bool = True) -> dict[str, Any]:
     from luckycat.chat_projects import delete_project
 
+    project_id = _safe_id(project_id, "project_id")
     return delete_project(project_id, ungroup=ungroup)
 
 
@@ -1435,8 +1982,10 @@ def api_set_conversation_project(
 ) -> dict[str, Any]:
     from luckycat.chat_projects import set_conversation_project
 
+    conversation_id = _safe_id(conversation_id, "conversation_id")
+    project_id = _safe_id(body.project_id, "project_id") if body.project_id else None
     try:
-        return set_conversation_project(conversation_id, body.project_id)
+        return set_conversation_project(conversation_id, project_id)
     except KeyError as e:
         raise HTTPException(404, "项目不存在") from e
     except ValueError as e:
@@ -1447,6 +1996,7 @@ def api_set_conversation_project(
 def api_delete_conversation(conversation_id: str) -> dict[str, Any]:
     from luckycat.chat_runner import delete_conversation
 
+    conversation_id = _safe_id(conversation_id, "conversation_id")
     try:
         return delete_conversation(conversation_id)
     except ValueError as e:
@@ -1457,6 +2007,7 @@ def api_delete_conversation(conversation_id: str) -> dict[str, Any]:
 def api_conversation_messages(conversation_id: str, limit: int = 200) -> dict[str, Any]:
     from luckycat.run_store import list_messages
 
+    conversation_id = _safe_id(conversation_id, "conversation_id")
     return {
         "conversation_id": conversation_id,
         "messages": list_messages(conversation_id, limit=min(max(limit, 1), 500)),
@@ -1467,6 +2018,7 @@ def api_conversation_messages(conversation_id: str, limit: int = 200) -> dict[st
 def api_conversation_files(conversation_id: str) -> dict[str, Any]:
     from luckycat.chat_runner import list_conversation_files
 
+    conversation_id = _safe_id(conversation_id, "conversation_id")
     return {
         "conversation_id": conversation_id,
         "files": list_conversation_files(conversation_id),
@@ -1478,6 +2030,7 @@ def api_conversation_file(conversation_id: str, name: str):
     from fastapi.responses import PlainTextResponse, Response
     from luckycat.chat_runner import read_conversation_bytes
 
+    conversation_id = _safe_id(conversation_id, "conversation_id")
     try:
         data, media = read_conversation_bytes(conversation_id, name)
     except FileNotFoundError as e:
@@ -1491,11 +2044,46 @@ def api_conversation_file(conversation_id: str, name: str):
     return PlainTextResponse(text, media_type=media)
 
 
+def _ws_origin_ok(ws: WebSocket) -> bool:
+    """浏览器发起的连接必须来自本站页面，防止别的网站借用户的 Cookie 连进来。"""
+    origin = (ws.headers.get("origin") or "").strip().rstrip("/")
+    if not origin:
+        return True  # 非浏览器客户端不带 Origin，靠 Cookie 鉴权
+
+    def hostname(value: str) -> str:
+        # 只比主机名：反代转发的 Host 常常不带端口
+        return value.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0].lower()
+
+    allowed = {hostname(ws.headers.get("host") or ""), hostname(_public_base_url())}
+    return hostname(origin) in allowed or origin in _origins or _cors_all
+
+
+def _ws_tenant(ws: WebSocket) -> str | None:
+    """这条连接属于谁；未登录返回 None。"""
+    from luckycat import auth as luckycat_auth
+
+    if not luckycat_auth.auth_configured():
+        return tenant.OWNER
+    if not _ws_origin_ok(ws):
+        return None
+    session = _session_from_token(ws.cookies.get(luckycat_auth.COOKIE_NAME))
+    return session["user_id"] if session else None
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
+    tenant_id = _ws_tenant(ws)
+    if tenant_id is None:
+        await ws.close(code=4401)
+        return
     await ws.accept()
+    with tenant.use(tenant_id):
+        await _ws_session(ws, tenant_id)
+
+
+async def _ws_session(ws: WebSocket, tenant_id: str) -> None:
     async with _clients_lock:
-        _clients.add(ws)
+        _clients[ws] = tenant_id
     try:
         await ws.send_text(json.dumps({"type": "status", "data": _status()}, ensure_ascii=False))
         try:
@@ -1557,6 +2145,9 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 )
     except WebSocketDisconnect:
         pass
+    except RuntimeError:
+        # 账号被停用时连接已由服务端关闭
+        pass
     finally:
         async with _clients_lock:
-            _clients.discard(ws)
+            _clients.pop(ws, None)

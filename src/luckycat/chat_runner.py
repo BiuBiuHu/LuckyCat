@@ -27,7 +27,7 @@ def _ts() -> str:
 
 
 def _conv_dir(conversation_id: str) -> Path:
-    d = paths.INTERNAL / "conversations" / conversation_id
+    d = paths.INTERNAL / "conversations" / paths.safe_segment(conversation_id)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -68,7 +68,7 @@ _ARTIFACT_SUFFIXES = {".md", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
 
 
 def list_conversation_files(conversation_id: str) -> list[dict[str, Any]]:
-    d = paths.INTERNAL / "conversations" / conversation_id
+    d = paths.INTERNAL / "conversations" / paths.safe_segment(conversation_id)
     if not d.is_dir():
         return []
     meta_path = d / "meta.json"
@@ -98,7 +98,7 @@ def list_conversation_files(conversation_id: str) -> list[dict[str, Any]]:
 def read_conversation_file(conversation_id: str, name: str) -> tuple[str, str]:
     if "/" in name or "\\" in name or name.startswith("."):
         raise FileNotFoundError(name)
-    path = paths.INTERNAL / "conversations" / conversation_id / name
+    path = paths.INTERNAL / "conversations" / paths.safe_segment(conversation_id) / name
     if not path.is_file():
         raise FileNotFoundError(name)
     media = "text/markdown; charset=utf-8" if path.suffix == ".md" else "application/json; charset=utf-8"
@@ -110,7 +110,7 @@ def read_conversation_file(conversation_id: str, name: str) -> tuple[str, str]:
 def read_conversation_bytes(conversation_id: str, name: str) -> tuple[bytes, str]:
     if "/" in name or "\\" in name or name.startswith("."):
         raise FileNotFoundError(name)
-    path = paths.INTERNAL / "conversations" / conversation_id / name
+    path = paths.INTERNAL / "conversations" / paths.safe_segment(conversation_id) / name
     if not path.is_file():
         raise FileNotFoundError(name)
     suf = path.suffix.lower()
@@ -141,7 +141,7 @@ def _conversation_title(conversation_id: str, meta: dict[str, Any], files: list[
         t = titles.get(f.get("name") or "") or f.get("title")
         if t and t != f.get("name"):
             return str(t)[:60]
-    msgs_path = paths.INTERNAL / "conversations" / conversation_id / "messages.ndjson"
+    msgs_path = paths.INTERNAL / "conversations" / paths.safe_segment(conversation_id) / "messages.ndjson"
     if msgs_path.is_file():
         try:
             for line in msgs_path.read_text(encoding="utf-8").splitlines():
@@ -175,7 +175,7 @@ def delete_conversation(conversation_id: str) -> dict[str, Any]:
 
     db_write(_db)
 
-    cdir = paths.INTERNAL / "conversations" / cid
+    cdir = paths.INTERNAL / "conversations" / paths.safe_segment(cid)
     removed_dir = False
     if cdir.is_dir():
         shutil.rmtree(cdir, ignore_errors=True)

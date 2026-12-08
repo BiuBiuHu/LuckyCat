@@ -694,6 +694,24 @@ def run_weixin_advisor(
     image_session_id: str | None = None,
 ) -> dict[str, Any]:
     """微信顾问：稳定会话 + 近 N 轮历史 + 外层工具（识图/持仓）+ 快路径。"""
+    from . import tenant
+    from .weixin_clawbot import resolve_tenant_for_owner
+
+    tid = resolve_tenant_for_owner(owner)
+    with tenant.use(tid):
+        return _run_weixin_advisor_body(
+            owner=owner,
+            text=text,
+            image_session_id=image_session_id,
+        )
+
+
+def _run_weixin_advisor_body(
+    *,
+    owner: str,
+    text: str,
+    image_session_id: str | None = None,
+) -> dict[str, Any]:
     t0 = time.monotonic()
     timing: dict[str, Any] = {"owner": owner}
     has_images = bool(image_session_id)

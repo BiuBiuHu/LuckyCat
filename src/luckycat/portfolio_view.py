@@ -10,13 +10,45 @@ import yaml
 
 from a_share_data.quotes import refresh_portfolio_quotes
 
-from .paths import PORTFOLIO, PORTFOLIO_EXAMPLE, QUOTES_LATEST
+from . import paths, tenant
+
+
+def empty_portfolio() -> dict[str, Any]:
+    return {"as_of": None, "cash_cny": None, "positions": []}
+
+
+def portfolio_file() -> Path | None:
+    """当前用户的持仓文件。站长没填时回退示例；其他用户没填就是空仓（返回 None）。"""
+    p = paths.PORTFOLIO
+    if p.exists():
+        return p
+    return paths.PORTFOLIO_EXAMPLE if tenant.is_owner() else None
+
+
+def _seed_portfolio(p: Path) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if tenant.is_owner():
+        p.write_text(paths.PORTFOLIO_EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    else:
+        _write_portfolio(p, empty_portfolio())
+
+
+def _write_portfolio(p: Path, data: dict[str, Any]) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    tmp.replace(p)
 
 
 def load_portfolio(path: Path | None = None) -> dict[str, Any]:
-    p = path or PORTFOLIO
+    p = path or portfolio_file()
+    if p is None:
+        return empty_portfolio()
     if not p.exists():
-        p = PORTFOLIO_EXAMPLE
+        p = paths.PORTFOLIO_EXAMPLE
     data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict):
         raise ValueError("portfolio.yaml 格式错误：顶层须为映射")
@@ -142,9 +174,9 @@ def update_cash_cny(
     """写入纸面现金。clear=True 恢复 yaml null（未填写）；否则要求 cash_cny≥0。"""
     from datetime import datetime, timedelta, timezone
 
-    p = path or PORTFOLIO
+    p = path or paths.PORTFOLIO
     if not p.exists():
-        p.write_text(PORTFOLIO_EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+        _seed_portfolio(p)
     data = load_portfolio(p)
     tz = timezone(timedelta(hours=8))
     stamp = updated_at or datetime.now(tz).strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -158,29 +190,107 @@ def update_cash_cny(
             raise ValueError("cash_cny 不能为负")
         data["cash_cny"] = round(value, 2)
     data["cash_updated_at"] = stamp
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
-        encoding="utf-8",
-    )
+    _write_portfolio(p, data)
     return summarize_portfolio(data)
+
+
+_POSITION_LIMIT = 100
+
+
+def upsert_position(
+    code: str,
+    *,
+    shares: float,
+    cost: float,
+    name: str | None = None,
+    notes: str | None = None,
+    max_weight_pct: float | None = None,
+) -> dict[str, Any]:
+    """新增或修改一只持仓（按代码）。纸面台账，不是下单。"""
+    from .follow_symbols import normalize_code
+
+    norm = normalize_code(code)
+    try:
+        shares_f = float(shares)
+        cost_f = float(cost)
+    except (TypeError, ValueError) as e:
+        raise ValueError("股数和成本价须为数字") from e
+    if not (0 < shares_f <= 1e10):
+        raise ValueError("股数须大于 0")
+    if not (0 < cost_f <= 1e7):
+        raise ValueError("成本价须大于 0")
+    if max_weight_pct is not None and not (0 < float(max_weight_pct) <= 100):
+        raise ValueError("仓位上限须在 0 到 100 之间")
+
+    p = paths.PORTFOLIO
+    if not p.exists():
+        _seed_portfolio(p)
+    data = load_portfolio(p)
+    positions = [x for x in (data.get("positions") or []) if isinstance(x, dict)]
+    existing = next((x for x in positions if str(x.get("code") or "").upper() == norm), None)
+    if existing is None and len(positions) >= _POSITION_LIMIT:
+        raise ValueError(f"持仓最多 {_POSITION_LIMIT} 只")
+    row = existing if existing is not None else {"code": norm}
+    row["shares"] = int(shares_f) if shares_f == int(shares_f) else shares_f
+    row["cost"] = round(cost_f, 4)
+    label = (name or "").strip()[:40]
+    if label:
+        row["name"] = label
+    elif not row.get("name"):
+        row["name"] = _lookup_name(norm) or norm
+    if notes is not None:
+        row["notes"] = notes.strip()[:200] or None
+    if max_weight_pct is not None:
+        row["max_weight_pct"] = float(max_weight_pct)
+    # 股数或成本变了，旧的市值和盈亏不再成立，等下一次刷新行情重算
+    for stale in ("market_value", "pnl_pct_vs_cost", "day_pnl", "day_pnl_pct"):
+        row.pop(stale, None)
+    if existing is None:
+        positions.append(row)
+    data["positions"] = positions
+    _write_portfolio(p, data)
+    return summarize_portfolio(data)
+
+
+def remove_position(code: str) -> dict[str, Any]:
+    from .follow_symbols import normalize_code
+
+    norm = normalize_code(code)
+    p = paths.PORTFOLIO
+    if not p.exists():
+        raise ValueError("没有这只持仓")
+    data = load_portfolio(p)
+    positions = [x for x in (data.get("positions") or []) if isinstance(x, dict)]
+    kept = [x for x in positions if str(x.get("code") or "").upper() != norm]
+    if len(kept) == len(positions):
+        raise ValueError("没有这只持仓")
+    data["positions"] = kept
+    _write_portfolio(p, data)
+    return summarize_portfolio(data)
+
+
+def _lookup_name(code: str) -> str | None:
+    try:
+        from a_share_data.realtime import fetch_realtime_quotes
+
+        quote = (fetch_realtime_quotes([code]).get("quotes") or {}).get(code) or {}
+        name = str(quote.get("name") or "").strip()
+        return name[:40] or None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def refresh_and_persist(path: Path | None = None) -> dict[str, Any]:
     """拉行情、写回 portfolio.yaml 与 latest.json，返回最新快照。"""
-    p = path or PORTFOLIO
+    p = path or paths.PORTFOLIO
     if not p.exists():
-        # 首次：从示例复制再刷新
-        p.write_text(PORTFOLIO_EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+        _seed_portfolio(p)
     data = load_portfolio(p)
     updated, payload = refresh_portfolio_quotes(data)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        yaml.safe_dump(updated, allow_unicode=True, sort_keys=False),
-        encoding="utf-8",
-    )
-    QUOTES_LATEST.parent.mkdir(parents=True, exist_ok=True)
-    QUOTES_LATEST.write_text(
+    _write_portfolio(p, updated)
+    quotes_latest = paths.QUOTES_LATEST
+    quotes_latest.parent.mkdir(parents=True, exist_ok=True)
+    quotes_latest.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )

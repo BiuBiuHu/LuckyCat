@@ -1,4 +1,9 @@
-"""单操作员会话登录：HttpOnly Cookie + HMAC（凭据来自环境变量）。"""
+"""会话：HttpOnly Cookie + HMAC。
+
+两种登录方式共用同一种会话：
+- 邮箱验证码（见 `luckycat.accounts`）：多用户，每人一套数据；
+- 用户名密码（凭据来自环境变量）：站长的应急入口，登录后就是站长。
+"""
 
 from __future__ import annotations
 
@@ -11,6 +16,8 @@ import secrets
 import time
 from typing import Any
 
+from . import tenant
+
 COOKIE_NAME = "luckycat_session"
 SESSION_TTL_S = 60 * 60 * 24 * 14  # 14 天
 
@@ -19,7 +26,7 @@ def auth_disabled() -> bool:
     return os.environ.get("LUCKYCAT_AUTH_DISABLED", "").strip() == "1"
 
 
-def auth_configured() -> bool:
+def password_login_configured() -> bool:
     if auth_disabled():
         return False
     user = (os.environ.get("LUCKYCAT_AUTH_USER") or "").strip()
@@ -27,6 +34,35 @@ def auth_configured() -> bool:
     ph = (os.environ.get("LUCKYCAT_AUTH_PASSWORD_HASH") or "").strip()
     secret = (os.environ.get("LUCKYCAT_AUTH_SECRET") or "").strip()
     return bool(user and secret and (pwd or ph))
+
+
+def email_login_configured() -> bool:
+    if auth_disabled():
+        return False
+    from .accounts import email_login_enabled
+
+    return email_login_enabled()
+
+
+def guest_login_enabled() -> bool:
+    """游客体验：不注册先进来看看。
+
+    默认跟着邮箱登录走（开了多用户就能当游客）；`LUCKYCAT_GUEST_LOGIN=0` 关掉，
+    `=1` 在只有密码登录时也打开。
+    """
+    if auth_disabled() or not (os.environ.get("LUCKYCAT_AUTH_SECRET") or "").strip():
+        return False
+    flag = (os.environ.get("LUCKYCAT_GUEST_LOGIN") or "").strip().lower()
+    if flag in ("0", "false", "off", "no"):
+        return False
+    if flag in ("1", "true", "on", "yes"):
+        return auth_configured()
+    return email_login_configured()
+
+
+def auth_configured() -> bool:
+    """任一种登录方式可用就要求登录；都没配时不拦（本地开发）。"""
+    return password_login_configured() or email_login_configured()
 
 
 def _secret() -> bytes:
@@ -76,7 +112,7 @@ def _stored_password_ok(password: str) -> bool:
 
 
 def authenticate(username: str, password: str) -> bool:
-    if not auth_configured():
+    if not password_login_configured():
         return False
     expect_user = (os.environ.get("LUCKYCAT_AUTH_USER") or "").strip()
     if not hmac.compare_digest(username.strip(), expect_user):
@@ -86,11 +122,19 @@ def authenticate(username: str, password: str) -> bool:
     return _stored_password_ok(password)
 
 
-def issue_session(username: str) -> str:
+def issue_session(
+    username: str,
+    *,
+    user_id: str = tenant.OWNER,
+    role: str = "owner",
+    ttl_s: int | None = None,
+) -> str:
     payload = {
         "u": username,
+        "uid": user_id,
+        "r": role,
         "iat": int(time.time()),
-        "exp": int(time.time()) + SESSION_TTL_S,
+        "exp": int(time.time()) + (ttl_s or SESSION_TTL_S),
         "n": secrets.token_hex(8),
     }
     body = _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
@@ -112,12 +156,17 @@ def parse_session(token: str | None) -> dict[str, Any] | None:
         user = str(payload.get("u") or "")
         if not user:
             return None
-        return {"username": user, "exp": payload.get("exp")}
+        # 没有 uid 的是多用户之前签发的会话，那时只有站长一个人
+        uid = str(payload.get("uid") or tenant.OWNER)
+        if not tenant.valid_id(uid):
+            return None
+        role = tenant.role_of(uid)
+        return {"username": user, "user_id": uid, "role": role, "exp": payload.get("exp")}
     except Exception:  # noqa: BLE001
         return None
 
 
-def cookie_kwargs(*, clear: bool = False) -> dict[str, Any]:
+def cookie_kwargs(*, clear: bool = False, max_age: int | None = None) -> dict[str, Any]:
     secure = (os.environ.get("LUCKYCAT_AUTH_COOKIE_SECURE") or "1").strip() != "0"
     kw: dict[str, Any] = {
         "key": COOKIE_NAME,
@@ -130,5 +179,5 @@ def cookie_kwargs(*, clear: bool = False) -> dict[str, Any]:
         kw["value"] = ""
         kw["max_age"] = 0
     else:
-        kw["max_age"] = SESSION_TTL_S
+        kw["max_age"] = max_age or SESSION_TTL_S
     return kw

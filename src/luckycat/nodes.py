@@ -146,8 +146,9 @@ def _llm_json(state: PipelineState, *, system: str, user: str, step: str | None 
 
 
 def load_portfolio(state: PipelineState) -> dict[str, Any]:
-    path = paths.PORTFOLIO if paths.PORTFOLIO.exists() else paths.PORTFOLIO_EXAMPLE
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    from .portfolio_view import load_portfolio as _load_portfolio_file
+
+    data = _load_portfolio_file()
     return {
         "portfolio": data,
         "as_of": state.get("as_of") or data.get("as_of") or _today(),
@@ -715,11 +716,13 @@ def _bull_bear_judge_llm(state: PipelineState) -> dict[str, Any]:
 def bull_bear_judge(state: PipelineState) -> dict[str, Any]:
     if state.get("mode") == "llm":
         try:
-            from .llm_client import llm_ready
+            from .llm_client import llm_ready, not_ready_message
 
             if llm_ready():
                 return _bull_bear_judge_llm(state)
-            err = "llm 模式但未配置 LLM_API_KEY_DS/DEEPSEEK_API_KEY，回退 dry_run"
+            err = not_ready_message(
+                "llm 模式但未配置 LLM_API_KEY_DS/DEEPSEEK_API_KEY，回退 dry_run"
+            )
         except Exception as e:  # noqa: BLE001
             err = f"llm bull_bear_judge 失败，回退 dry_run: {e}"
         out = _bull_bear_judge_dry(state)
@@ -997,11 +1000,13 @@ def _trader_llm(state: PipelineState) -> dict[str, Any]:
 def trader(state: PipelineState) -> dict[str, Any]:
     if state.get("mode") == "llm":
         try:
-            from .llm_client import llm_ready
+            from .llm_client import llm_ready, not_ready_message
 
             if llm_ready():
                 return _trader_llm(state)
-            err = "llm 模式但未配置 LLM_API_KEY_DS/DEEPSEEK_API_KEY，回退 dry_run"
+            err = not_ready_message(
+                "llm 模式但未配置 LLM_API_KEY_DS/DEEPSEEK_API_KEY，回退 dry_run"
+            )
         except Exception as e:  # noqa: BLE001
             err = f"llm trader 失败，回退 dry_run: {e}"
         out = _trader_dry(state)
