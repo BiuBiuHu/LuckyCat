@@ -303,7 +303,8 @@ def tool_image_recognize(
 
     if not session_id:
         return {"ok": False, "error": "无图片会话"}
-    if not list_images(session_id):
+    session_images = list_images(session_id)
+    if not session_images:
         return {"ok": False, "error": "会话内没有临时图片"}
     if not llm_ready():
         return {"ok": False, "error": "未配置 LLM Key"}
@@ -316,15 +317,34 @@ def tool_image_recognize(
     if focus_s:
         prompt += f"\n本轮重点核对：{focus_s}"
 
+    # 优先引用已落盘的会话文件名（artifact），避免工具结果只暴露临时路径
+    file_refs = [
+        str(it.get("artifact") or it.get("name") or it.get("path") or "").strip()
+        for it in session_images
+        if (it.get("artifact") or it.get("name") or it.get("path"))
+    ]
     try:
         url = as_data_url(session_id, image_id)
+        vision_name = "session.png"
+        if image_id:
+            for it in session_images:
+                if it.get("id") == image_id and it.get("artifact"):
+                    vision_name = str(it["artifact"])
+                    break
+        elif session_images and session_images[-1].get("artifact"):
+            vision_name = str(session_images[-1]["artifact"])
         text = chat_vision(
             prompt=prompt,
-            images=[{"data_url": url, "name": "session.png"}],
+            images=[{"data_url": url, "name": vision_name}],
             timeout=120.0,
         )
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": str(e)[:300], "call_count": call_count + 1}
+        return {
+            "ok": False,
+            "error": str(e)[:300],
+            "call_count": call_count + 1,
+            "files": [f for f in file_refs if f],
+        }
 
     # 尝试抽 JSON 持仓
     structured = None
@@ -344,6 +364,7 @@ def tool_image_recognize(
         "focus": focus_s or None,
         "call_count": call_count + 1,
         "remaining": _IMAGE_RECOGNIZE_MAX - (call_count + 1),
+        "files": [f for f in file_refs if f],
     }
 
 

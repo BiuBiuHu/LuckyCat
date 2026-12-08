@@ -380,6 +380,36 @@
   white-space: pre-wrap;
 }
 
+.msg.user .user-text + .user-attachments {
+  margin-top: 10px;
+}
+
+.msg.user .user-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  white-space: normal;
+}
+
+.msg.user .user-att-thumb {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #f3f5f2;
+  cursor: zoom-in;
+  width: 96px;
+  height: 96px;
+}
+
+.msg.user .user-att-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .msg.assistant {
   align-self: flex-start;
   width: min(760px, 100%);
