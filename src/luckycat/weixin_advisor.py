@@ -1,8 +1,8 @@
 """微信入站 → LuckyCat 顾问短答（外层结构化路由 + 快路径，避免整图复盘）。
 
-按已绑定账号回答；落盘 conversations/wx-<user>；限频/长度/免责；不自动下单。
+按已绑定账号回答；落盘 conversations/wx-<user>；限频/长度；不自动下单。
 微信通道默认不用完整 portfolio_review 图（实测可达 ~80s+），而用持仓快照 + flash 措辞。
-正文必须直接回答用户原问题；门控只作补充；免责声明只作末尾附注。
+正文必须直接回答用户原问题；门控只作补充；微信回复不再附加免责声明（网页端信号卡/看板不变）。
 """
 
 from __future__ import annotations
@@ -223,10 +223,10 @@ def format_advisor_reply(
     gate_note: str | None = None,
     include_gate_supplement: bool = False,
 ) -> str:
-    """正文优先；门控可选补充；免责声明仅末尾附注，不可替代正文。"""
+    """正文优先；门控可选补充；微信通道不附加免责声明。"""
     body = (assistant_text or "").strip() or "（无文本回复）"
-    # 若误把免责当正文，剥掉后再判空
-    if body == DISCLAIMER or body.startswith(DISCLAIMER):
+    # 模型偶发带上免责时剥掉，避免微信里再出现
+    if DISCLAIMER in body:
         body = body.replace(DISCLAIMER, "").strip() or "（无文本回复）"
     if _is_gate_only_blurb(body) and intent != "macro_only":
         body = "暂时没能根据你的问题生成有效正文，请换个问法再试（例如「我的持仓是什么」）。"
@@ -239,13 +239,8 @@ def format_advisor_reply(
         body = f"{body}\n{extra}"
 
     cap = max_out_chars()
-    # 预留免责声明空间
-    foot = f"\n\n{DISCLAIMER}"
-    room = max(40, cap - len(foot))
-    if len(body) > room:
-        body = body[: room - 12].rstrip() + "\n…(已截断)"
-    if DISCLAIMER not in body:
-        body = f"{body}{foot}"
+    if len(body) > cap:
+        body = body[: cap - 12].rstrip() + "\n…(已截断)"
     return body
 
 
@@ -340,7 +335,7 @@ def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, di
             system=(
                 "你是招财猫微信短答助手。必须直接回答用户原问题；"
                 "只依据给定事实，不要编造价格；不要下单；"
-                "不要把流动性门控或免责声明当作答案正文；结尾不要写免责声明（系统会加）。"
+                "不要把流动性门控或免责声明当作答案正文；结尾不要写免责声明。"
             ),
             user=f"用户原问题：{query}\n相关代码：{', '.join(symbols)}\n持仓事实：\n{facts}",
             timeout=25.0,
@@ -359,7 +354,7 @@ def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, di
             "你是招财猫微信短答助手。必须先直接回答用户原问题，再用一两句补充持仓事实；"
             "不要启动冗长复盘，不要下单，不要编造持仓；"
             "禁止只回复门控颜色或「以持有/观察为主」这类空话；"
-            "结尾不要写免责声明（系统会加）。"
+            "结尾不要写免责声明。"
         ),
         user=f"用户原问题：{query}\n\n持仓事实：\n{facts}",
         timeout=20.0,

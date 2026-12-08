@@ -15,14 +15,22 @@ def test_weixin_conversation_id_stable() -> None:
     assert weixin_conversation_id("a/b") == "wx-a_b"
 
 
-def test_format_advisor_reply_appends_disclaimer() -> None:
+def test_format_advisor_reply_no_disclaimer() -> None:
     from luckycat.schema import DISCLAIMER
     from luckycat.weixin_advisor import format_advisor_reply
 
     out = format_advisor_reply("持仓看起来稳健")
-    assert out.startswith("持仓看起来稳健")
-    assert out.endswith(DISCLAIMER)
-    assert out.index("持仓看起来稳健") < out.index(DISCLAIMER)
+    assert out == "持仓看起来稳健"
+    assert DISCLAIMER not in out
+
+
+def test_format_strips_embedded_disclaimer() -> None:
+    from luckycat.schema import DISCLAIMER
+    from luckycat.weixin_advisor import format_advisor_reply
+
+    out = format_advisor_reply(f"持仓平稳\n\n{DISCLAIMER}")
+    assert "持仓平稳" in out
+    assert DISCLAIMER not in out
 
 
 def test_format_rejects_gate_only_as_body() -> None:
@@ -33,7 +41,7 @@ def test_format_rejects_gate_only_as_body() -> None:
     out = format_advisor_reply(bad, intent="portfolio_review")
     assert "门控「黄」；本轮以持有" not in out
     assert "有效正文" in out or "换个问法" in out
-    assert DISCLAIMER in out
+    assert DISCLAIMER not in out
 
 
 def test_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,7 +81,7 @@ def test_holdings_list_ask_direct(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert "测试A" in out["assistant_text"]
     assert "测试B" in out["assistant_text"]
     assert "门控「黄」；本轮以持有/观察为主" not in out["assistant_text"]
-    assert out["assistant_text"].endswith(DISCLAIMER)
+    assert DISCLAIMER not in out["assistant_text"]
     assert (tmp_path / "conversations" / "wx-alice" / "messages.ndjson").exists()
 
 
@@ -106,6 +114,7 @@ def test_holdings_list_overrides_empty_outer_reply(
 def test_run_weixin_advisor_fast_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from luckycat import paths
     from luckycat import weixin_advisor as wa
+    from luckycat.schema import DISCLAIMER
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
     monkeypatch.setenv("LUCKYCAT_WEIXIN_MAX_IN", "100")
@@ -131,6 +140,7 @@ def test_run_weixin_advisor_fast_path(tmp_path: Path, monkeypatch: pytest.Monkey
     assert out.get("path") == "holdings_flash"
     assert "测试" in out["assistant_text"] or "持有" in out["assistant_text"]
     assert "门控「黄」" in out["assistant_text"]  # 补充附注
+    assert DISCLAIMER not in out["assistant_text"]
     assert out["conversation_id"] == "wx-alice"
     assert out["timing"]["total_s"] < 5
 
