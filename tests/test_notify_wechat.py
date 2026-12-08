@@ -174,6 +174,7 @@ class TestWeChatProviders(unittest.TestCase):
                         "bot_id": "b",
                         "user_id": "u",
                         "base_url": "https://ilinkai.weixin.qq.com",
+                        "context_token": "ctx",
                     }
                 )
                 with patch.object(
@@ -186,6 +187,7 @@ class TestWeChatProviders(unittest.TestCase):
         self.assertEqual(out.get("provider"), "openclaw-weixin")
         kwargs = m.call_args.kwargs
         self.assertEqual(kwargs["to_user_id"], "u")
+        self.assertEqual(kwargs.get("context_token"), "ctx")
         self.assertIn("卖出提醒", kwargs["text"])
         self.assertIn("alert body", kwargs["text"])
 

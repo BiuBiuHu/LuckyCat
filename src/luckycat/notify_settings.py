@@ -140,7 +140,8 @@ def wechat_settings_public() -> dict[str, Any]:
         "env_token_set": bool(env_t),
         "hint": (
             "选择通道并填入 Token/SendKey/Webhook；保存后立即对 API 生效。"
-            "个人微信（ClawBot）：在下方扫码登录，凭据存本机/租户目录，勿提交仓库。"
+            "个人微信（ClawBot）：扫码连接后，请先在微信里给招财猫发一条消息，"
+            "才能推送提醒（用于获取会话 context）。凭据存本机/租户目录，勿提交仓库。"
             "盯盘常驻进程会读同一配置文件。密钥不会在接口中回显。"
         ),
         "disclaimer": "研究信号提醒，非投资建议。Token 仅存本机 internal/notify/，勿提交 git。",

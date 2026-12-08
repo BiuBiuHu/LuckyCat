@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -128,6 +129,27 @@ def test_send_alert_text_posts_sendmessage(tmp_path: Path, monkeypatch: pytest.M
     assert "减仓提醒正文" in msg["item_list"][0]["text_item"]["text"]
 
 
+def test_send_alert_requires_context_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from luckycat import paths
+    from luckycat import weixin_clawbot as wc
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    wc.save_credentials(
+        {
+            "bot_token": "tok_abc",
+            "bot_id": "b1",
+            "user_id": "u1",
+            "base_url": "https://ilinkai.weixin.qq.com",
+            "context_token": None,
+        }
+    )
+    out = wc.send_alert_text("x")
+    assert out.get("ok") is False
+    assert out.get("skipped") is True
+    assert out.get("need_user_message") is True
+    assert "需先给 bot 发一条消息" in out.get("reason", "")
+
+
 def test_send_alert_skips_without_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from luckycat import paths
     from luckycat import weixin_clawbot as wc
@@ -154,6 +176,7 @@ def test_notify_channel_uses_clawbot(tmp_path: Path, monkeypatch: pytest.MonkeyP
             "bot_id": "b",
             "user_id": "u",
             "base_url": "https://ilinkai.weixin.qq.com",
+            "context_token": "ctx",
         }
     )
     assert notify.wechat_configured() is True
@@ -161,6 +184,142 @@ def test_notify_channel_uses_clawbot(tmp_path: Path, monkeypatch: pytest.MonkeyP
         out = notify.WeChatChannel().send_text("hello", title="t")
     assert out["ok"] is True
     assert out["provider"] == "openclaw-weixin"
+
+
+def test_handle_inbound_remembers_context_and_acks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from luckycat import paths
+    from luckycat import weixin_clawbot as wc
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    wc.save_credentials(
+        {
+            "bot_token": "tok",
+            "bot_id": "b",
+            "user_id": "u1",
+            "base_url": "https://ilinkai.weixin.qq.com",
+            "context_token": None,
+            "get_updates_buf": "",
+        }
+    )
+    sent: dict = {}
+
+    def fake_send(**kwargs):  # noqa: ANN003
+        sent.update(kwargs)
+        return {"ret": 0, "message_id": "ack1", "client_id": "c"}
+
+    with patch.object(wc, "send_text_message", side_effect=fake_send):
+        out = wc.handle_inbound_message(
+            {
+                "from_user_id": "u1",
+                "context_token": "CTX_FROM_USER",
+                "item_list": [{"type": 1, "text_item": {"text": "你好"}}],
+            }
+        )
+    assert out["remembered"] is True
+    assert out["replied"] is True
+    assert wc.load_credentials().get("context_token") == "CTX_FROM_USER"
+    assert wc.credentials_public()["has_context_token"] is True
+    assert wc.credentials_public()["ready_to_push"] is True
+    assert sent["context_token"] == "CTX_FROM_USER"
+    assert sent["text"] == wc.ACK_TEXT
+
+
+def test_persist_updates_buf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from luckycat import paths
+    from luckycat import weixin_clawbot as wc
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    wc.save_credentials(
+        {
+            "bot_token": "tok",
+            "bot_id": "b",
+            "user_id": "u",
+            "base_url": "https://ilinkai.weixin.qq.com",
+            "get_updates_buf": "old",
+        }
+    )
+    wc.persist_updates_buf("new-cursor")
+    assert wc.load_credentials().get("get_updates_buf") == "new-cursor"
+
+
+def test_mark_session_expired_sets_needs_relogin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from luckycat import paths
+    from luckycat import weixin_clawbot as wc
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    wc.save_credentials(
+        {
+            "bot_token": "tok",
+            "bot_id": "b",
+            "user_id": "u",
+            "base_url": "https://ilinkai.weixin.qq.com",
+            "context_token": "ctx",
+        }
+    )
+    wc.mark_session_expired()
+    pub = wc.credentials_public()
+    assert pub["connected"] is False
+    assert pub["needs_relogin"] is True
+    assert pub["has_context_token"] is False
+    assert not wc.load_credentials().get("bot_token")
+
+
+def test_inbound_loop_processes_msgs_and_buf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from luckycat import paths
+    from luckycat import weixin_clawbot as wc
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    monkeypatch.setenv("LUCKYCAT_WEIXIN_INBOUND", "1")
+    wc.stop_inbound_supervisor(join_timeout=1.0)
+    wc.save_credentials(
+        {
+            "bot_token": "tok",
+            "bot_id": "b",
+            "user_id": "u1",
+            "base_url": "https://ilinkai.weixin.qq.com",
+            "get_updates_buf": "",
+        }
+    )
+    calls = {"n": 0}
+
+    def fake_get_updates(**kwargs):  # noqa: ANN003
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {
+                "ret": 0,
+                "get_updates_buf": "cursor-1",
+                "msgs": [
+                    {
+                        "from_user_id": "u1",
+                        "context_token": "CTX_LOOP",
+                        "item_list": [{"type": 1, "text_item": {"text": "ping"}}],
+                    }
+                ],
+            }
+        # second iteration: stop supervisor
+        wc.stop_inbound_supervisor(join_timeout=0.1)
+        return {"ret": 0, "msgs": [], "get_updates_buf": "cursor-1"}
+
+    with patch.object(wc, "get_updates", side_effect=fake_get_updates), patch.object(
+        wc, "send_text_message", return_value={"ret": 0, "message_id": "1", "client_id": "c"}
+    ):
+        wc.start_inbound_supervisor()
+        # wait until context saved or timeout
+        for _ in range(50):
+            if wc.load_credentials().get("context_token") == "CTX_LOOP":
+                break
+            time.sleep(0.05)
+        wc.stop_inbound_supervisor(join_timeout=2.0)
+
+    assert wc.load_credentials().get("context_token") == "CTX_LOOP"
+    assert wc.load_credentials().get("get_updates_buf") == "cursor-1"
+    assert calls["n"] >= 1
 
 
 def test_poll_refreshes_expired_qr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -98,6 +98,11 @@ type ClawbotPublic = {
   token_hint?: string | null;
   updated_at?: string | null;
   has_context_token?: boolean;
+  needs_relogin?: boolean;
+  need_user_message?: boolean;
+  ready_to_push?: boolean;
+  inbound_running?: boolean;
+  session_expired_reason?: string | null;
 };
 
 type WechatSettingsPayload = {
@@ -498,6 +503,9 @@ export function SettingsView() {
   const wxLocked = !!wechat?.env_locked;
   const isClawbot = wxProvider === "openclaw-weixin";
   const clawConnected = !!wechat?.clawbot?.connected;
+  const clawNeedsRelogin = !!wechat?.clawbot?.needs_relogin;
+  const clawNeedUserMsg = !!wechat?.clawbot?.need_user_message;
+  const clawReady = !!wechat?.clawbot?.ready_to_push;
   const busyHead = loading || saving || savingWx || testingWx || qrBusy || !!qrSession;
 
   return (
@@ -531,8 +539,19 @@ export function SettingsView() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={testingWx || !wechat?.configured}
+                  disabled={
+                    testingWx ||
+                    !wechat?.configured ||
+                    (isClawbot && (clawNeedsRelogin || clawNeedUserMsg))
+                  }
                   onClick={() => void testWechat()}
+                  title={
+                    isClawbot && clawNeedUserMsg
+                      ? "请先在微信里给招财猫发一条消息"
+                      : isClawbot && clawNeedsRelogin
+                        ? "会话已过期，请重新扫码"
+                        : undefined
+                  }
                 >
                   发送测试
                 </Button>
@@ -553,16 +572,36 @@ export function SettingsView() {
                 <div className="code">
                   来源 {wechat?.source || "—"}
                   {isClawbot
-                    ? clawConnected
-                      ? ` · 已连接 ${wechat?.clawbot?.user_id_hint || ""}`
-                      : " · 未扫码"
+                    ? clawNeedsRelogin
+                      ? " · 需重新扫码"
+                      : clawConnected
+                        ? ` · 已连接 ${wechat?.clawbot?.user_id_hint || ""}${
+                            clawReady ? " · 可推送" : " · 待发首条消息"
+                          }`
+                        : " · 未扫码"
                     : wechat?.token_hint
                       ? ` · Token ${wechat.token_hint}`
                       : ""}
                   {wechat?.provider_label ? ` · ${wechat.provider_label}` : ""}
                 </div>
               </div>
-              <Badge ok={!!(wechat?.configured ?? data?.wechat_configured)} />
+              <Badge
+                ok={
+                  isClawbot
+                    ? clawReady
+                    : !!(wechat?.configured ?? data?.wechat_configured)
+                }
+                okText={isClawbot ? "可推送" : "已配置"}
+                badText={
+                  isClawbot
+                    ? clawNeedsRelogin
+                      ? "需重新扫码"
+                      : clawConnected
+                        ? "待发消息"
+                        : "未配置"
+                    : "未配置"
+                }
+              />
             </div>
 
             <div
@@ -651,7 +690,18 @@ export function SettingsView() {
                 </div>
                 <p className="hint" style={{ marginTop: 0 }}>
                   二维码在本页实时刷新；用手机微信扫码即可绑定。凭据仅存服务器租户目录，不会出现在聊天或仓库。
+                  扫码成功后，请在微信里给招财猫发任意一条消息，收到确认后再点「发送测试」。
                 </p>
+                {clawNeedsRelogin ? (
+                  <p className="hint" style={{ color: "var(--destructive, #b91c1c)" }}>
+                    {wechat?.clawbot?.session_expired_reason || "微信会话已过期，请重新扫码登录。"}
+                  </p>
+                ) : null}
+                {clawConnected && clawNeedUserMsg ? (
+                  <p className="hint" style={{ color: "var(--warning, #a16207)" }}>
+                    已扫码，但尚未取得会话。请先在微信给 bot 发一条消息（需先给 bot 发一条消息）。
+                  </p>
+                ) : null}
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
                   <Button
                     type="button"
@@ -707,11 +757,13 @@ export function SettingsView() {
                       ) : null}
                     </div>
                   </div>
-                ) : clawConnected ? (
+                ) : clawConnected || clawNeedsRelogin ? (
                   <div className="code">
-                    已连接
+                    {clawNeedsRelogin ? "需重新扫码" : "已连接"}
                     {wechat?.clawbot?.bot_id ? ` · bot ${wechat.clawbot.bot_id}` : ""}
                     {wechat?.clawbot?.user_id_hint ? ` · ${wechat.clawbot.user_id_hint}` : ""}
+                    {clawReady ? " · 可推送" : clawConnected ? " · 待微信发首条消息" : ""}
+                    {wechat?.clawbot?.inbound_running ? " · 入站监听中" : ""}
                     {wechat?.clawbot?.updated_at ? ` · ${wechat.clawbot.updated_at}` : ""}
                   </div>
                 ) : null}

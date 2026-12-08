@@ -145,7 +145,21 @@ async def lifespan(app: FastAPI):
         sync_follow_from_portfolio()
     except Exception:  # noqa: BLE001
         pass
-    yield
+    try:
+        from luckycat.weixin_clawbot import start_inbound_supervisor
+
+        start_inbound_supervisor()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        yield
+    finally:
+        try:
+            from luckycat.weixin_clawbot import stop_inbound_supervisor
+
+            stop_inbound_supervisor()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 app = FastAPI(

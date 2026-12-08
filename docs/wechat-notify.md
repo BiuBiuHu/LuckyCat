@@ -10,7 +10,9 @@
 
 - 凭据：`internal/notify/weixin_clawbot.json`（已 gitignore）
 - 登录 API：`POST /api/notify/weixin/login/start` · `…/poll` · `…/logout`
-- 入站对话（长轮询 getupdates）为后续步骤；当前先做提醒推送
+- 入站：`luckycat-api` 启动后常驻 `getupdates` 长轮询，保存 `get_updates_buf` 游标；
+  收到用户消息会写入 `context_token` 并回复确认。**推送前须先在微信给 bot 发一条消息**，
+  否则接口返回「需先给 bot 发一条消息」（不假装成功）。会话过期时设置页提示重新扫码。
 
 ### 其它通道
 
