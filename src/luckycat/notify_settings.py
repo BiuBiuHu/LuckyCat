@@ -23,6 +23,7 @@ PROVIDERS = (
     "pushplus",
     "wxpusher",
     "wecom_bot",
+    "openclaw-weixin",
 )
 
 PROVIDER_LABELS = {
@@ -30,6 +31,7 @@ PROVIDER_LABELS = {
     "pushplus": "PushPlus",
     "wxpusher": "WxPusher",
     "wecom_bot": "企业微信群机器人",
+    "openclaw-weixin": "OpenClaw 个人微信",
 }
 
 
@@ -125,9 +127,21 @@ def wechat_settings_public() -> dict[str, Any]:
         "env_token_set": bool(env_t),
         "hint": (
             "选择通道并填入 Token/SendKey/Webhook；保存后立即对 API 生效。"
+            "OpenClaw 个人微信：Token 填 Gateway hooks token，"
+            "「收件人 to」填扫码登录后的微信用户 id（勿提交仓库）。"
             "盯盘常驻进程会读同一配置文件。密钥不会在接口中回显。"
         ),
         "disclaimer": "研究信号提醒，非投资建议。Token 仅存本机 internal/notify/，勿提交 git。",
+        "uids_label": (
+            "收件人 to（OpenClaw 微信用户 id）"
+            if eff["provider"] == "openclaw-weixin"
+            else "WxPusher UIDs（可选）"
+        ),
+        "uids_placeholder": (
+            "扫码登录后的微信用户 id"
+            if eff["provider"] == "openclaw-weixin"
+            else "UID_xxx,UID_yyy"
+        ),
     }
 
 
@@ -149,6 +163,9 @@ def save_wechat_settings(
             "push_plus": "pushplus",
             "wecom": "wecom_bot",
             "qywx": "wecom_bot",
+            "openclaw_weixin": "openclaw-weixin",
+            "openclaw": "openclaw-weixin",
+            "weixin": "openclaw-weixin",
         }
         prov = aliases.get(prov, prov)
     if prov and prov not in PROVIDERS:

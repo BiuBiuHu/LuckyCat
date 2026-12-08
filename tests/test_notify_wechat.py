@@ -140,6 +140,36 @@ class TestWeChatProviders(unittest.TestCase):
         self.assertTrue(out.get("ok"))
         self.assertIn("qyapi.weixin.qq.com", m.call_args[0][0].full_url)
 
+    def test_openclaw_weixin_requires_to(self):
+        os.environ["WECHAT_PUSH_PROVIDER"] = "openclaw-weixin"
+        os.environ["WECHAT_PUSH_TOKEN"] = "hook-secret"
+        os.environ.pop("WECHAT_PUSH_UIDS", None)
+        out = notify.WeChatChannel().send_text("body", title="t")
+        self.assertTrue(out.get("skipped"))
+        self.assertIn("to", out.get("reason", ""))
+
+    def test_openclaw_weixin_posts_hook(self):
+        os.environ["WECHAT_PUSH_PROVIDER"] = "openclaw-weixin"
+        os.environ["WECHAT_PUSH_TOKEN"] = "hook-secret"
+        os.environ["WECHAT_PUSH_UIDS"] = "wxid_test_user"
+        os.environ["OPENCLAW_HOOK_URL"] = "http://127.0.0.1:18789/hooks/luckycat-alert"
+        with patch(
+            "urllib.request.urlopen",
+            self._mock_urlopen({"ok": True, "runId": "r1"}),
+        ) as m:
+            out = notify.WeChatChannel().send_text("alert body", title="卖出提醒")
+        self.assertTrue(out.get("ok"))
+        self.assertEqual(out.get("provider"), "openclaw-weixin")
+        req = m.call_args[0][0]
+        self.assertIn("/hooks/luckycat-alert", req.full_url)
+        self.assertEqual(req.get_header("Authorization"), "Bearer hook-secret")
+        body = json.loads(req.data.decode("utf-8"))
+        self.assertEqual(body["channel"], "openclaw-weixin")
+        self.assertEqual(body["to"], "wxid_test_user")
+        self.assertTrue(body["deliver"])
+        self.assertIn("卖出提醒", body["message"])
+        self.assertIn("alert body", body["message"])
+
 
 class TestDedupeAndPush(unittest.TestCase):
     def setUp(self):

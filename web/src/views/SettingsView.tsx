@@ -52,6 +52,8 @@ type WechatSettingsPayload = {
   token_set?: boolean;
   token_hint?: string | null;
   uids?: string;
+  uids_label?: string;
+  uids_placeholder?: string;
   source?: string;
   env_locked?: boolean;
   env_provider_set?: boolean;
@@ -378,10 +380,20 @@ export function SettingsView() {
               </label>
 
               <label className="watch-setting-field">
-                <div className="settings-label">WxPusher UIDs（可选）</div>
+                <div className="settings-label">
+                  {wechat?.uids_label ||
+                    (wxProvider === "openclaw-weixin"
+                      ? "收件人 to（OpenClaw 微信用户 id）"
+                      : "WxPusher UIDs（可选）")}
+                </div>
                 <input
                   className="watch-setting-input"
-                  placeholder="UID_xxx,UID_yyy"
+                  placeholder={
+                    wechat?.uids_placeholder ||
+                    (wxProvider === "openclaw-weixin"
+                      ? "扫码登录后的微信用户 id"
+                      : "UID_xxx,UID_yyy")
+                  }
                   disabled={savingWx || wxLocked}
                   value={wxUids}
                   onChange={(e) => setWxUids(e.target.value)}
