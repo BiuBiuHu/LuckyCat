@@ -301,6 +301,13 @@ def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, di
     intent = str(outer.get("intent") or "chat")
     meta: dict[str, Any] = {"intent": intent, "include_gate_supplement": False}
 
+    # 「持仓是什么」优先本地持仓快照：外层 lookup 可能空转，不能盖过真实 portfolio
+    if _looks_like_holdings_list_ask(query) or (
+        intent == "portfolio_review" and re.search(r"是什么|有哪些|列表|明细", query or "")
+    ):
+        facts = _holdings_snapshot_text()
+        return f"你当前持仓如下：\n{facts}", "holdings_list", meta
+
     if outer.get("action") == "reply" and str(outer.get("reply") or "").strip():
         reply = str(outer["reply"]).strip()
         if not _is_gate_only_blurb(reply):
@@ -324,13 +331,6 @@ def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, di
             body += " 这是宏观流动性观察，不是个股买卖指令。"
             return body, "macro_fast", meta
         return "流动性门控暂不可用，请稍后再问。", "macro_error", meta
-
-    # 「持仓是什么」：直接列事实，不调用 flash，也不掺门控
-    if _looks_like_holdings_list_ask(query) or (
-        intent == "portfolio_review" and re.search(r"是什么|有哪些|列表|明细", query or "")
-    ):
-        facts = _holdings_snapshot_text()
-        return f"你当前持仓如下：\n{facts}", "holdings_list", meta
 
     symbols = [str(c) for c in (outer.get("symbols") or []) if str(c).strip()]
     facts = _holdings_snapshot_text()

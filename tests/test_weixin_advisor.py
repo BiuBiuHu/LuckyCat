@@ -77,6 +77,32 @@ def test_holdings_list_ask_direct(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert (tmp_path / "conversations" / "wx-alice" / "messages.ndjson").exists()
 
 
+def test_holdings_list_overrides_empty_outer_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """外层误称无持仓时，仍以本地 portfolio 快照为准。"""
+    from luckycat import paths
+    from luckycat import weixin_advisor as wa
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    with patch(
+        "luckycat.outer_agent.run_outer_agent",
+        return_value={
+            "action": "reply",
+            "reply": "我这边没有查到你的持仓记录。",
+            "intent": "chat",
+        },
+    ), patch.object(
+        wa,
+        "_holdings_snapshot_text",
+        return_value="持仓共 1 只\n明细：\n- 光启技术 002625.SZ",
+    ):
+        out = wa.run_weixin_advisor(owner="admin", text="我的持仓是什么？")
+    assert out["path"] == "holdings_list"
+    assert "光启技术" in out["assistant_text"]
+    assert "没有查到" not in out["assistant_text"]
+
+
 def test_run_weixin_advisor_fast_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from luckycat import paths
     from luckycat import weixin_advisor as wa
