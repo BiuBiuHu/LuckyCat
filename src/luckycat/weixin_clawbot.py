@@ -169,6 +169,10 @@ def _base_info() -> dict[str, str]:
     return {"channel_version": CHANNEL_VERSION, "bot_agent": "LuckyCat/1.0"}
 
 
+# iLink 直连：忽略进程环境里的死代理（如 ECS .env 指向 127.0.0.1:7890）
+_ILINK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _http(
     method: str,
     url: str,
@@ -179,7 +183,7 @@ def _http(
 ) -> str:
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _ILINK_OPENER.open(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         raw = e.read()[:500].decode("utf-8", errors="replace")
@@ -692,7 +696,8 @@ _INBOUND_RUNNING = False
 
 
 def inbound_supervisor_running() -> bool:
-    return bool(_INBOUND_RUNNING) and bool(_INBOUND_THREAD and _INBOUND_THREAD.is_alive())
+    """监督线程是否存活（含长轮询等待 / 退避中）。"""
+    return bool(_INBOUND_THREAD is not None and _INBOUND_THREAD.is_alive())
 
 
 def wake_inbound_supervisor() -> None:
