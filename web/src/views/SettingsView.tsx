@@ -689,8 +689,8 @@ export function SettingsView() {
                   个人微信扫码登录
                 </div>
                 <p className="hint" style={{ marginTop: 0 }}>
-                  二维码在本页实时刷新；用手机微信扫码即可绑定。凭据仅存服务器租户目录，不会出现在聊天或仓库。
-                  扫码成功后，请在微信里给招财猫发任意一条消息，收到确认后再点「发送测试」。
+                  二维码绑定到当前登录的招财猫账号；游客不可绑定。凭据按账号隔离存放。
+                  扫码后请先在微信发一条消息以启用推送；之后微信提问会进入网页「微信顾问」对话。
                 </p>
                 {clawNeedsRelogin ? (
                   <p className="hint" style={{ color: "var(--destructive, #b91c1c)" }}>

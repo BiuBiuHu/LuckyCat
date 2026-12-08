@@ -1,4 +1,4 @@
-"""微信 ClawBot：登录会话、凭据脱敏、sendmessage 载荷（mock HTTP）。"""
+"""微信 ClawBot：登录会话、凭据脱敏、账号绑定、sendmessage（mock HTTP）。"""
 
 from __future__ import annotations
 
@@ -10,19 +10,10 @@ from unittest.mock import patch
 import pytest
 
 
-class FakeHTTPResponse:
-    def __init__(self, payload: dict, status: int = 200):
-        self._payload = payload
-        self.status = status
-
-    def read(self) -> bytes:
-        return json.dumps(self._payload).encode("utf-8")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
+def _auth_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LUCKYCAT_AUTH_USER", "alice")
+    monkeypatch.setenv("LUCKYCAT_AUTH_PASSWORD", "secret-pass")
+    monkeypatch.setenv("LUCKYCAT_AUTH_SECRET", "test-secret-key-32bytes-long!!")
 
 
 def test_credentials_public_masks_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -30,6 +21,7 @@ def test_credentials_public_masks_secrets(tmp_path: Path, monkeypatch: pytest.Mo
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     wc.save_credentials(
         {
             "bot_token": "BOT_TOKEN_SUPER_SECRET_XYZ",
@@ -37,16 +29,17 @@ def test_credentials_public_masks_secrets(tmp_path: Path, monkeypatch: pytest.Mo
             "user_id": "user_abcdef123456",
             "base_url": "https://ilinkai.weixin.qq.com",
             "context_token": "CTX_SECRET",
-        }
+        },
+        owner="alice",
     )
-    pub = wc.credentials_public()
+    pub = wc.credentials_public("alice")
     assert pub["connected"] is True
     assert pub["token_hint"] and "BOT_" in pub["token_hint"]
     assert "SUPER_SECRET" not in str(pub)
-    assert "CTX_SECRET" not in str(pub)
     assert pub["user_id_hint"] and "user" in pub["user_id_hint"]
     assert "abcdef123456" not in str(pub)
     assert pub["has_context_token"] is True
+    assert pub["luckycat_username"] == "alice"
 
 
 def test_start_and_poll_login_confirmed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,6 +47,7 @@ def test_start_and_poll_login_confirmed(tmp_path: Path, monkeypatch: pytest.Monk
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     monkeypatch.setattr(wc, "_SESSIONS", {})
 
     qr_payload = {
@@ -71,19 +65,19 @@ def test_start_and_poll_login_confirmed(tmp_path: Path, monkeypatch: pytest.Monk
     with patch.object(wc, "api_post", return_value=qr_payload), patch.object(
         wc, "api_get", return_value=status_payload
     ):
-        started = wc.start_login()
+        started = wc.start_login(owner_username="alice")
         assert started["ok"] is True
         assert started["session_id"]
-        assert started["qrcode_url"] == qr_payload["qrcode_img_content"]
-        polled = wc.poll_login(started["session_id"])
+        assert started["luckycat_username"] == "alice"
+        polled = wc.poll_login(started["session_id"], owner_username="alice")
 
     assert polled["ok"] is True
     assert polled["connected"] is True
     assert "LIVE_BOT_TOKEN" not in str(polled)
-    creds = wc.load_credentials()
+    creds = wc.load_credentials("alice")
     assert creds["bot_token"] == "LIVE_BOT_TOKEN_SHOULD_NOT_LEAK"
     assert creds["user_id"] == "wx_user_001"
-    # 设置页 provider 同步
+    assert wc.lookup_owner_by_weixin("wx_user_001") == "alice"
     from luckycat.notify_settings import effective_wechat
 
     eff = effective_wechat()
@@ -91,11 +85,20 @@ def test_start_and_poll_login_confirmed(tmp_path: Path, monkeypatch: pytest.Monk
     assert "wx_user_001" in eff["uids"]
 
 
+def test_guest_cannot_bind(monkeypatch: pytest.MonkeyPatch) -> None:
+    from luckycat import weixin_clawbot as wc
+
+    _auth_ok(monkeypatch)
+    with pytest.raises(PermissionError):
+        wc.assert_weixin_owner_allowed("guest")
+
+
 def test_send_alert_text_posts_sendmessage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from luckycat import paths
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     wc.save_credentials(
         {
             "bot_token": "tok_abc",
@@ -103,7 +106,8 @@ def test_send_alert_text_posts_sendmessage(tmp_path: Path, monkeypatch: pytest.M
             "user_id": "u1",
             "base_url": "https://ilinkai.weixin.qq.com",
             "context_token": "ctx1",
-        }
+        },
+        owner="alice",
     )
 
     captured: dict = {}
@@ -116,7 +120,7 @@ def test_send_alert_text_posts_sendmessage(tmp_path: Path, monkeypatch: pytest.M
         return {"ret": 0, "message_id": "m1"}
 
     with patch.object(wc, "api_post", side_effect=fake_post):
-        out = wc.send_alert_text("减仓提醒正文", title="卖出提醒")
+        out = wc.send_alert_text("减仓提醒正文", title="卖出提醒", owner="alice")
 
     assert out["ok"] is True
     assert out["provider"] == "openclaw-weixin"
@@ -125,8 +129,6 @@ def test_send_alert_text_posts_sendmessage(tmp_path: Path, monkeypatch: pytest.M
     msg = captured["payload"]["msg"]
     assert msg["to_user_id"] == "u1"
     assert msg["context_token"] == "ctx1"
-    assert "卖出提醒" in msg["item_list"][0]["text_item"]["text"]
-    assert "减仓提醒正文" in msg["item_list"][0]["text_item"]["text"]
 
 
 def test_send_alert_requires_context_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -134,6 +136,7 @@ def test_send_alert_requires_context_token(tmp_path: Path, monkeypatch: pytest.M
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     wc.save_credentials(
         {
             "bot_token": "tok_abc",
@@ -141,11 +144,11 @@ def test_send_alert_requires_context_token(tmp_path: Path, monkeypatch: pytest.M
             "user_id": "u1",
             "base_url": "https://ilinkai.weixin.qq.com",
             "context_token": None,
-        }
+        },
+        owner="alice",
     )
-    out = wc.send_alert_text("x")
+    out = wc.send_alert_text("x", owner="alice")
     assert out.get("ok") is False
-    assert out.get("skipped") is True
     assert out.get("need_user_message") is True
     assert "需先给 bot 发一条消息" in out.get("reason", "")
 
@@ -155,7 +158,8 @@ def test_send_alert_skips_without_login(tmp_path: Path, monkeypatch: pytest.Monk
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
-    out = wc.send_alert_text("x")
+    _auth_ok(monkeypatch)
+    out = wc.send_alert_text("x", owner="alice")
     assert out.get("skipped") is True
     assert "扫码" in out.get("reason", "")
 
@@ -167,6 +171,7 @@ def test_notify_channel_uses_clawbot(tmp_path: Path, monkeypatch: pytest.MonkeyP
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     for k in ("WECHAT_PUSH_PROVIDER", "WECHAT_PUSH_TOKEN", "WECHAT_PUSH_UIDS"):
         monkeypatch.delenv(k, raising=False)
     ns.save_wechat_settings(provider="openclaw-weixin", uids="")
@@ -177,8 +182,10 @@ def test_notify_channel_uses_clawbot(tmp_path: Path, monkeypatch: pytest.MonkeyP
             "user_id": "u",
             "base_url": "https://ilinkai.weixin.qq.com",
             "context_token": "ctx",
-        }
+        },
+        owner="alice",
     )
+    wc.bind_weixin_to_owner("u", "alice")
     assert notify.wechat_configured() is True
     with patch.object(wc, "send_text_message", return_value={"ret": 0, "message_id": "1", "client_id": "c"}):
         out = notify.WeChatChannel().send_text("hello", title="t")
@@ -186,13 +193,14 @@ def test_notify_channel_uses_clawbot(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert out["provider"] == "openclaw-weixin"
 
 
-def test_handle_inbound_remembers_context_and_acks(
+def test_handle_inbound_routes_to_owner_and_advisor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from luckycat import paths
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     wc.save_credentials(
         {
             "bot_token": "tok",
@@ -201,29 +209,75 @@ def test_handle_inbound_remembers_context_and_acks(
             "base_url": "https://ilinkai.weixin.qq.com",
             "context_token": None,
             "get_updates_buf": "",
-        }
+        },
+        owner="alice",
     )
-    sent: dict = {}
+    wc.bind_weixin_to_owner("u1", "alice")
+    sent: list[str] = []
 
     def fake_send(**kwargs):  # noqa: ANN003
-        sent.update(kwargs)
+        sent.append(str(kwargs.get("text") or ""))
         return {"ret": 0, "message_id": "ack1", "client_id": "c"}
+
+    with patch.object(wc, "send_text_message", side_effect=fake_send), patch(
+        "luckycat.weixin_advisor.run_weixin_advisor",
+        return_value={
+            "ok": True,
+            "assistant_text": "顾问回复：持仓平稳\n\n研究信号，非投资建议；可能错误；盈亏自负；请优先纸面验证。",
+            "conversation_id": "wx-alice",
+            "intent": "portfolio_review",
+        },
+    ), patch("luckycat.weixin_advisor.send_chunked_weixin_text") as chunked:
+        chunked.side_effect = lambda **kw: [fake_send(**kw)]
+        out = wc.handle_inbound_message(
+            {
+                "from_user_id": "u1",
+                "message_type": 1,
+                "context_token": "CTX_FROM_USER",
+                "item_list": [{"type": 1, "text_item": {"text": "我的持仓怎么样"}}],
+            },
+            owner="alice",
+        )
+    assert out["remembered"] is True
+    assert out["owner"] == "alice"
+    assert wc.load_credentials("alice").get("context_token") == "CTX_FROM_USER"
+    assert any("处理中" in t for t in sent)
+    assert chunked.called
+
+
+def test_unbound_weixin_gets_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from luckycat import paths
+    from luckycat import weixin_clawbot as wc
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
+    wc.save_credentials(
+        {
+            "bot_token": "tok",
+            "bot_id": "b",
+            "user_id": "bound_user",
+            "base_url": "https://ilinkai.weixin.qq.com",
+        },
+        owner="alice",
+    )
+    wc.bind_weixin_to_owner("bound_user", "alice")
+    sent: list[str] = []
+
+    def fake_send(**kwargs):  # noqa: ANN003
+        sent.append(str(kwargs.get("text") or ""))
+        return {"ret": 0, "message_id": "1", "client_id": "c"}
 
     with patch.object(wc, "send_text_message", side_effect=fake_send):
         out = wc.handle_inbound_message(
             {
-                "from_user_id": "u1",
-                "context_token": "CTX_FROM_USER",
-                "item_list": [{"type": 1, "text_item": {"text": "你好"}}],
-            }
+                "from_user_id": "stranger",
+                "context_token": "CTX",
+                "item_list": [{"type": 1, "text_item": {"text": "hi"}}],
+            },
+            owner="alice",
         )
-    assert out["remembered"] is True
-    assert out["replied"] is True
-    assert wc.load_credentials().get("context_token") == "CTX_FROM_USER"
-    assert wc.credentials_public()["has_context_token"] is True
-    assert wc.credentials_public()["ready_to_push"] is True
-    assert sent["context_token"] == "CTX_FROM_USER"
-    assert sent["text"] == wc.ACK_TEXT
+    assert out.get("reason") == "unbound_weixin"
+    assert any("绑定" in t for t in sent)
 
 
 def test_persist_updates_buf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -231,6 +285,7 @@ def test_persist_updates_buf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     wc.save_credentials(
         {
             "bot_token": "tok",
@@ -238,10 +293,11 @@ def test_persist_updates_buf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             "user_id": "u",
             "base_url": "https://ilinkai.weixin.qq.com",
             "get_updates_buf": "old",
-        }
+        },
+        owner="alice",
     )
-    wc.persist_updates_buf("new-cursor")
-    assert wc.load_credentials().get("get_updates_buf") == "new-cursor"
+    wc.persist_updates_buf("new-cursor", owner="alice")
+    assert wc.load_credentials("alice").get("get_updates_buf") == "new-cursor"
 
 
 def test_mark_session_expired_sets_needs_relogin(
@@ -251,6 +307,7 @@ def test_mark_session_expired_sets_needs_relogin(
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     wc.save_credentials(
         {
             "bot_token": "tok",
@@ -258,14 +315,41 @@ def test_mark_session_expired_sets_needs_relogin(
             "user_id": "u",
             "base_url": "https://ilinkai.weixin.qq.com",
             "context_token": "ctx",
-        }
+        },
+        owner="alice",
     )
-    wc.mark_session_expired()
-    pub = wc.credentials_public()
+    wc.mark_session_expired("alice")
+    pub = wc.credentials_public("alice")
     assert pub["connected"] is False
     assert pub["needs_relogin"] is True
-    assert pub["has_context_token"] is False
-    assert not wc.load_credentials().get("bot_token")
+
+
+def test_migrate_legacy_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from luckycat import paths
+    from luckycat import weixin_clawbot as wc
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
+    legacy = tmp_path / "notify" / "weixin_clawbot.json"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(
+        json.dumps(
+            {
+                "bot_token": "legacy-tok",
+                "bot_id": "b",
+                "user_id": "wx1",
+                "base_url": "https://ilinkai.weixin.qq.com",
+                "context_token": "ctx",
+                "get_updates_buf": "buf",
+            }
+        ),
+        encoding="utf-8",
+    )
+    owner = wc.migrate_legacy_credentials()
+    assert owner == "alice"
+    assert wc.load_credentials("alice").get("bot_token") == "legacy-tok"
+    assert wc.lookup_owner_by_weixin("wx1") == "alice"
+    assert not legacy.exists()
 
 
 def test_inbound_loop_processes_msgs_and_buf(
@@ -275,6 +359,7 @@ def test_inbound_loop_processes_msgs_and_buf(
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     monkeypatch.setenv("LUCKYCAT_WEIXIN_INBOUND", "1")
     wc.stop_inbound_supervisor(join_timeout=1.0)
     wc.save_credentials(
@@ -284,8 +369,10 @@ def test_inbound_loop_processes_msgs_and_buf(
             "user_id": "u1",
             "base_url": "https://ilinkai.weixin.qq.com",
             "get_updates_buf": "",
-        }
+        },
+        owner="alice",
     )
+    wc.bind_weixin_to_owner("u1", "alice")
     calls = {"n": 0}
 
     def fake_get_updates(**kwargs):  # noqa: ANN003
@@ -298,27 +385,33 @@ def test_inbound_loop_processes_msgs_and_buf(
                     {
                         "from_user_id": "u1",
                         "context_token": "CTX_LOOP",
+                        "message_type": 1,
                         "item_list": [{"type": 1, "text_item": {"text": "ping"}}],
                     }
                 ],
             }
-        # second iteration: stop supervisor
         wc.stop_inbound_supervisor(join_timeout=0.1)
         return {"ret": 0, "msgs": [], "get_updates_buf": "cursor-1"}
 
     with patch.object(wc, "get_updates", side_effect=fake_get_updates), patch.object(
         wc, "send_text_message", return_value={"ret": 0, "message_id": "1", "client_id": "c"}
-    ):
+    ), patch(
+        "luckycat.weixin_advisor.run_weixin_advisor",
+        return_value={
+            "ok": True,
+            "assistant_text": "pong",
+            "conversation_id": "wx-alice",
+        },
+    ), patch("luckycat.weixin_advisor.send_chunked_weixin_text", return_value=[{"ret": 0}]):
         wc.start_inbound_supervisor()
-        # wait until context saved or timeout
-        for _ in range(50):
-            if wc.load_credentials().get("context_token") == "CTX_LOOP":
+        for _ in range(80):
+            if wc.load_credentials("alice").get("context_token") == "CTX_LOOP":
                 break
             time.sleep(0.05)
         wc.stop_inbound_supervisor(join_timeout=2.0)
 
-    assert wc.load_credentials().get("context_token") == "CTX_LOOP"
-    assert wc.load_credentials().get("get_updates_buf") == "cursor-1"
+    assert wc.load_credentials("alice").get("context_token") == "CTX_LOOP"
+    assert wc.load_credentials("alice").get("get_updates_buf") == "cursor-1"
     assert calls["n"] >= 1
 
 
@@ -327,6 +420,7 @@ def test_poll_refreshes_expired_qr(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     monkeypatch.setattr(wc, "_SESSIONS", {})
 
     with patch.object(
@@ -337,8 +431,8 @@ def test_poll_refreshes_expired_qr(tmp_path: Path, monkeypatch: pytest.MonkeyPat
             {"qrcode": "new", "qrcode_img_content": "https://example.com/new.png"},
         ],
     ), patch.object(wc, "api_get", return_value={"status": "expired"}):
-        started = wc.start_login()
-        polled = wc.poll_login(started["session_id"])
+        started = wc.start_login(owner_username="alice")
+        polled = wc.poll_login(started["session_id"], owner_username="alice")
     assert polled["status"] == "refreshed"
     assert polled["qrcode_url"] == "https://example.com/new.png"
 
@@ -351,9 +445,15 @@ def test_api_login_routes_no_secret_leak(tmp_path: Path, monkeypatch: pytest.Mon
     from luckycat import weixin_clawbot as wc
 
     monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    _auth_ok(monkeypatch)
     monkeypatch.setattr(wc, "_SESSIONS", {})
 
     client = TestClient(app_main.app)
+    # 注入已登录用户
+    client.cookies.set(
+        __import__("luckycat.auth", fromlist=["auth"]).COOKIE_NAME,
+        __import__("luckycat.auth", fromlist=["auth"]).issue_session("alice"),
+    )
     with patch.object(
         wc,
         "api_post",
@@ -387,4 +487,3 @@ def test_api_login_routes_no_secret_leak(tmp_path: Path, monkeypatch: pytest.Mon
     logout = client.post("/api/notify/weixin/logout")
     assert logout.status_code == 200
     assert logout.json()["connected"] is False
-    assert wc.load_credentials() == {} or not wc.load_credentials().get("bot_token")

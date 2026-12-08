@@ -96,14 +96,14 @@ def effective_wechat() -> dict[str, str]:
     return {"provider": provider, "token": token, "uids": uids}
 
 
-def wechat_settings_public() -> dict[str, Any]:
+def wechat_settings_public(*, owner: str | None = None) -> dict[str, Any]:
     """给前端的安全视图：无完整密钥。"""
     env_p = (os.environ.get("WECHAT_PUSH_PROVIDER") or "").strip().lower()
     env_t = (os.environ.get("WECHAT_PUSH_TOKEN") or "").strip()
     file_o = load_wechat_overrides()
     eff = effective_wechat()
     masked = _mask_token(eff["token"])
-    claw = _clawbot_public_safe()
+    claw = _clawbot_public_safe(owner=owner)
     is_claw = eff["provider"] == "openclaw-weixin"
     if is_claw and claw.get("connected"):
         configured = True
@@ -156,14 +156,15 @@ def wechat_settings_public() -> dict[str, Any]:
             else "UID_xxx,UID_yyy"
         ),
         "clawbot": claw,
+        "luckycat_username": claw.get("luckycat_username") or owner,
     }
 
 
-def _clawbot_public_safe() -> dict[str, Any]:
+def _clawbot_public_safe(*, owner: str | None = None) -> dict[str, Any]:
     try:
         from .weixin_clawbot import credentials_public
 
-        return credentials_public()
+        return credentials_public(owner=owner)
     except Exception:  # noqa: BLE001
         return {"connected": False}
 

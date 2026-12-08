@@ -1,6 +1,7 @@
 """微信 ClawBot（iLink）通道：对照 @tencent-weixin/openclaw-weixin 协议的纯 Python 实现。
 
-不依赖 OpenClaw Gateway。凭据落在 paths.INTERNAL/notify/（随租户隔离），永不进 git。
+不依赖 OpenClaw Gateway。凭据按 LuckyCat 账号隔离落在
+paths.INTERNAL/notify/weixin_users/<owner>/，永不进 git。
 """
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -36,21 +38,177 @@ API_TIMEOUT_S = 15
 LOGIN_TTL_S = 5 * 60
 STALE_TOKEN_ERRCODE = -14
 CREDENTIALS_FILE = "weixin_clawbot.json"
-ACK_TEXT = "已收到，招财猫提醒已就绪"
+USERS_DIR = "weixin_users"
+BIND_INDEX_FILE = "weixin_bind_index.json"
+ACK_TEXT = "处理中，招财猫正在分析…"  # 入站后的即时提示（顾问回复随后发出）
 NEED_USER_MESSAGE_REASON = "需先给 bot 发一条消息"
 SESSION_EXPIRED_REASON = "微信会话已过期，请重新扫码登录"
+GUEST_NAMES = frozenset({"guest", "anonymous", "anon"})
 
 MessageItemType_TEXT = 1
+MessageType_USER = 1
 MessageType_BOT = 2
 MessageState_FINISH = 2
 GETUPDATES_TIMEOUT_S = 35.0
 INBOUND_BACKOFF_MAX_S = 60.0
 
 
-def _credentials_path() -> Path:
+def _safe_owner(username: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9._-]+", "_", (username or "").strip())[:64]
+    if not s or s in (".", ".."):
+        raise ValueError("无效的账号名")
+    return s
+
+
+def assert_weixin_owner_allowed(username: str | None) -> str:
+    """游客 / 未登录不可绑定微信。返回规范化 owner。"""
+    from . import auth as luckycat_auth
+
+    u = (username or "").strip()
+    if not u or u.lower() in GUEST_NAMES:
+        raise PermissionError("游客账号不开放微信绑定")
+    if not luckycat_auth.auth_configured():
+        raise PermissionError("未配置登录凭据时不可绑定微信（请配置 LUCKYCAT_AUTH_*）")
+    return _safe_owner(u)
+
+
+def _notify_base() -> Path:
     d = paths.INTERNAL / "notify"
     d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _legacy_credentials_path() -> Path:
+    return _notify_base() / CREDENTIALS_FILE
+
+
+def _credentials_path(owner: str) -> Path:
+    d = _notify_base() / USERS_DIR / _safe_owner(owner)
+    d.mkdir(parents=True, exist_ok=True)
     return d / CREDENTIALS_FILE
+
+
+def _index_path() -> Path:
+    return _notify_base() / BIND_INDEX_FILE
+
+
+def _load_bind_index() -> dict[str, str]:
+    path = _index_path()
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): str(v) for k, v in data.items() if k and v}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _save_bind_index(index: dict[str, str]) -> None:
+    path = _index_path()
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def bind_weixin_to_owner(weixin_user_id: str, owner: str) -> None:
+    wid = (weixin_user_id or "").strip()
+    if not wid:
+        return
+    owner_s = _safe_owner(owner)
+    idx = _load_bind_index()
+    # 同一微信只能绑一个招财猫账号：清掉旧映射
+    for k, v in list(idx.items()):
+        if k == wid or v == owner_s:
+            if k != wid:
+                idx.pop(k, None)
+    idx[wid] = owner_s
+    _save_bind_index(idx)
+
+
+def unbind_owner(owner: str) -> None:
+    owner_s = _safe_owner(owner)
+    idx = _load_bind_index()
+    changed = False
+    for k, v in list(idx.items()):
+        if v == owner_s:
+            idx.pop(k, None)
+            changed = True
+    if changed:
+        _save_bind_index(idx)
+
+
+def lookup_owner_by_weixin(weixin_user_id: str) -> str | None:
+    return _load_bind_index().get((weixin_user_id or "").strip()) or None
+
+
+def default_notify_owner() -> str | None:
+    """推送通道默认账号：环境登录用户，或唯一已绑定账号。"""
+    env_u = (os.environ.get("LUCKYCAT_AUTH_USER") or "").strip()
+    if env_u:
+        try:
+            return _safe_owner(env_u)
+        except ValueError:
+            pass
+    owners = list_bound_owners()
+    if len(owners) == 1:
+        return owners[0]
+    return None
+
+
+def list_bound_owners() -> list[str]:
+    users_dir = _notify_base() / USERS_DIR
+    if not users_dir.is_dir():
+        return []
+    out: list[str] = []
+    for p in sorted(users_dir.iterdir()):
+        if p.is_dir() and (p / CREDENTIALS_FILE).exists():
+            out.append(p.name)
+    return out
+
+
+def list_connected_owners() -> list[str]:
+    connected: list[str] = []
+    for owner in list_bound_owners():
+        creds = load_credentials(owner)
+        if str(creds.get("bot_token") or "").strip() and creds.get("user_id"):
+            connected.append(owner)
+    return connected
+
+
+def migrate_legacy_credentials() -> str | None:
+    """将旧版单文件凭据迁到 LUCKYCAT_AUTH_USER 目录。返回迁移后的 owner 或 None。"""
+    legacy = _legacy_credentials_path()
+    if not legacy.exists():
+        return None
+    owner = default_notify_owner() or "default"
+    try:
+        owner = _safe_owner(owner)
+    except ValueError:
+        owner = "default"
+    dest = _credentials_path(owner)
+    try:
+        raw = json.loads(legacy.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(raw, dict):
+        return None
+    if not dest.exists():
+        raw["luckycat_username"] = owner
+        save_credentials(raw, owner=owner)
+        wid = str(raw.get("user_id") or "").strip()
+        if wid:
+            bind_weixin_to_owner(wid, owner)
+    try:
+        legacy.rename(legacy.with_suffix(".json.legacy"))
+    except OSError:
+        pass
+    return owner
 
 
 def _mask(token: str | None) -> str | None:
@@ -62,8 +220,19 @@ def _mask(token: str | None) -> str | None:
     return t[:4] + "…" + t[-4:]
 
 
-def load_credentials() -> dict[str, Any]:
-    path = _credentials_path()
+def load_credentials(owner: str | None = None) -> dict[str, Any]:
+    own = owner or default_notify_owner()
+    if not own:
+        # 兼容：尝试 legacy
+        path = _legacy_credentials_path()
+        if path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+            except Exception:  # noqa: BLE001
+                return {}
+        return {}
+    path = _credentials_path(own)
     if not path.exists():
         return {}
     try:
@@ -73,11 +242,16 @@ def load_credentials() -> dict[str, Any]:
         return {}
 
 
-def save_credentials(payload: dict[str, Any]) -> None:
-    path = _credentials_path()
+def save_credentials(payload: dict[str, Any], *, owner: str | None = None) -> None:
+    own = owner or payload.get("luckycat_username") or default_notify_owner()
+    if not own:
+        raise ValueError("保存微信凭据需要 luckycat 账号 owner")
+    own = _safe_owner(str(own))
+    path = _credentials_path(own)
     tmp = path.with_name(path.name + ".tmp")
     body = {
         **payload,
+        "luckycat_username": own,
         "updated_at": datetime.now(TZ).strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
     tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -88,17 +262,28 @@ def save_credentials(payload: dict[str, Any]) -> None:
         pass
 
 
-def clear_credentials() -> None:
-    path = _credentials_path()
+def clear_credentials(owner: str | None = None) -> None:
+    own = owner or default_notify_owner()
+    if not own:
+        path = _legacy_credentials_path()
+        if path.exists():
+            path.unlink()
+        wake_inbound_supervisor()
+        return
+    unbind_owner(own)
+    path = _credentials_path(own)
     if path.exists():
         path.unlink()
     wake_inbound_supervisor()
 
 
-def mark_session_expired(*, reason: str = SESSION_EXPIRED_REASON) -> None:
+def mark_session_expired(owner: str | None = None, *, reason: str = SESSION_EXPIRED_REASON) -> None:
     """会话过期：清 bot_token，保留 user/bot 提示字段，设置页标需重新扫码。"""
-    creds = load_credentials()
-    if not creds and not _credentials_path().exists():
+    own = owner or default_notify_owner()
+    if not own:
+        return
+    creds = load_credentials(own)
+    if not creds and not _credentials_path(own).exists():
         return
     save_credentials(
         {
@@ -110,13 +295,16 @@ def mark_session_expired(*, reason: str = SESSION_EXPIRED_REASON) -> None:
             "get_updates_buf": "",
             "session_expired": True,
             "session_expired_reason": reason,
-        }
+            "luckycat_username": own,
+        },
+        owner=own,
     )
     wake_inbound_supervisor()
 
 
-def credentials_public() -> dict[str, Any]:
-    raw = load_credentials()
+def credentials_public(owner: str | None = None) -> dict[str, Any]:
+    own = owner or default_notify_owner()
+    raw = load_credentials(own) if own else {}
     token = str(raw.get("bot_token") or "").strip()
     has_ctx = bool(str(raw.get("context_token") or "").strip())
     connected = bool(token and raw.get("user_id"))
@@ -133,6 +321,7 @@ def credentials_public() -> dict[str, Any]:
         "need_user_message": bool(connected and not has_ctx),
         "ready_to_push": bool(connected and has_ctx),
         "inbound_running": inbound_supervisor_running(),
+        "luckycat_username": raw.get("luckycat_username") or own,
         "session_expired_reason": (
             str(raw.get("session_expired_reason") or SESSION_EXPIRED_REASON)
             if needs_relogin
@@ -212,9 +401,9 @@ def api_post(
     return json.loads(raw)
 
 
-def fetch_bot_qrcode(*, bot_type: str = DEFAULT_BOT_TYPE) -> dict[str, Any]:
+def fetch_bot_qrcode(*, bot_type: str = DEFAULT_BOT_TYPE, owner: str | None = None) -> dict[str, Any]:
     """POST ilink/bot/get_bot_qrcode → qrcode + qrcode_img_content。"""
-    creds = load_credentials()
+    creds = load_credentials(owner)
     local_tokens: list[str] = []
     tok = str(creds.get("bot_token") or "").strip()
     if tok:
@@ -321,15 +510,15 @@ def _is_stale_response(resp: dict[str, Any] | None) -> bool:
     return _is_stale_error(resp.get("errmsg") or resp.get("error"))
 
 
-def persist_updates_buf(buf: str) -> None:
+def persist_updates_buf(buf: str, *, owner: str) -> None:
     """保存 getupdates 游标；与其它凭据字段合并写盘。"""
-    creds = load_credentials()
+    creds = load_credentials(owner)
     if not str(creds.get("bot_token") or "").strip():
         return
     if str(creds.get("get_updates_buf") or "") == (buf or ""):
         return
     creds["get_updates_buf"] = buf or ""
-    save_credentials(creds)
+    save_credentials(creds, owner=owner)
 
 
 def _extract_inbound_text(msg: dict[str, Any]) -> str:
@@ -350,45 +539,144 @@ def _extract_inbound_text(msg: dict[str, Any]) -> str:
     return "\n".join(parts).strip()
 
 
-def handle_inbound_message(msg: dict[str, Any]) -> dict[str, Any]:
-    """处理一条入站消息：持久化 context_token，并回短确认。"""
+def _send_plain(
+    *,
+    text: str,
+    owner: str,
+    to_user_id: str,
+    context_token: str | None,
+) -> None:
+    creds = load_credentials(owner)
+    token = str(creds.get("bot_token") or "").strip()
+    base = str(creds.get("base_url") or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
+    if not token or not to_user_id:
+        return
+    send_text_message(
+        text=text[:3500],
+        to_user_id=to_user_id,
+        token=token,
+        base_url=base,
+        context_token=context_token,
+    )
+
+
+def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> dict[str, Any]:
+    """处理一条入站消息：按微信 id 找招财猫账号 → 顾问对话 → 回微信。"""
     if not isinstance(msg, dict):
         return {"ok": False, "reason": "invalid_msg"}
-    # 跳过 bot 自己发出的消息
     msg_type = msg.get("message_type")
     if msg_type == MessageType_BOT and not msg.get("from_user_id"):
         return {"ok": True, "skipped": True, "reason": "bot_echo"}
 
     from_user = str(msg.get("from_user_id") or msg.get("from_user") or "").strip()
     ctx = str(msg.get("context_token") or "").strip() or None
-    creds = load_credentials()
+    text = _extract_inbound_text(msg)
+
+    # 轮询账号（持有 bot_token 的 owner）用于未绑定提示
+    poll_owner = owner or default_notify_owner()
+    mapped = lookup_owner_by_weixin(from_user) if from_user else None
+    target_owner = mapped or (
+        poll_owner
+        if poll_owner and str(load_credentials(poll_owner).get("user_id") or "") == from_user
+        else None
+    )
+
+    if not target_owner:
+        # 未绑定：用当前轮询凭据回提示（若可）
+        if poll_owner and ctx and from_user:
+            try:
+                from .weixin_advisor import UNBOUND_TEXT
+
+                _send_plain(
+                    text=UNBOUND_TEXT,
+                    owner=poll_owner,
+                    to_user_id=from_user,
+                    context_token=ctx,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": True, "skipped": True, "reason": "unbound_weixin"}
+
+    try:
+        assert_weixin_owner_allowed(target_owner)
+    except PermissionError:
+        return {"ok": True, "skipped": True, "reason": "guest_denied"}
+
+    creds = load_credentials(target_owner)
     token = str(creds.get("bot_token") or "").strip()
     bound = str(creds.get("user_id") or "").strip()
     base = str(creds.get("base_url") or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
     if not token:
         return {"ok": False, "reason": "not_connected"}
 
-    if from_user and bound and from_user != bound:
-        # 非绑定用户：仍可记 token 若无 bound 限制；当前单用户租户忽略
-        return {"ok": True, "skipped": True, "reason": "other_user"}
-
     remembered = False
     if ctx:
-        remember_context_token(from_user or bound or None, ctx)
-        remembered = True
+        remembered = remember_context_token(from_user or bound or None, ctx, owner=target_owner)
 
-    replied = False
-    reply_error = None
-    # 有 context 才回得了；无 context 无法可靠投递
+    # 无文字：只记 context（例如系统事件）
+    if not text:
+        return {
+            "ok": True,
+            "remembered": remembered,
+            "replied": False,
+            "has_text": False,
+            "owner": target_owner,
+        }
+
+    from .weixin_advisor import (
+        PROCESSING_TEXT,
+        RATE_LIMIT_TEXT,
+        check_rate_limit,
+        run_weixin_advisor,
+        send_chunked_weixin_text,
+    )
+
+    to = bound or from_user
+    # 即时「处理中」
     if ctx:
-        to = bound or from_user
         try:
             send_text_message(
-                text=ACK_TEXT,
+                text=PROCESSING_TEXT,
                 to_user_id=to,
                 token=token,
                 base_url=base,
                 context_token=ctx,
+            )
+        except Exception as e:  # noqa: BLE001
+            if _is_stale_error(e):
+                mark_session_expired(target_owner)
+                return {"ok": False, "reason": "stale", "owner": target_owner}
+
+    if not check_rate_limit(target_owner):
+        if ctx:
+            try:
+                send_text_message(
+                    text=RATE_LIMIT_TEXT,
+                    to_user_id=to,
+                    token=token,
+                    base_url=base,
+                    context_token=ctx,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": True, "skipped": True, "reason": "rate_limited", "owner": target_owner}
+
+    adv = run_weixin_advisor(owner=target_owner, text=text)
+    reply = str(adv.get("assistant_text") or "").strip()
+    replied = False
+    reply_error = None
+    if ctx and reply:
+        # 刷新凭据（context 可能已更新）
+        creds = load_credentials(target_owner)
+        token = str(creds.get("bot_token") or "").strip()
+        ctx2 = str(creds.get("context_token") or "").strip() or ctx
+        try:
+            send_chunked_weixin_text(
+                text=reply,
+                to_user_id=to,
+                token=token,
+                base_url=base,
+                context_token=ctx2,
             )
             replied = True
         except Exception as e:  # noqa: BLE001
@@ -396,14 +684,17 @@ def handle_inbound_message(msg: dict[str, Any]) -> dict[str, Any]:
             if token and token in err:
                 err = err.replace(token, "***")
             if _is_stale_error(err):
-                mark_session_expired()
+                mark_session_expired(target_owner)
             reply_error = err[:300]
 
     return {
         "ok": True,
         "remembered": remembered,
         "replied": replied,
-        "has_text": bool(_extract_inbound_text(msg)),
+        "has_text": True,
+        "owner": target_owner,
+        "conversation_id": adv.get("conversation_id"),
+        "intent": adv.get("intent"),
         "error": reply_error,
     }
 
@@ -416,6 +707,7 @@ class LoginSession:
     session_id: str
     qrcode: str
     qrcode_url: str
+    owner_username: str
     started_at: float = field(default_factory=time.time)
     status: str = "wait"
     pending_verify_code: str | None = None
@@ -439,12 +731,14 @@ def _purge_sessions() -> None:
         _SESSIONS.pop(k, None)
 
 
-def start_login(*, force: bool = False) -> dict[str, Any]:
-    """发起二维码登录；返回 session_id + qrcode_url（可直接给前端 <img>）。"""
-    _ = force  # 每次 start 都换新 session；force 留给前端语义
+def start_login(*, force: bool = False, owner_username: str | None = None) -> dict[str, Any]:
+    """发起二维码登录；绑定到当前 LuckyCat 账号。"""
+    _ = force
+    owner = assert_weixin_owner_allowed(owner_username)
     with _LOCK:
         _purge_sessions()
-    qr = fetch_bot_qrcode()
+    # fetch_bot_qrcode 可读该用户旧 token（本地续期）
+    qr = fetch_bot_qrcode(owner=owner)
     qrcode = str(qr.get("qrcode") or "")
     qrcode_url = str(qr.get("qrcode_img_content") or "")
     if not qrcode or not qrcode_url:
@@ -454,7 +748,8 @@ def start_login(*, force: bool = False) -> dict[str, Any]:
         session_id=session_id,
         qrcode=qrcode,
         qrcode_url=qrcode_url,
-        message="用手机微信扫描二维码以连接招财猫",
+        owner_username=owner,
+        message=f"用手机微信扫描二维码以连接招财猫（绑定账号 {owner}）",
     )
     with _LOCK:
         _SESSIONS[session_id] = sess
@@ -464,6 +759,7 @@ def start_login(*, force: bool = False) -> dict[str, Any]:
         "qrcode_url": qrcode_url,
         "expires_in_s": LOGIN_TTL_S,
         "message": sess.message,
+        "luckycat_username": owner,
     }
 
 
@@ -471,12 +767,20 @@ def poll_login(
     session_id: str,
     *,
     verify_code: str | None = None,
+    owner_username: str | None = None,
 ) -> dict[str, Any]:
-    """轮询扫码状态；confirmed 时落盘凭据并返回 connected。"""
+    """轮询扫码状态；confirmed 时落盘到 owner 目录并写入绑定索引。"""
     with _LOCK:
         sess = _SESSIONS.get(session_id)
     if not sess:
         return {"ok": False, "status": "gone", "message": "没有进行中的登录，请重新生成二维码"}
+    if owner_username:
+        try:
+            want = assert_weixin_owner_allowed(owner_username)
+        except PermissionError as e:
+            return {"ok": False, "status": "forbidden", "message": str(e)}
+        if want != sess.owner_username:
+            return {"ok": False, "status": "forbidden", "message": "扫码会话不属于当前登录账号"}
     if time.time() - sess.started_at > LOGIN_TTL_S and not sess.connected:
         with _LOCK:
             _SESSIONS.pop(session_id, None)
@@ -502,8 +806,7 @@ def poll_login(
             sess.current_api_base_url = f"https://{host}"
 
     if st == "expired":
-        # 自动换一张码
-        qr = fetch_bot_qrcode()
+        qr = fetch_bot_qrcode(owner=sess.owner_username)
         sess.qrcode = str(qr.get("qrcode") or "")
         sess.qrcode_url = str(qr.get("qrcode_img_content") or "")
         sess.started_at = time.time()
@@ -530,6 +833,7 @@ def poll_login(
                 "message": "登录失败：服务器未返回 bot_token / ilink_bot_id",
                 "connected": False,
             }
+        owner = sess.owner_username
         save_credentials(
             {
                 "bot_token": bot_token,
@@ -540,9 +844,11 @@ def poll_login(
                 "get_updates_buf": "",
                 "session_expired": False,
                 "session_expired_reason": None,
-            }
+                "luckycat_username": owner,
+            },
+            owner=owner,
         )
-        # 同步设置页 provider，收件人 to = 扫码用户
+        bind_weixin_to_owner(str(user_id or ""), owner)
         try:
             from .notify_settings import save_wechat_settings
 
@@ -561,9 +867,13 @@ def poll_login(
             "ok": True,
             "status": "confirmed",
             "connected": True,
-            "message": "已连接到微信。请先在微信里给招财猫发一条消息，以便启用提醒推送。",
+            "message": (
+                f"已绑定到招财猫账号 {owner}。"
+                "请先在微信里给招财猫发一条消息，以便启用提醒与顾问对话。"
+            ),
             "bot_id": sess.bot_id,
             "user_id_hint": _mask(sess.user_id),
+            "luckycat_username": owner,
             "need_verify_code": False,
             "need_user_message": True,
         }
@@ -594,20 +904,34 @@ def poll_login(
     }
 
 
-def disconnect() -> dict[str, Any]:
-    """清除本机 ClawBot 凭据（不断开微信侧绑定，仅本端）。"""
-    clear_credentials()
+def disconnect(owner: str | None = None) -> dict[str, Any]:
+    """清除该招财猫账号的 ClawBot 凭据（不断开微信侧绑定，仅本端）。"""
+    own = owner or default_notify_owner()
+    if own:
+        clear_credentials(own)
+    else:
+        clear_credentials(None)
     with _LOCK:
-        _SESSIONS.clear()
-    return {"ok": True, "connected": False, "message": "已断开本机微信连接"}
+        dead = [k for k, s in _SESSIONS.items() if not own or s.owner_username == own]
+        for k in dead:
+            _SESSIONS.pop(k, None)
+    return {"ok": True, "connected": False, "message": "已断开本机微信连接", "luckycat_username": own}
 
 
-def remember_context_token(user_id: str | None, context_token: str | None) -> bool:
+def remember_context_token(
+    user_id: str | None,
+    context_token: str | None,
+    *,
+    owner: str | None = None,
+) -> bool:
     """入站消息带来的 context_token，供后续回复/提醒复用。返回是否已写入。"""
     tok = (context_token or "").strip()
     if not tok:
         return False
-    creds = load_credentials()
+    own = owner or lookup_owner_by_weixin(user_id or "") or default_notify_owner()
+    if not own:
+        return False
+    creds = load_credentials(own)
     if not str(creds.get("bot_token") or "").strip():
         return False
     if user_id and creds.get("user_id") and str(user_id) != str(creds.get("user_id")):
@@ -615,16 +939,21 @@ def remember_context_token(user_id: str | None, context_token: str | None) -> bo
     if str(creds.get("context_token") or "").strip() == tok:
         return True
     creds["context_token"] = tok
-    # 成功拿到会话上下文后，清掉过期标记（若仍有 token）
     creds["session_expired"] = False
     creds["session_expired_reason"] = None
-    save_credentials(creds)
+    save_credentials(creds, owner=own)
     return True
 
 
-def send_alert_text(text: str, *, title: str | None = None) -> dict[str, Any]:
+def send_alert_text(
+    text: str,
+    *,
+    title: str | None = None,
+    owner: str | None = None,
+) -> dict[str, Any]:
     """用已保存凭据发送文本提醒（NotifyChannel 用）。缺 context_token 时不假装成功。"""
-    creds = load_credentials()
+    own = owner or default_notify_owner()
+    creds = load_credentials(own) if own else {}
     token = str(creds.get("bot_token") or "").strip()
     to = str(creds.get("user_id") or "").strip()
     base = str(creds.get("base_url") or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
@@ -673,7 +1002,8 @@ def send_alert_text(text: str, *, title: str | None = None) -> dict[str, Any]:
         if token and token in err:
             err = err.replace(token, "***")
         if _is_stale_error(err):
-            mark_session_expired()
+            if own:
+                mark_session_expired(own)
             err = SESSION_EXPIRED_REASON
         return {
             "ok": False,
@@ -685,77 +1015,132 @@ def send_alert_text(text: str, *, title: str | None = None) -> dict[str, Any]:
         }
 
 
-# ----- 常驻入站 getupdates（随 luckycat-api 启动；当前一租户一凭据文件 → 一循环） -----
+# ----- 常驻入站 getupdates：监督器 + 每绑定账号一线程 -----
 
 
 _INBOUND_LOCK = threading.Lock()
 _INBOUND_STOP = threading.Event()
 _INBOUND_WAKE = threading.Event()
-_INBOUND_THREAD: threading.Thread | None = None
-_INBOUND_RUNNING = False
+_INBOUND_SUPERVISOR: threading.Thread | None = None
+_OWNER_THREADS: dict[str, threading.Thread] = {}
+_OWNER_STOP: dict[str, threading.Event] = {}
 
 
 def inbound_supervisor_running() -> bool:
-    """监督线程是否存活（含长轮询等待 / 退避中）。"""
-    return bool(_INBOUND_THREAD is not None and _INBOUND_THREAD.is_alive())
+    """监督线程或任一账号入站线程存活。"""
+    if _INBOUND_SUPERVISOR is not None and _INBOUND_SUPERVISOR.is_alive():
+        return True
+    return any(t.is_alive() for t in _OWNER_THREADS.values())
 
 
 def wake_inbound_supervisor() -> None:
-    """登录/登出/过期后唤醒已启动的监督器（不负责首次启动）。"""
+    """登录/登出/过期后唤醒监督器，重新对账账号线程。"""
     _INBOUND_WAKE.set()
 
 
 def start_inbound_supervisor() -> None:
-    """幂等启动后台入站长轮询线程（daemon）。由 API lifespan 调用。"""
-    global _INBOUND_THREAD
+    """幂等启动监督器。由 API lifespan 调用。"""
+    global _INBOUND_SUPERVISOR
     flag = (os.environ.get("LUCKYCAT_WEIXIN_INBOUND") or "1").strip().lower()
     if flag in ("0", "false", "no", "off"):
         return
     with _INBOUND_LOCK:
-        if _INBOUND_THREAD is not None and _INBOUND_THREAD.is_alive():
+        if _INBOUND_SUPERVISOR is not None and _INBOUND_SUPERVISOR.is_alive():
             _INBOUND_WAKE.set()
             return
         _INBOUND_STOP.clear()
         _INBOUND_WAKE.set()
         t = threading.Thread(
-            target=_inbound_loop,
-            name="luckycat-weixin-inbound",
+            target=_supervisor_loop,
+            name="luckycat-weixin-supervisor",
             daemon=True,
         )
-        _INBOUND_THREAD = t
+        _INBOUND_SUPERVISOR = t
         t.start()
 
 
 def stop_inbound_supervisor(*, join_timeout: float = 5.0) -> None:
-    """停止入站线程（API lifespan 关闭时调用）。"""
-    global _INBOUND_THREAD, _INBOUND_RUNNING
+    """停止监督器与全部账号入站线程。"""
+    global _INBOUND_SUPERVISOR
     _INBOUND_STOP.set()
     _INBOUND_WAKE.set()
-    t = _INBOUND_THREAD
-    if t is not None and t.is_alive():
-        t.join(timeout=join_timeout)
     with _INBOUND_LOCK:
-        if _INBOUND_THREAD is t:
-            _INBOUND_THREAD = None
-    _INBOUND_RUNNING = False
+        for ev in _OWNER_STOP.values():
+            ev.set()
+        owners = list(_OWNER_THREADS.keys())
+    for owner in owners:
+        t = _OWNER_THREADS.get(owner)
+        if t is not None and t.is_alive():
+            t.join(timeout=join_timeout)
+    sup = _INBOUND_SUPERVISOR
+    if sup is not None and sup.is_alive():
+        sup.join(timeout=join_timeout)
+    with _INBOUND_LOCK:
+        _OWNER_THREADS.clear()
+        _OWNER_STOP.clear()
+        if _INBOUND_SUPERVISOR is sup:
+            _INBOUND_SUPERVISOR = None
 
 
-def _inbound_loop() -> None:
-    """单租户凭据文件上的 getupdates 循环；断线指数退避，过期标需重新扫码。"""
-    global _INBOUND_RUNNING
-    backoff = 1.0
+def _supervisor_loop() -> None:
+    migrate_legacy_credentials()
     while not _INBOUND_STOP.is_set():
-        creds = load_credentials()
+        try:
+            _reconcile_owner_threads()
+        except Exception:  # noqa: BLE001
+            pass
+        _INBOUND_WAKE.clear()
+        _INBOUND_WAKE.wait(timeout=20.0)
+
+
+def _reconcile_owner_threads() -> None:
+    wanted = set(list_connected_owners())
+    with _INBOUND_LOCK:
+        current = set(_OWNER_THREADS.keys())
+        for owner in current - wanted:
+            ev = _OWNER_STOP.get(owner)
+            if ev:
+                ev.set()
+            _OWNER_THREADS.pop(owner, None)
+            _OWNER_STOP.pop(owner, None)
+        for owner in wanted - current:
+            stop_ev = threading.Event()
+            _OWNER_STOP[owner] = stop_ev
+            t = threading.Thread(
+                target=_owner_inbound_loop,
+                args=(owner, stop_ev),
+                name=f"luckycat-weixin-{owner[:20]}",
+                daemon=True,
+            )
+            _OWNER_THREADS[owner] = t
+            t.start()
+        # 清理已死线程
+        for owner in list(_OWNER_THREADS.keys()):
+            t = _OWNER_THREADS[owner]
+            if not t.is_alive() and owner in wanted:
+                stop_ev = threading.Event()
+                _OWNER_STOP[owner] = stop_ev
+                nt = threading.Thread(
+                    target=_owner_inbound_loop,
+                    args=(owner, stop_ev),
+                    name=f"luckycat-weixin-{owner[:20]}",
+                    daemon=True,
+                )
+                _OWNER_THREADS[owner] = nt
+                nt.start()
+
+
+def _owner_inbound_loop(owner: str, stop_ev: threading.Event) -> None:
+    """单账号 getupdates 循环；断线指数退避，过期标需重新扫码。"""
+    backoff = 1.0
+    while not _INBOUND_STOP.is_set() and not stop_ev.is_set():
+        creds = load_credentials(owner)
         token = str(creds.get("bot_token") or "").strip()
         if not token:
-            _INBOUND_RUNNING = False
-            _INBOUND_WAKE.clear()
-            _INBOUND_WAKE.wait(timeout=30.0)
+            stop_ev.wait(timeout=15.0)
             continue
-
         base = str(creds.get("base_url") or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
         buf = str(creds.get("get_updates_buf") or "")
-        _INBOUND_RUNNING = True
         try:
             resp = get_updates(
                 token=token,
@@ -764,12 +1149,11 @@ def _inbound_loop() -> None:
                 timeout=GETUPDATES_TIMEOUT_S,
             )
             if _is_stale_response(resp):
-                mark_session_expired()
+                mark_session_expired(owner)
                 backoff = 1.0
-                continue
+                break
             ret = resp.get("ret")
             if ret not in (None, 0):
-                # 其它错误：退避后重试，不立刻清凭据
                 raise RuntimeError(f"getupdates ret={ret} errmsg={resp.get('errmsg')}")
 
             new_buf = resp.get("get_updates_buf")
@@ -777,26 +1161,22 @@ def _inbound_loop() -> None:
                 new_buf = buf
             new_buf_s = str(new_buf)
             if new_buf_s != buf:
-                persist_updates_buf(new_buf_s)
+                persist_updates_buf(new_buf_s, owner=owner)
 
             msgs = resp.get("msgs") or resp.get("msg_list") or []
             if isinstance(msgs, list):
                 for msg in msgs:
-                    if _INBOUND_STOP.is_set():
+                    if _INBOUND_STOP.is_set() or stop_ev.is_set():
                         break
                     if isinstance(msg, dict):
                         try:
-                            handle_inbound_message(msg)
+                            handle_inbound_message(msg, owner=owner)
                         except Exception:  # noqa: BLE001
-                            # 单条失败不影响游标与后续
                             pass
             backoff = 1.0
         except Exception as e:  # noqa: BLE001
-            _INBOUND_RUNNING = False
             if _is_stale_error(e):
-                mark_session_expired()
-                backoff = 1.0
-                continue
-            _INBOUND_WAKE.clear()
-            _INBOUND_WAKE.wait(timeout=backoff)
+                mark_session_expired(owner)
+                break
+            stop_ev.wait(timeout=backoff)
             backoff = min(backoff * 2.0, INBOUND_BACKOFF_MAX_S)

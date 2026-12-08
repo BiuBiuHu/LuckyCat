@@ -781,21 +781,25 @@ class WechatSettingsBody(BaseModel):
     clear_token: bool = False
 
 
+def _request_owner(request: Request) -> str | None:
+    return getattr(request.state, "user", None)
+
+
 @app.get("/api/notify/wechat")
-def api_notify_wechat_get() -> dict[str, Any]:
+def api_notify_wechat_get(request: Request) -> dict[str, Any]:
     """微信推送设置（安全视图：无完整 Token）。"""
     from luckycat.notify_settings import wechat_settings_public
 
     try:
-        return wechat_settings_public()
+        return wechat_settings_public(owner=_request_owner(request))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
 
 
 @app.put("/api/notify/wechat")
-def api_notify_wechat_put(body: WechatSettingsBody) -> dict[str, Any]:
+def api_notify_wechat_put(request: Request, body: WechatSettingsBody) -> dict[str, Any]:
     """保存微信推送覆盖到 internal/notify/wechat.json；env 仍优先。"""
-    from luckycat.notify_settings import save_wechat_settings
+    from luckycat.notify_settings import save_wechat_settings, wechat_settings_public
 
     try:
         out = save_wechat_settings(
@@ -804,6 +808,9 @@ def api_notify_wechat_put(body: WechatSettingsBody) -> dict[str, Any]:
             uids=body.uids,
             clear_token=bool(body.clear_token),
         )
+        # 覆盖返回中的 clawbot 视图为当前登录用户
+        pub = wechat_settings_public(owner=_request_owner(request))
+        out = {**out, **{k: pub[k] for k in ("clawbot", "luckycat_username") if k in pub}}
         out["saved"] = True
         return out
     except ValueError as e:
@@ -822,55 +829,63 @@ class WeixinLoginPollBody(BaseModel):
 
 
 @app.post("/api/notify/weixin/login/start")
-async def api_weixin_login_start(body: WeixinLoginStartBody | None = None) -> dict[str, Any]:
-    """发起个人微信 ClawBot 扫码登录；返回可直接展示的二维码 URL。"""
+async def api_weixin_login_start(
+    request: Request, body: WeixinLoginStartBody | None = None
+) -> dict[str, Any]:
+    """发起个人微信 ClawBot 扫码登录；绑定当前登录账号。"""
 
     force = bool(body.force) if body else False
+    owner = _request_owner(request)
 
     def _do() -> dict[str, Any]:
         from luckycat.weixin_clawbot import start_login
 
-        return start_login(force=force)
+        return start_login(force=force, owner_username=owner)
 
     try:
         return await _run_in_thread(_do)
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)[:300]) from e
 
 
 @app.post("/api/notify/weixin/login/poll")
-async def api_weixin_login_poll(body: WeixinLoginPollBody) -> dict[str, Any]:
-    """长轮询扫码状态；confirmed 时落盘凭据（脱敏响应）。"""
+async def api_weixin_login_poll(request: Request, body: WeixinLoginPollBody) -> dict[str, Any]:
+    """长轮询扫码状态；confirmed 时落盘凭据到当前账号（脱敏响应）。"""
 
     session_id = (body.session_id or "").strip()
     if not session_id:
         raise HTTPException(422, "缺少 session_id")
+    owner = _request_owner(request)
 
     def _do() -> dict[str, Any]:
         from luckycat.weixin_clawbot import poll_login
 
-        return poll_login(session_id, verify_code=body.verify_code)
+        return poll_login(session_id, verify_code=body.verify_code, owner_username=owner)
 
     try:
         out = await _run_in_thread(_do)
-        # 绝不回传 bot_token
         if isinstance(out, dict):
             for k in ("bot_token", "token", "Authorization"):
                 out.pop(k, None)
         return out
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)[:300]) from e
 
 
 @app.post("/api/notify/weixin/logout")
-def api_weixin_logout() -> dict[str, Any]:
-    """清除本机 ClawBot 凭据。"""
+def api_weixin_logout(request: Request) -> dict[str, Any]:
+    """清除当前登录账号的 ClawBot 凭据。"""
     from luckycat.notify_settings import wechat_settings_public
     from luckycat.weixin_clawbot import disconnect
 
+    owner = _request_owner(request)
     try:
-        out = disconnect()
-        pub = wechat_settings_public()
+        out = disconnect(owner=owner)
+        pub = wechat_settings_public(owner=owner)
         return {**out, "wechat": pub}
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)[:300]) from e

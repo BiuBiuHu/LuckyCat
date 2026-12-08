@@ -8,11 +8,13 @@
 
 设置页选「个人微信（ClawBot 扫码）」→ 扫码连接。后端直连微信 iLink（`@tencent-weixin/openclaw-weixin` 同协议），**不依赖 OpenClaw Gateway**。
 
-- 凭据：`internal/notify/weixin_clawbot.json`（已 gitignore）
+- 凭据：按招财猫账号隔离 `internal/notify/weixin_users/<user>/weixin_clawbot.json`（已 gitignore）
+- 扫码绑定即与**当前登录用户**关联；游客不可绑定。绑定索引：`weixin_bind_index.json`
 - 登录 API：`POST /api/notify/weixin/login/start` · `…/poll` · `…/logout`
-- 入站：`luckycat-api` 启动后常驻 `getupdates` 长轮询，保存 `get_updates_buf` 游标；
-  收到用户消息会写入 `context_token` 并回复确认。**推送前须先在微信给 bot 发一条消息**，
-  否则接口返回「需先给 bot 发一条消息」（不假装成功）。会话过期时设置页提示重新扫码。
+- 入站：每绑定账号一线程 `getupdates`；按微信 id 路由到所属账号，走现有顾问对话（`run_chat` /
+  外层助手结构化路由），回复回微信并写入 `conversations/wx-<user>`（网页可见）。
+  **推送前须先在微信给 bot 发一条消息**；否则返回「需先给 bot 发一条消息」。
+  限频/长度限制见环境变量 `LUCKYCAT_WEIXIN_*`。会话过期时设置页提示重新扫码。
 
 ### 其它通道
 

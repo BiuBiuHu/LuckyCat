@@ -168,6 +168,7 @@ class TestWeChatProviders(unittest.TestCase):
             with patch.object(paths, "INTERNAL", Path(td)), patch.object(
                 wc.paths, "INTERNAL", Path(td)
             ):
+                os.environ["LUCKYCAT_AUTH_USER"] = "alice"
                 wc.save_credentials(
                     {
                         "bot_token": "tok",
@@ -175,7 +176,8 @@ class TestWeChatProviders(unittest.TestCase):
                         "user_id": "u",
                         "base_url": "https://ilinkai.weixin.qq.com",
                         "context_token": "ctx",
-                    }
+                    },
+                    owner="alice",
                 )
                 with patch.object(
                     wc,
