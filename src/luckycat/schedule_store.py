@@ -515,6 +515,58 @@ def get_task(*, owner: str, task_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _run_to_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "task_id": row.task_id,
+        "owner": row.owner,
+        "planned_for": row.planned_for,
+        "status": row.status,
+        "attempt": row.attempt,
+        "started_at": row.started_at.isoformat() if row.started_at else None,
+        "finished_at": row.finished_at.isoformat() if row.finished_at else None,
+        "result_summary": row.result_summary,
+        "conversation_id": row.conversation_id,
+        "push": dict(row.push or {}) if isinstance(row.push, dict) else (row.push or {}),
+        "error": row.error,
+    }
+
+
+def list_runs(
+    *,
+    owner: str,
+    task_id: str | None = None,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """最近运行记录（新→旧）。"""
+    tid = resolve_tenant_id(owner)
+    lim = max(1, min(int(limit or 20), 100))
+    with tenant.use(tid):
+        if _db_ok():
+            from sqlalchemy import select
+
+            from .db.models import UserScheduledTaskRun
+            from .db.safe import db_read
+
+            def _read(s):  # noqa: ANN001
+                q = select(UserScheduledTaskRun).where(UserScheduledTaskRun.owner == tid)
+                if task_id:
+                    q = q.where(UserScheduledTaskRun.task_id == task_id)
+                rows = s.scalars(
+                    q.order_by(UserScheduledTaskRun.started_at.desc()).limit(lim)
+                ).all()
+                return [_run_to_dict(r) for r in rows]
+
+            return db_read(_read, default=[]) or []
+        runs = [
+            r
+            for r in _load_file_runs(tid)
+            if not task_id or r.get("task_id") == task_id
+        ]
+        runs.sort(key=lambda r: str(r.get("started_at") or ""), reverse=True)
+        return runs[:lim]
+
+
 def count_triggers_today(*, owner: str, day: str | None = None) -> int:
     tid = resolve_tenant_id(owner)
     day = day or _now().strftime("%Y-%m-%d")
