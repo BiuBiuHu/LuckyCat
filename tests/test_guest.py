@@ -148,6 +148,8 @@ def test_guest_model_calls_are_capped(multiuser, monkeypatch) -> None:  # noqa: 
     from luckycat import guests, llm_client
 
     monkeypatch.setenv("LLM_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("LLM_API_KEY_DS", "test-key-not-real")
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("LLM_BASE_URL", raising=False)
     monkeypatch.setenv("LUCKYCAT_GUEST_LLM_CALLS", "2")
     monkeypatch.setenv("LUCKYCAT_GUEST_LLM_CALLS_PER_DAY", "3")
@@ -189,6 +191,8 @@ def test_guest_model_calls_can_be_disabled(multiuser, monkeypatch) -> None:  # n
     from luckycat import guests, llm_client
 
     monkeypatch.setenv("LLM_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("LLM_API_KEY_DS", "test-key-not-real")
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("LLM_BASE_URL", raising=False)
     monkeypatch.setenv("LUCKYCAT_GUEST_LLM_CALLS", "0")
     gid = guests.create_guest()["id"]
@@ -294,6 +298,8 @@ def test_quota_message_is_not_missing_key(multiuser, monkeypatch) -> None:  # no
     from luckycat import guests, llm_client
 
     monkeypatch.setenv("LLM_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("LLM_API_KEY_DS", "test-key-not-real")
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("LLM_BASE_URL", raising=False)
     monkeypatch.setenv("LUCKYCAT_GUEST_LLM_CALLS", "1")
     gid = guests.create_guest()["id"]

@@ -494,3 +494,23 @@ def test_api_login_routes_no_secret_leak(tmp_path: Path, monkeypatch: pytest.Mon
     logout = client.post("/api/notify/weixin/logout")
     assert logout.status_code == 200
     assert logout.json()["connected"] is False
+
+
+def test_resolve_tenant_and_notify_base_under_strict(tmp_path, monkeypatch):
+    """严格模式下微信 notify 路径不依赖当前租户上下文。"""
+    from luckycat import paths, tenant
+    from luckycat import weixin_clawbot as wc
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path / "internal")
+    # owner path override via scoped owner default: patch REPO paths by setting INTERNAL override
+    # Use OWNER scoped dir: monkeypatch module-level via paths setter if available
+    tenant.set_strict(True)
+    assert wc.resolve_tenant_for_owner("admin") == tenant.OWNER
+    assert wc.resolve_tenant_for_owner("u" + "0" * 16) == "u" + "0" * 16
+    with tenant.use(tenant.OWNER):
+        base = wc._notify_base()
+    # no context + strict: _notify_base still works via scoped OWNER
+    tenant.set_strict(True)
+    base2 = wc._notify_base()
+    assert base == base2
+    assert base.name == "notify"
