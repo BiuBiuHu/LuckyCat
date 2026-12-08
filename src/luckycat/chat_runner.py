@@ -129,6 +129,8 @@ def read_conversation_bytes(conversation_id: str, name: str) -> tuple[bytes, str
 
 
 def _conversation_title(conversation_id: str, meta: dict[str, Any], files: list[dict[str, Any]]) -> str:
+    if meta.get("title"):
+        return str(meta["title"])[:60]
     titles = meta.get("file_titles") or {}
     for f in files:
         if f.get("kind") == "md":

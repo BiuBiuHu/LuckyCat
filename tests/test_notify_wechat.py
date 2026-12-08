@@ -140,6 +140,59 @@ class TestWeChatProviders(unittest.TestCase):
         self.assertTrue(out.get("ok"))
         self.assertIn("qyapi.weixin.qq.com", m.call_args[0][0].full_url)
 
+    def test_openclaw_weixin_requires_scan_login(self):
+        import tempfile
+
+        from luckycat import paths
+        from luckycat import weixin_clawbot as wc
+
+        os.environ["WECHAT_PUSH_PROVIDER"] = "openclaw-weixin"
+        os.environ.pop("WECHAT_PUSH_TOKEN", None)
+        os.environ.pop("WECHAT_PUSH_UIDS", None)
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(paths, "INTERNAL", Path(td)), patch.object(
+                wc.paths, "INTERNAL", Path(td)
+            ):
+                out = notify.WeChatChannel().send_text("body", title="t")
+        self.assertTrue(out.get("skipped"))
+        self.assertIn("扫码", out.get("reason", ""))
+
+    def test_openclaw_weixin_sends_via_clawbot(self):
+        import tempfile
+
+        from luckycat import paths
+        from luckycat import weixin_clawbot as wc
+
+        os.environ["WECHAT_PUSH_PROVIDER"] = "openclaw-weixin"
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(paths, "INTERNAL", Path(td)), patch.object(
+                wc.paths, "INTERNAL", Path(td)
+            ):
+                os.environ["LUCKYCAT_AUTH_USER"] = "alice"
+                wc.save_credentials(
+                    {
+                        "bot_token": "tok",
+                        "bot_id": "b",
+                        "user_id": "u",
+                        "base_url": "https://ilinkai.weixin.qq.com",
+                        "context_token": "ctx",
+                    },
+                    owner="alice",
+                )
+                with patch.object(
+                    wc,
+                    "send_text_message",
+                    return_value={"ret": 0, "message_id": "m", "client_id": "c"},
+                ) as m:
+                    out = notify.WeChatChannel().send_text("alert body", title="卖出提醒")
+        self.assertTrue(out.get("ok"))
+        self.assertEqual(out.get("provider"), "openclaw-weixin")
+        kwargs = m.call_args.kwargs
+        self.assertEqual(kwargs["to_user_id"], "u")
+        self.assertEqual(kwargs.get("context_token"), "ctx")
+        self.assertIn("卖出提醒", kwargs["text"])
+        self.assertIn("alert body", kwargs["text"])
+
 
 class TestDedupeAndPush(unittest.TestCase):
     def setUp(self):

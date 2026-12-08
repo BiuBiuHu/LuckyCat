@@ -145,7 +145,21 @@ async def lifespan(app: FastAPI):
         sync_follow_from_portfolio()
     except Exception:  # noqa: BLE001
         pass
-    yield
+    try:
+        from luckycat.weixin_clawbot import start_inbound_supervisor
+
+        start_inbound_supervisor()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        yield
+    finally:
+        try:
+            from luckycat.weixin_clawbot import stop_inbound_supervisor
+
+            stop_inbound_supervisor()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 app = FastAPI(
@@ -767,21 +781,25 @@ class WechatSettingsBody(BaseModel):
     clear_token: bool = False
 
 
+def _request_owner(request: Request) -> str | None:
+    return getattr(request.state, "user", None)
+
+
 @app.get("/api/notify/wechat")
-def api_notify_wechat_get() -> dict[str, Any]:
+def api_notify_wechat_get(request: Request) -> dict[str, Any]:
     """微信推送设置（安全视图：无完整 Token）。"""
     from luckycat.notify_settings import wechat_settings_public
 
     try:
-        return wechat_settings_public()
+        return wechat_settings_public(owner=_request_owner(request))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
 
 
 @app.put("/api/notify/wechat")
-def api_notify_wechat_put(body: WechatSettingsBody) -> dict[str, Any]:
+def api_notify_wechat_put(request: Request, body: WechatSettingsBody) -> dict[str, Any]:
     """保存微信推送覆盖到 internal/notify/wechat.json；env 仍优先。"""
-    from luckycat.notify_settings import save_wechat_settings
+    from luckycat.notify_settings import save_wechat_settings, wechat_settings_public
 
     try:
         out = save_wechat_settings(
@@ -790,12 +808,87 @@ def api_notify_wechat_put(body: WechatSettingsBody) -> dict[str, Any]:
             uids=body.uids,
             clear_token=bool(body.clear_token),
         )
+        # 覆盖返回中的 clawbot 视图为当前登录用户
+        pub = wechat_settings_public(owner=_request_owner(request))
+        out = {**out, **{k: pub[k] for k in ("clawbot", "luckycat_username") if k in pub}}
         out["saved"] = True
         return out
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e
+
+
+class WeixinLoginStartBody(BaseModel):
+    force: bool = False
+
+
+class WeixinLoginPollBody(BaseModel):
+    session_id: str
+    verify_code: str | None = None
+
+
+@app.post("/api/notify/weixin/login/start")
+async def api_weixin_login_start(
+    request: Request, body: WeixinLoginStartBody | None = None
+) -> dict[str, Any]:
+    """发起个人微信 ClawBot 扫码登录；绑定当前登录账号。"""
+
+    force = bool(body.force) if body else False
+    owner = _request_owner(request)
+
+    def _do() -> dict[str, Any]:
+        from luckycat.weixin_clawbot import start_login
+
+        return start_login(force=force, owner_username=owner)
+
+    try:
+        return await _run_in_thread(_do)
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)[:300]) from e
+
+
+@app.post("/api/notify/weixin/login/poll")
+async def api_weixin_login_poll(request: Request, body: WeixinLoginPollBody) -> dict[str, Any]:
+    """长轮询扫码状态；confirmed 时落盘凭据到当前账号（脱敏响应）。"""
+
+    session_id = (body.session_id or "").strip()
+    if not session_id:
+        raise HTTPException(422, "缺少 session_id")
+    owner = _request_owner(request)
+
+    def _do() -> dict[str, Any]:
+        from luckycat.weixin_clawbot import poll_login
+
+        return poll_login(session_id, verify_code=body.verify_code, owner_username=owner)
+
+    try:
+        out = await _run_in_thread(_do)
+        if isinstance(out, dict):
+            for k in ("bot_token", "token", "Authorization"):
+                out.pop(k, None)
+        return out
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)[:300]) from e
+
+
+@app.post("/api/notify/weixin/logout")
+def api_weixin_logout(request: Request) -> dict[str, Any]:
+    """清除当前登录账号的 ClawBot 凭据。"""
+    from luckycat.notify_settings import wechat_settings_public
+    from luckycat.weixin_clawbot import disconnect
+
+    owner = _request_owner(request)
+    try:
+        out = disconnect(owner=owner)
+        pub = wechat_settings_public(owner=owner)
+        return {**out, "wechat": pub}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)[:300]) from e
 
 
 @app.post("/api/notify/test")
@@ -814,10 +907,16 @@ async def api_notify_test(body: NotifyTestBody | None = None) -> dict[str, Any]:
         # 绝不把可能含 token 的原始错误全文直接放大；已有通道层 scrub
         if isinstance(out, dict) and out.get("error"):
             from luckycat.notify import wechat_token
+            from luckycat.weixin_clawbot import load_credentials
 
             tok = wechat_token()
-            if tok and tok in str(out.get("error")):
-                out = {**out, "error": str(out["error"]).replace(tok, "***")}
+            err = str(out.get("error"))
+            if tok and tok in err:
+                err = err.replace(tok, "***")
+            bot = str(load_credentials().get("bot_token") or "")
+            if bot and bot in err:
+                err = err.replace(bot, "***")
+            out = {**out, "error": err}
         return out
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, str(e)) from e

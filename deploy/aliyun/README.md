@@ -43,8 +43,10 @@ bash deploy/aliyun/workbench-deploy.sh        # 上传 + docker compose
 
 ### B. 经典 SSH（公网 IP）
 
-Secrets：`LUCKYCAT_SSH_HOST=8.130.141.78`、`LUCKYCAT_SSH_USER`、`LUCKYCAT_SSH_PRIVATE_KEY`  
-然后：`bash deploy/aliyun/ecs-deploy.sh`
+Secrets：`LUCKYCAT_SSH_HOST=8.130.141.78`、`LUCKYCAT_SSH_USER`、`LUCKYCAT_SSH_PRIVATE_KEY`（长期密钥注释 `luckycat-deploy`）  
+
+- **原生 SPA（推荐）**：`bash scripts/deploy-ecs.sh` — 详见 [`docs/deploy-ecs-ssh-secrets.md`](../../docs/deploy-ecs-ssh-secrets.md)
+- Docker / 旧 frontend 路径：`bash deploy/aliyun/ecs-deploy.sh`
 
 ## Secrets（勿贴聊天）
 

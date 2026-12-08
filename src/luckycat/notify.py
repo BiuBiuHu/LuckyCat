@@ -144,15 +144,68 @@ def wechat_uids() -> str:
 
 
 def wechat_configured() -> bool:
-    return bool(wechat_provider() and wechat_token())
+    provider = wechat_provider()
+    if provider in ("openclaw-weixin", "openclaw_weixin", "openclaw", "weixin"):
+        try:
+            from .weixin_clawbot import credentials_public
+
+            return bool(credentials_public().get("connected"))
+        except Exception:  # noqa: BLE001
+            return False
+    return bool(provider and wechat_token())
 
 
 def public_base_url() -> str:
     return (os.environ.get("PUBLIC_BASE_URL") or "https://ecardaily.top").rstrip("/")
 
 
+def notify_blocked_for_guest() -> bool:
+    """游客不推送。多用户开启后由 accounts/tenant 判定；否则仅显式标记时跳过。"""
+    flag = (os.environ.get("LUCKYCAT_NOTIFY_SKIP_GUEST") or "1").strip().lower()
+    if flag in ("0", "false", "no", "off"):
+        return False
+    try:
+        from .accounts import current_principal  # type: ignore
+
+        prin = current_principal()
+        if prin is None:
+            # 无身份上下文（如未开多用户 / 系统任务未绑用户）不按游客拦截
+            return False
+        role = str(getattr(prin, "role", "") or "").lower()
+        if role in ("guest", "anonymous", "anon"):
+            return True
+        if bool(getattr(prin, "is_guest", False)):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def _send_openclaw_weixin(
+    text: str,
+    *,
+    title: str | None,
+    token: str = "",
+    to: str = "",
+) -> dict[str, Any]:
+    """经微信 ClawBot iLink 协议直发（不依赖 OpenClaw Gateway）。"""
+    if notify_blocked_for_guest():
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": "游客不推送",
+            "channel": "wechat",
+            "provider": "openclaw-weixin",
+        }
+    from .weixin_clawbot import send_alert_text
+
+    # token/to 参数保留兼容；实际以租户凭据文件为准（扫码登录写入）
+    _ = (token, to)
+    return send_alert_text(text, title=title)
+
+
 class WeChatChannel:
-    """WECHAT_PUSH_PROVIDER: serverchan | pushplus | wxpusher | wecom_bot"""
+    """WECHAT_PUSH_PROVIDER: serverchan | pushplus | wxpusher | wecom_bot | openclaw-weixin"""
 
     name = "wechat"
 
@@ -161,6 +214,9 @@ class WeChatChannel:
 
     def send_text(self, text: str, *, title: str | None = None) -> dict[str, Any]:
         provider = wechat_provider()
+        title = title or "LuckyCat 提醒"
+        if provider in ("openclaw-weixin", "openclaw_weixin", "openclaw", "weixin"):
+            return _send_openclaw_weixin(text, title=title)
         token = wechat_token()
         if not provider or not token:
             return {
@@ -169,7 +225,6 @@ class WeChatChannel:
                 "reason": "未配置 WECHAT_PUSH_PROVIDER / WECHAT_PUSH_TOKEN",
                 "channel": self.name,
             }
-        title = title or "LuckyCat 提醒"
         if provider in ("serverchan", "server_chan", "sct"):
             url = f"https://sctapi.ftqq.com/{token}.send"
             out = _http_json(url, form={"title": title[:100], "desp": text})
