@@ -226,6 +226,7 @@ def test_handle_inbound_routes_to_owner_and_advisor(
             "assistant_text": "顾问回复：持仓平稳\n\n研究信号，非投资建议；可能错误；盈亏自负；请优先纸面验证。",
             "conversation_id": "wx-alice",
             "intent": "portfolio_review",
+            "timing": {"path": "holdings_flash", "total_s": 0.2},
         },
     ), patch("luckycat.weixin_advisor.send_chunked_weixin_text") as chunked:
         chunked.side_effect = lambda **kw: [fake_send(**kw)]
@@ -238,7 +239,13 @@ def test_handle_inbound_routes_to_owner_and_advisor(
             },
             owner="alice",
         )
+        # 顾问在后台线程
+        for _ in range(50):
+            if chunked.called:
+                break
+            time.sleep(0.05)
     assert out["remembered"] is True
+    assert out.get("async") is True
     assert out["owner"] == "alice"
     assert wc.load_credentials("alice").get("context_token") == "CTX_FROM_USER"
     assert any("处理中" in t for t in sent)

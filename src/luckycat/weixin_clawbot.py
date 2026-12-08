@@ -627,13 +627,18 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
         PROCESSING_TEXT,
         RATE_LIMIT_TEXT,
         check_rate_limit,
+        log_latency,
+        owner_advisor_lock,
         run_weixin_advisor,
         send_chunked_weixin_text,
     )
 
     to = bound or from_user
-    # 即时「处理中」
+    t_msg = time.monotonic()
+    # 即时「处理中」（必须在顾问之前发出，且不阻塞 getupdates）
+    processing_s = None
     if ctx:
+        t_proc = time.monotonic()
         try:
             send_text_message(
                 text=PROCESSING_TEXT,
@@ -642,6 +647,7 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
                 base_url=base,
                 context_token=ctx,
             )
+            processing_s = round(time.monotonic() - t_proc, 3)
         except Exception as e:  # noqa: BLE001
             if _is_stale_error(e):
                 mark_session_expired(target_owner)
@@ -661,41 +667,75 @@ def handle_inbound_message(msg: dict[str, Any], *, owner: str | None = None) -> 
                 pass
         return {"ok": True, "skipped": True, "reason": "rate_limited", "owner": target_owner}
 
-    adv = run_weixin_advisor(owner=target_owner, text=text)
-    reply = str(adv.get("assistant_text") or "").strip()
-    replied = False
-    reply_error = None
-    if ctx and reply:
-        # 刷新凭据（context 可能已更新）
-        creds = load_credentials(target_owner)
-        token = str(creds.get("bot_token") or "").strip()
-        ctx2 = str(creds.get("context_token") or "").strip() or ctx
+    # 顾问与回发放到后台线程，避免阻塞 getupdates 长轮询
+    def _advise_and_reply() -> None:
+        lock = owner_advisor_lock(target_owner)
+        if not lock.acquire(blocking=False):
+            try:
+                if ctx:
+                    send_text_message(
+                        text="上一条还在处理，请稍候再问。",
+                        to_user_id=to,
+                        token=token,
+                        base_url=base,
+                        context_token=ctx,
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+            return
         try:
-            send_chunked_weixin_text(
-                text=reply,
-                to_user_id=to,
-                token=token,
-                base_url=base,
-                context_token=ctx2,
+            t0 = time.monotonic()
+            adv = run_weixin_advisor(owner=target_owner, text=text)
+            reply = str(adv.get("assistant_text") or "").strip()
+            send_s = None
+            if ctx and reply:
+                creds2 = load_credentials(target_owner)
+                tok2 = str(creds2.get("bot_token") or "").strip() or token
+                ctx2 = str(creds2.get("context_token") or "").strip() or ctx
+                t_send = time.monotonic()
+                try:
+                    send_chunked_weixin_text(
+                        text=reply,
+                        to_user_id=to,
+                        token=tok2,
+                        base_url=base,
+                        context_token=ctx2,
+                    )
+                except Exception as e:  # noqa: BLE001
+                    if _is_stale_error(e):
+                        mark_session_expired(target_owner)
+                    raise
+                send_s = round(time.monotonic() - t_send, 3)
+            timing = dict(adv.get("timing") or {})
+            timing.update(
+                {
+                    "processing_send_s": processing_s,
+                    "send_s": send_s,
+                    "inbound_to_done_s": round(time.monotonic() - t_msg, 3),
+                    "bg_total_s": round(time.monotonic() - t0, 3),
+                    "async": True,
+                }
             )
-            replied = True
-        except Exception as e:  # noqa: BLE001
-            err = str(e)
-            if token and token in err:
-                err = err.replace(token, "***")
-            if _is_stale_error(err):
-                mark_session_expired(target_owner)
-            reply_error = err[:300]
+            log_latency(timing)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            lock.release()
+
+    threading.Thread(
+        target=_advise_and_reply,
+        name=f"weixin-adv-{target_owner[:16]}",
+        daemon=True,
+    ).start()
 
     return {
         "ok": True,
         "remembered": remembered,
-        "replied": replied,
+        "replied": False,
+        "async": True,
         "has_text": True,
         "owner": target_owner,
-        "conversation_id": adv.get("conversation_id"),
-        "intent": adv.get("intent"),
-        "error": reply_error,
+        "processing_send_s": processing_s,
     }
 
 
