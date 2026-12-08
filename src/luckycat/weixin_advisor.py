@@ -1,18 +1,24 @@
-"""微信入站 → LuckyCat 顾问对话（run_chat / outer_agent 结构化路由）。
+"""微信入站 → LuckyCat 顾问短答（外层结构化路由 + 快路径，避免整图复盘）。
 
-按已绑定的招财猫账号跑顾问，落盘到现有 conversations，再把文本回发微信。
-禁止游客；限频与长度限制；不自动下单。
+按已绑定账号回答；落盘 conversations/wx-<user>；限频/长度；不自动下单。
+微信通道默认不用完整 portfolio_review 图（实测可达 ~80s+），而用持仓快照 + flash 措辞。
+正文必须直接回答用户原问题；门控只作补充；微信回复不再附加免责声明（网页端信号卡/看板不变）。
 """
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import re
 import threading
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
+from . import paths
 from .schema import DISCLAIMER
 
 PROCESSING_TEXT = "处理中，招财猫正在分析…"
@@ -22,12 +28,25 @@ EMPTY_TEXT = "请发送文字问题（持仓复盘、关注标的等）。"
 GUEST_DENIED = "游客账号不开放微信顾问。"
 
 _DEFAULT_MAX_IN = 800
-_DEFAULT_MAX_OUT = 1800
+_DEFAULT_MAX_OUT = 1200
 _DEFAULT_RATE_PER_MIN = 6
 _CHUNK = 700
 
+_TZ = timezone(timedelta(hours=8))
 _lock = threading.Lock()
 _rate: dict[str, deque[float]] = defaultdict(deque)
+_owner_busy: dict[str, threading.Lock] = defaultdict(threading.Lock)
+_log = logging.getLogger("luckycat.weixin")
+
+# 「我的持仓是什么/有哪些」→ 直接列持仓，不走复盘门控摘要
+_HOLDINGS_LIST_ASK = re.compile(
+    r"(持仓|仓位|持有).{0,8}(是什么|有哪些|哪些|什么|列表|明细)|"
+    r"(有哪些|哪些|什么).{0,6}(持仓|仓位)|"
+    r"^我的持仓[？?！!。.\s]*$|"
+    r"^持仓[？?！!。.\s]*$"
+)
+_REVIEW_HINT = re.compile(r"怎么样|如何|该不该|买卖|加仓|减仓|复盘|建议|看法|分析")
+_GATE_ONLY = re.compile(r"^门控[「\"']")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -78,6 +97,11 @@ def check_rate_limit(owner: str) -> bool:
         return True
 
 
+def owner_advisor_lock(owner: str) -> threading.Lock:
+    with _lock:
+        return _owner_busy[owner]
+
+
 def _chunk_text(text: str, *, size: int = _CHUNK) -> list[str]:
     t = (text or "").strip()
     if not t:
@@ -92,8 +116,50 @@ def _chunk_text(text: str, *, size: int = _CHUNK) -> list[str]:
     return parts
 
 
+def _latency_path() -> Path:
+    d = paths.INTERNAL / "notify"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / "weixin_latency.ndjson"
+
+
+def log_latency(row: dict[str, Any]) -> None:
+    """分段耗时落盘（不含任何 token）。"""
+    safe = {
+        **row,
+        "ts": datetime.now(_TZ).strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    for k in list(safe.keys()):
+        if "token" in k.lower() or k in ("bot_token", "context_token", "Authorization"):
+            safe.pop(k, None)
+    try:
+        with _latency_path().open("a", encoding="utf-8") as f:
+            f.write(json.dumps(safe, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        _log.info(
+            "weixin_latency path=%s total_s=%s outer_s=%s answer_s=%s send_s=%s",
+            safe.get("path"),
+            safe.get("total_s"),
+            safe.get("outer_s"),
+            safe.get("answer_s"),
+            safe.get("send_s"),
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def json_load(path: Path) -> dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+def _ts() -> str:
+    return datetime.now(_TZ).strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
 def _ensure_conv_meta(conversation_id: str, owner: str) -> None:
-    from .chat_runner import _conv_dir, _write_json, _ts
+    from .chat_runner import _conv_dir, _write_json
 
     cdir = _conv_dir(conversation_id)
     meta_path = cdir / "meta.json"
@@ -116,34 +182,237 @@ def _ensure_conv_meta(conversation_id: str, owner: str) -> None:
     _write_json(meta_path, meta)
 
 
-def json_load(path) -> dict[str, Any]:  # noqa: ANN001
-    import json
+def _looks_like_holdings_list_ask(query: str) -> bool:
+    q = re.sub(r"\s+", "", (query or "").strip())
+    if not q:
+        return False
+    if _REVIEW_HINT.search(q):
+        return False
+    return bool(_HOLDINGS_LIST_ASK.search(q))
 
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return data if isinstance(data, dict) else {}
+
+def _is_gate_only_blurb(text: str) -> bool:
+    t = (text or "").strip()
+    if not t:
+        return True
+    if _GATE_ONLY.match(t):
+        return True
+    # 旧 chat_runner _assistant_blurb 形态
+    if "本轮以持有/观察为主" in t and "门控" in t and "持仓" not in t:
+        return True
+    return False
 
 
-def format_advisor_reply(assistant_text: str, *, intent: str | None = None) -> str:
+def _liquidity_gate_brief() -> tuple[str | None, str | None]:
+    try:
+        from a_share_data.liquidity import evaluate_liquidity_gate
+
+        gate_res = evaluate_liquidity_gate()
+        gate = str(gate_res.get("liquidity_gate") or "").strip() or None
+        note = str(gate_res.get("gate_note") or "").strip() or None
+        return gate, note
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def format_advisor_reply(
+    assistant_text: str,
+    *,
+    intent: str | None = None,
+    gate: str | None = None,
+    gate_note: str | None = None,
+    include_gate_supplement: bool = False,
+) -> str:
+    """正文优先；门控可选补充；微信通道不附加免责声明。"""
     body = (assistant_text or "").strip() or "（无文本回复）"
+    # 模型偶发带上免责时剥掉，避免微信里再出现
+    if DISCLAIMER in body:
+        body = body.replace(DISCLAIMER, "").strip() or "（无文本回复）"
+    if _is_gate_only_blurb(body) and intent != "macro_only":
+        body = "暂时没能根据你的问题生成有效正文，请换个问法再试（例如「我的持仓是什么」）。"
+
+    if include_gate_supplement and gate and intent != "macro_only" and "门控" not in body:
+        extra = f"（补充：流动性门控「{gate}」"
+        if gate_note:
+            extra += f"，{gate_note}"
+        extra += "）"
+        body = f"{body}\n{extra}"
+
     cap = max_out_chars()
     if len(body) > cap:
         body = body[: cap - 12].rstrip() + "\n…(已截断)"
-    # 免责声明：有则保留，无则追加
-    if DISCLAIMER not in body:
-        body = f"{body}\n\n{DISCLAIMER}"
-    if intent and intent not in body and len(body) < cap:
-        # 不强调意图标签，避免噪音
-        pass
     return body
 
 
+def _holdings_snapshot_text() -> str:
+    """持仓快照（不强制刷新行情，避免拖慢微信）。"""
+    from .portfolio_view import load_portfolio, summarize_portfolio
+
+    snap = summarize_portfolio(load_portfolio())
+    totals = snap.get("totals") or {}
+    lines = [
+        f"持仓共 {totals.get('position_count') or 0} 只",
+        f"持股市值 {totals.get('market_value')}",
+        f"总资产(含现金) {totals.get('total_assets')}",
+        f"相对成本盈亏 {totals.get('pnl_vs_cost')}（{totals.get('pnl_vs_cost_pct')}%）",
+        f"当日盈亏 {totals.get('day_pnl')}（{totals.get('day_pnl_pct')}%）",
+        "",
+        "明细：",
+    ]
+    positions = snap.get("positions") or []
+    if not positions:
+        lines.append("- （当前无持仓记录）")
+    for r in positions:
+        lines.append(
+            f"- {r.get('name') or r.get('code')} {r.get('code')} "
+            f"仓位{r.get('weight_pct')}% 现价{r.get('last')} "
+            f"成本盈亏{r.get('pnl_pct_vs_cost')}% 当日{r.get('day_pnl')}"
+        )
+    return "\n".join(lines)
+
+
+def _flash_phrase(system: str, user: str, *, timeout: float = 20.0) -> str | None:
+    """微信短答专用：deepseek-flash / 交互档。失败返回 None。"""
+    try:
+        from .llm_client import chat_text, llm_ready
+        from .llm_roles import model_name, resolve
+
+        if not llm_ready():
+            return None
+        spec = resolve("outer", "interactive")
+        return chat_text(
+            system=system,
+            user=user,
+            model=model_name(spec),
+            temperature=0.2,
+            timeout=min(timeout, spec.timeout_s),
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    """返回 (reply, path, meta)。禁止完整 LangGraph 持仓复盘；禁止门控摘要当答案。"""
+    intent = str(outer.get("intent") or "chat")
+    meta: dict[str, Any] = {"intent": intent, "include_gate_supplement": False}
+
+    # 「持仓是什么」优先本地持仓快照：外层 lookup 可能空转，不能盖过真实 portfolio
+    if _looks_like_holdings_list_ask(query) or (
+        intent == "portfolio_review" and re.search(r"是什么|有哪些|列表|明细", query or "")
+    ):
+        facts = _holdings_snapshot_text()
+        return f"你当前持仓如下：\n{facts}", "holdings_list", meta
+
+    if outer.get("action") == "reply" and str(outer.get("reply") or "").strip():
+        reply = str(outer["reply"]).strip()
+        if not _is_gate_only_blurb(reply):
+            return reply, "outer_reply", meta
+
+    if intent == "out_of_scope":
+        return (
+            "该请求超出研究信号范围，已拒绝编造荐股。请改为持仓/关注问题或给出具体代码。",
+            "out_of_scope",
+            meta,
+        )
+
+    if intent == "macro_only":
+        gate, note = _liquidity_gate_brief()
+        meta["gate"] = gate
+        meta["gate_note"] = note
+        if gate:
+            body = f"流动性门控当前为「{gate}」。"
+            if note:
+                body += f" {note}"
+            body += " 这是宏观流动性观察，不是个股买卖指令。"
+            return body, "macro_fast", meta
+        return "流动性门控暂不可用，请稍后再问。", "macro_error", meta
+
+    symbols = [str(c) for c in (outer.get("symbols") or []) if str(c).strip()]
+    facts = _holdings_snapshot_text()
+
+    if intent == "deep_symbol" and symbols:
+        phrased = _flash_phrase(
+            system=(
+                "你是招财猫微信短答助手。必须直接回答用户原问题；"
+                "只依据给定事实，不要编造价格；不要下单；"
+                "不要把流动性门控或免责声明当作答案正文；结尾不要写免责声明。"
+            ),
+            user=f"用户原问题：{query}\n相关代码：{', '.join(symbols)}\n持仓事实：\n{facts}",
+            timeout=25.0,
+        )
+        if phrased and not _is_gate_only_blurb(phrased):
+            meta["include_gate_supplement"] = True
+            gate, note = _liquidity_gate_brief()
+            meta["gate"] = gate
+            meta["gate_note"] = note
+            return phrased.strip(), "deep_flash", meta
+        return f"关于 {', '.join(symbols)}：\n{facts}", "deep_facts", meta
+
+    # portfolio_review / chat handoff：围绕原问题短答
+    phrased = _flash_phrase(
+        system=(
+            "你是招财猫微信短答助手。必须先直接回答用户原问题，再用一两句补充持仓事实；"
+            "不要启动冗长复盘，不要下单，不要编造持仓；"
+            "禁止只回复门控颜色或「以持有/观察为主」这类空话；"
+            "结尾不要写免责声明。"
+        ),
+        user=f"用户原问题：{query}\n\n持仓事实：\n{facts}",
+        timeout=20.0,
+    )
+    if phrased and not _is_gate_only_blurb(phrased):
+        meta["include_gate_supplement"] = intent == "portfolio_review"
+        if meta["include_gate_supplement"]:
+            gate, note = _liquidity_gate_brief()
+            meta["gate"] = gate
+            meta["gate_note"] = note
+        return phrased.strip(), "holdings_flash", meta
+
+    # flash 失败：至少回持仓事实，绝不用门控摘要充数
+    return f"按你的问题，先给你持仓事实：\n{facts}", "holdings_facts", meta
+
+
+def _persist_turn(conversation_id: str, *, user: str, assistant: str, extra: dict[str, Any]) -> None:
+    """落盘 messages.ndjson；DB 尽力而为（避免缺 sqlalchemy / 重复写文件）。"""
+    d = paths.INTERNAL / "conversations" / conversation_id
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / "messages.ndjson"
+    rows = [
+        ("user", user, {"channel": "weixin"}),
+        ("assistant", assistant, {"channel": "weixin", **extra}),
+    ]
+    for role, content, ex in rows:
+        row = {"ts": _ts(), "role": role, "content": content, **ex}
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    try:
+        from .db import repos as db_repos
+        from .run_store import db_write
+
+        for role, content, ex in rows:
+            ts = _ts()
+            db_write(
+                lambda s, r=role, c=content, e=ex, t=ts: db_repos.append_message_row(
+                    s,
+                    conversation_id,
+                    role=r,
+                    content=c,
+                    run_id=None,
+                    ts=t,
+                    extra=dict(e),
+                )
+            )
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
-    """调用现有 run_chat（外层助手 + 模型结构化路由），写入 conversations。"""
-    from .chat_runner import run_chat
+    """微信顾问：外层路由 + 快路径回答（默认不跑完整复盘图）。"""
+    t0 = time.monotonic()
+    timing: dict[str, Any] = {"owner": owner}
 
     query = (text or "").strip()
     if not query:
-        return {"ok": False, "reason": "empty", "assistant_text": EMPTY_TEXT}
+        return {"ok": False, "reason": "empty", "assistant_text": EMPTY_TEXT, "timing": timing}
 
     limit = max_in_chars()
     if len(query) > limit:
@@ -152,27 +421,69 @@ def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
     cid = weixin_conversation_id(owner)
     _ensure_conv_meta(cid, owner)
     mode = _chat_mode()
+    timing["mode"] = mode
+    timing["query_preview"] = query[:80]
+
+    t_outer = time.monotonic()
     try:
-        out = run_chat(query, mode=mode, conversation_id=cid, verify=False)
+        from .outer_agent import run_outer_agent
+
+        outer = run_outer_agent(query, profile="interactive")
     except Exception as e:  # noqa: BLE001
+        timing["outer_s"] = round(time.monotonic() - t_outer, 3)
+        timing["path"] = "outer_failed"
+        reply = format_advisor_reply(f"分析失败：{str(e)[:160]}")
+        _persist_turn(cid, user=query, assistant=reply, extra={"error": str(e)[:200]})
+        timing["total_s"] = round(time.monotonic() - t0, 3)
+        log_latency(timing)
         return {
             "ok": False,
-            "reason": "chat_failed",
-            "error": str(e)[:300],
-            "assistant_text": f"分析失败：{str(e)[:160]}\n\n{DISCLAIMER}",
+            "reason": "outer_failed",
+            "assistant_text": reply,
             "conversation_id": cid,
+            "timing": timing,
         }
+    timing["outer_s"] = round(time.monotonic() - t_outer, 3)
+    timing["outer_action"] = outer.get("action")
+    timing["outer_intent"] = outer.get("intent")
+    timing["outer_reason"] = str(outer.get("reason") or "")[:120]
+
+    t_ans = time.monotonic()
+    raw_reply, path, meta = _weixin_fast_answer(query, outer)
+    timing["answer_s"] = round(time.monotonic() - t_ans, 3)
+    timing["path"] = path
+    timing["intent"] = meta.get("intent") or outer.get("intent")
+
     reply = format_advisor_reply(
-        str(out.get("assistant_text") or ""),
-        intent=str(out.get("intent") or "") or None,
+        raw_reply,
+        intent=str(meta.get("intent") or ""),
+        gate=meta.get("gate"),
+        gate_note=meta.get("gate_note"),
+        include_gate_supplement=bool(meta.get("include_gate_supplement")),
     )
+    _persist_turn(
+        cid,
+        user=query,
+        assistant=reply,
+        extra={
+            "intent": outer.get("intent"),
+            "path": path,
+            "mode": mode,
+            "outer_action": outer.get("action"),
+            "outer_reason": str(outer.get("reason") or "")[:120],
+        },
+    )
+    timing["total_s"] = round(time.monotonic() - t0, 3)
+    log_latency(timing)
     return {
-        "ok": bool(out.get("ok", True)),
+        "ok": True,
         "assistant_text": reply,
         "conversation_id": cid,
-        "intent": out.get("intent"),
+        "intent": outer.get("intent"),
         "mode": mode,
-        "elapsed_s": out.get("elapsed_s"),
+        "path": path,
+        "elapsed_s": timing["total_s"],
+        "timing": timing,
     }
 
 
