@@ -1,8 +1,56 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { api } from "@/api/client";
 import { LoadingState } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+
+/** iLink 返回的 qrcode_img_content 实际是扫码链接，不是图片；仅 data:/图片 URL 才当 <img>。 */
+function isQrImageSrc(value: string): boolean {
+  const v = value.trim();
+  if (v.startsWith("data:image/")) return true;
+  if (/^https?:\/\//i.test(v) && /\.(png|jpe?g|gif|webp|svg)(\?|#|$)/i.test(v)) return true;
+  return false;
+}
+
+function WeixinLoginQr({ value }: { value: string }) {
+  if (isQrImageSrc(value)) {
+    return (
+      <img
+        src={value}
+        alt="微信登录二维码"
+        width={220}
+        height={220}
+        style={{
+          width: 220,
+          height: 220,
+          background: "#fff",
+          borderRadius: 8,
+          objectFit: "contain",
+        }}
+      />
+    );
+  }
+  return (
+    <div
+      role="img"
+      aria-label="微信登录二维码"
+      style={{
+        width: 220,
+        height: 220,
+        padding: 12,
+        boxSizing: "border-box",
+        background: "#fff",
+        borderRadius: 8,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <QRCodeSVG value={value} size={196} level="M" bgColor="#ffffff" fgColor="#000000" />
+    </div>
+  );
+}
 
 type StatusPayload = {
   llm_ready?: boolean;
@@ -639,19 +687,7 @@ export function SettingsView() {
                       alignItems: "flex-start",
                     }}
                   >
-                    <img
-                      src={qrUrl}
-                      alt="微信登录二维码"
-                      width={220}
-                      height={220}
-                      style={{
-                        width: 220,
-                        height: 220,
-                        background: "#fff",
-                        borderRadius: 8,
-                        objectFit: "contain",
-                      }}
-                    />
+                    <WeixinLoginQr value={qrUrl} />
                     <div style={{ minWidth: 200, flex: 1 }}>
                       <div className="code">{qrMsg || "等待扫码…"}</div>
                       {needVerify ? (
