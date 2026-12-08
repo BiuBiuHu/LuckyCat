@@ -1,4 +1,4 @@
-"""盘前复盘能力：注册、对比事实、游客不推、对话同入口。"""
+"""盘前复盘能力：注册、结构化分区、游客不推、对话同入口。"""
 
 from __future__ import annotations
 
@@ -60,6 +60,48 @@ def test_bucket_red_suppresses_add_not_sell() -> None:
     assert _bucket_action("持有", "绿") == "hold"
 
 
+def test_climate_plain_no_jargon() -> None:
+    from luckycat.premarket_review import _climate_plain
+
+    for gate, needle in (
+        ("绿", "平稳"),
+        ("黄", "谨慎"),
+        ("红", "防守"),
+        ("", "保守"),
+    ):
+        s = _climate_plain(gate, "门控测试研究信号红灯")
+        assert needle in s
+        assert "门控" not in s
+        assert "研究信号" not in s
+        assert "红灯" not in s
+        assert "绿灯" not in s
+        assert "黄灯" not in s
+
+
+def test_build_sections_fixed_keys_and_empty() -> None:
+    from luckycat.premarket_review import build_premarket_sections, format_premarket_text
+
+    facts = {
+        "as_of": "2026-12-08",
+        "previous_trading_day": "2026-12-05",
+        "quote_provider": "test",
+        "premarket": {"liquidity_gate": "黄", "gate_note": "门控偏紧", "overnight_evidence": []},
+        "prev_close": {"intraday_events": []},
+        "holdings": [],
+        "focus": {"sell": [], "add": [], "hold": []},
+    }
+    sections = build_premarket_sections(facts)
+    keys = [s["key"] for s in sections]
+    assert keys == ["conclusion", "add", "sell", "hold", "watch", "compare"]
+    text = format_premarket_text(facts, sections)
+    for title in ("今日结论一句话", "该买/可加仓", "该卖/减仓", "继续持有", "今天重点关注", "昨收 vs 今开 对比"):
+        assert f"【{title}】" in text
+    assert "门控" not in text
+    assert "研究信号" not in text
+    # 空分区写「无」，不省略
+    assert text.count("\n无\n") + text.count("\n无") >= 4
+
+
 def test_run_premarket_returns_text_and_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -114,22 +156,22 @@ def test_run_premarket_returns_text_and_data(
                 "volume_lots": 1,
                 "y_action": "持有",
                 "y_confidence": 0.5,
-                "hint": "持有",
+                "evidence": "均线仍向上",
+                "hint": "继续持有",
                 "bucket": "hold",
                 "gate_suppressed_add": False,
             }
         ],
-        "focus": {"sell": [], "add": [], "hold": ["贵州茅台(600519.SH)"], "rule": "红灯压加仓不压卖出"},
+        "focus": {"sell": [], "add": [], "hold": ["贵州茅台(600519.SH)"], "rule": "大环境偏弱时压加仓不压卖出"},
         "cash_cny": 0,
     }
 
     monkeypatch.setattr(pm, "collect_premarket_facts", lambda owner, as_of=None: facts)
-    monkeypatch.setattr(pm, "_flash_body", lambda f: ("盘前测试正文：门控黄→绿。", "flash"))
 
     pushed: list[dict] = []
 
-    def fake_push(text, *, owner, title):
-        pushed.append({"text": text, "owner": owner, "title": title})
+    def fake_push(text, *, owner, title, sections=None):
+        pushed.append({"text": text, "owner": owner, "title": title, "sections": sections})
         return {"ok": True, "skipped": False}
 
     monkeypatch.setattr(pm, "_push_weixin", fake_push)
@@ -137,10 +179,23 @@ def test_run_premarket_returns_text_and_data(
     out = pm.run_premarket_review("admin", as_of="2026-12-08", force=True, notify=True, persist=True)
     assert out["ok"] is True
     assert out["capability_id"] == "premarket_review"
-    assert out["text"].startswith("盘前测试正文")
+    assert "【今日结论一句话】" in out["text"]
+    assert "贵州茅台" in out["text"]
+    assert "1700" in out["text"]
+    assert "门控" not in out["text"]
+    assert out["data"]["sections"]
+    assert [s["key"] for s in out["data"]["sections"]] == [
+        "conclusion",
+        "add",
+        "sell",
+        "hold",
+        "watch",
+        "compare",
+    ]
     assert out["data"]["gate_change"]["to"] == "绿"
     assert (tmp_path / "internal" / "premarket" / "2026-12-08.md").is_file()
     assert pushed and "免责" not in pushed[0]["text"]
+    assert pushed[0]["sections"]
 
     # 统一 capability 入口与直接调用一致
     ensure_builtin_capabilities_loaded()
@@ -153,8 +208,9 @@ def test_run_premarket_returns_text_and_data(
         persist=False,
     )
     assert via["capability_id"] == "premarket_review"
-    assert via["text"].startswith("盘前测试正文")
+    assert "【今日结论一句话】" in via["text"]
     assert via["data"]["gate_change"]["from"] == "黄"
+    assert via["data"]["sections"]
 
     guest = "g" + ("ab" * 8)
     out_g = pm.run_premarket_review(guest, as_of="2026-12-08", force=True, notify=True, persist=False)
@@ -182,6 +238,7 @@ def test_weixin_advisor_routes_premarket(tmp_path: Path, monkeypatch: pytest.Mon
                 "previous_trading_day": "2026-12-05",
                 "paths": {},
                 "gate_change": {"from": "黄", "to": "绿"},
+                "sections": [],
             },
         },
     ):

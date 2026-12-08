@@ -124,7 +124,7 @@ def collect_premarket_facts(
             if isinstance(ev, dict) and ev.get("text"):
                 overnight_bits.append(str(ev["text"])[:160])
     except Exception as e:  # noqa: BLE001
-        today_gate_note = f"门控抓取异常：{e}"
+        today_gate_note = f"大环境数据暂不可用：{e}"
 
     # 行情：昨收 / 今开 / 最新 / 涨跌 / 成交
     quotes: dict[str, Any] = {}
@@ -174,6 +174,12 @@ def collect_premarket_facts(
         open_vs_prev = None
         if open_px is not None and prev_close not in (None, 0):
             open_vs_prev = round((open_px - prev_close) / prev_close * 100, 3)
+        evidence0 = ""
+        if isinstance(sig.get("evidence"), list) and sig["evidence"]:
+            evidence0 = str((sig["evidence"][0] or {}).get("text") or "")[:80]
+        suppressed = bool(action in ("加仓", "买入") and today_gate == "红")
+        if suppressed:
+            bucket = "hold"
         row = {
             "code": code,
             "name": name,
@@ -187,9 +193,10 @@ def collect_premarket_facts(
             "volume_lots": q.get("volume_lots"),
             "y_action": action,
             "y_confidence": sig.get("confidence"),
-            "hint": {"sell": "该卖/减仓", "add": "可加", "hold": "持有"}.get(bucket, "持有"),
+            "evidence": evidence0,
+            "hint": {"sell": "该卖/减仓", "add": "可加仓", "hold": "继续持有"}.get(bucket, "继续持有"),
             "bucket": bucket,
-            "gate_suppressed_add": bool(action in ("加仓", "买入") and today_gate == "红"),
+            "gate_suppressed_add": suppressed,
         }
         holdings_rows.append(row)
         label = f"{name}({code})"
@@ -240,121 +247,225 @@ def collect_premarket_facts(
             "sell": focus_sell,
             "add": focus_add,
             "hold": focus_hold,
-            "rule": "红灯压加仓不压卖出",
+            "rule": "大环境偏弱时压加仓不压卖出",
         },
         "cash_cny": portfolio.get("cash_cny"),
     }
 
 
-def _facts_for_prompt(facts: dict[str, Any]) -> str:
-    """把结构化事实压成模型可读、不可改数字的文本。"""
-    lines: list[str] = [
-        f"日期(北京)：{facts.get('as_of')}；上一交易日：{facts.get('previous_trading_day')}",
-        f"门控：昨收「{facts.get('gate_change', {}).get('from') or '无'}」→ 今开「{facts.get('gate_change', {}).get('to') or '无'}」"
-        f"（变化={facts.get('gate_change', {}).get('changed')}）",
-    ]
-    pre = facts.get("premarket") or {}
-    if pre.get("gate_note"):
-        lines.append(f"今开门控说明：{pre.get('gate_note')}")
-    if pre.get("overnight_evidence"):
-        lines.append("隔夜/流动性证据：")
-        for t in pre["overnight_evidence"]:
-            lines.append(f"- {t}")
+def _climate_plain(gate: str | None, note: str = "") -> str:
+    """内部流动性门控 → 用户可读大环境一句话（不出现门控/颜色术语）。"""
+    g = str(gate or "").strip()
+    if g == "绿":
+        base = "今天大环境整体平稳，可按计划正常操作"
+    elif g == "黄":
+        base = "今天整体偏谨慎，先别急着加仓，优先看清持仓强弱"
+    elif g == "红":
+        base = "今天更适合防守：先别加仓，该减的可以按计划执行"
     else:
-        lines.append("隔夜/流动性证据：无可用条目（勿编造）。")
-
-    prev = facts.get("prev_close") or {}
-    events = prev.get("intraday_events") or []
-    if events:
-        lines.append(f"上一交易日盯盘事件（{len(events)} 条，最多列 8）：")
-        for ev in events[:8]:
-            lines.append(
-                f"- {ev.get('at') or ''} {ev.get('name') or ''} {ev.get('code') or ''} "
-                f"{ev.get('kind') or ''}: {ev.get('text') or ''}"
-            )
-    else:
-        lines.append("上一交易日盯盘事件：无记录。")
-
-    lines.append("持仓对比（代码拉取的数字，禁止改写）：")
-    for r in facts.get("holdings") or []:
-        lines.append(
-            f"- {r.get('name')} {r.get('code')} 昨收={r.get('prev_close')} 今开={r.get('open')} "
-            f"最新={r.get('last')} 涨跌%={r.get('chg_pct')} 开盘相对昨收%={r.get('open_vs_prev_pct')} "
-            f"昨信号={r.get('y_action') or '无'} → 今日提示={r.get('hint')}"
-            + ("（红灯已压加仓）" if r.get("gate_suppressed_add") else "")
-        )
-    if not (facts.get("holdings") or []):
-        lines.append("- （无持仓）")
-
-    focus = facts.get("focus") or {}
-    lines.append(
-        f"关注点汇总：该卖/减仓={focus.get('sell') or []}；可加={focus.get('add') or []}；"
-        f"持有={focus.get('hold') or []}；规则={focus.get('rule')}"
-    )
-    return "\n".join(lines)
+        base = "今天大环境数据暂不完整，操作上先保守一点"
+    note = (note or "").strip()
+    for bad in ("门控", "绿灯", "黄灯", "红灯", "流动性门控", "研究信号"):
+        note = note.replace(bad, "")
+    note = note.strip(" ：:，,")
+    if note and len(note) <= 80:
+        return f"{base}（{note}）"
+    return base
 
 
-def _fallback_text(facts: dict[str, Any]) -> str:
-    """模型不可用时的纯事实摘要（仍不含免责声明）。"""
-    gc = facts.get("gate_change") or {}
-    lines = [
-        f"盘前复盘 {facts.get('as_of')}（对比 {facts.get('previous_trading_day')}）",
-        f"门控：{gc.get('from') or '—'} → {gc.get('to') or '—'}",
-    ]
-    for r in facts.get("holdings") or []:
-        lines.append(
-            f"- {r.get('name')} {r.get('code')}：开{r.get('open')}/昨收{r.get('prev_close')} "
-            f"涨跌{r.get('chg_pct')}% · {r.get('hint')}"
-        )
-    focus = facts.get("focus") or {}
-    if focus.get("sell"):
-        lines.append("关注卖/减：" + "、".join(focus["sell"]))
-    if focus.get("add"):
-        lines.append("可加（非红灯）：" + "、".join(focus["add"]))
-    return "\n".join(lines)
-
-
-def _flash_body(facts: dict[str, Any]) -> tuple[str, str]:
-    """deepseek-flash 生成简洁正文；失败回退事实摘要。返回 (text, path)。"""
+def _fmt_px(v: Any) -> str:
+    if v is None or v == "":
+        return "—"
     try:
-        from .llm_client import chat_text, llm_ready
-        from .llm_roles import model_name, resolve
+        return f"{float(v):.3f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return str(v)
 
-        if not llm_ready():
-            return _fallback_text(facts), "facts_fallback_no_llm"
-        spec = resolve("outer", "interactive")
-        system = (
-            "你是招财猫盘前复盘助手。只根据「事实」写简洁中文正文（约 300–500 字）；"
-            "必须点名持仓变化与门控变化；给出今日关注点（该卖/可加/持有）；"
-            "红灯压加仓不压卖出；禁止编造价格、成交、新闻或信号；"
-            "不要写免责声明；不要推荐具体下单指令以外的空话。"
+
+def _fmt_pct(v: Any) -> str:
+    if v is None or v == "":
+        return "—"
+    try:
+        return f"{float(v):+.2f}%"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def _row_reason(h: dict[str, Any], *, kind: str) -> str:
+    bits: list[str] = []
+    if h.get("evidence"):
+        bits.append(str(h["evidence"]))
+    y = h.get("y_action")
+    if y:
+        bits.append(f"昨收提示「{y}」")
+    if kind == "add" and h.get("open_vs_prev_pct") is not None:
+        bits.append(f"开盘相对昨收 {_fmt_pct(h.get('open_vs_prev_pct'))}")
+    if kind == "sell" and h.get("chg_pct") is not None:
+        bits.append(f"现价涨跌 {_fmt_pct(h.get('chg_pct'))}")
+    if h.get("gate_suppressed_add"):
+        bits.append("大环境偏弱，暂不加仓")
+    return "；".join(bits) if bits else "依据昨收提示与盘前行情"
+
+
+def build_premarket_sections(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    """能力返回的结构化分区（盘后总结等可复用同一风格）。"""
+    from .weixin_format import empty_placeholder
+
+    holdings = [h for h in (facts.get("holdings") or []) if isinstance(h, dict)]
+    pre = facts.get("premarket") or {}
+    climate = _climate_plain(pre.get("liquidity_gate"), str(pre.get("gate_note") or ""))
+
+    sell_rows = [h for h in holdings if h.get("bucket") == "sell"]
+    add_rows = [h for h in holdings if h.get("bucket") == "add"]
+    hold_rows = [h for h in holdings if h.get("bucket") == "hold"]
+
+    if sell_rows and add_rows:
+        conclusion = f"{climate}。有标的可考虑减仓，也有标的具备加仓条件，先分清优先级。"
+    elif sell_rows:
+        conclusion = f"{climate}。今天优先处理该减/该卖的持仓。"
+    elif add_rows:
+        conclusion = f"{climate}。在风险可控前提下，可关注具备加仓条件的标的。"
+    elif holdings:
+        conclusion = f"{climate}。持仓以观望为主，今天先盯关键价位与强弱。"
+    else:
+        conclusion = f"{climate}。当前账户无持仓记录。"
+
+    def _action_items(rows: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for h in rows:
+            name = str(h.get("name") or "")
+            code = str(h.get("code") or "")
+            reason = _row_reason(h, kind=kind)
+            if kind == "add":
+                cond_bits = []
+                if h.get("open") is not None:
+                    cond_bits.append(f"参考开盘价 {_fmt_px(h.get('open'))}")
+                if h.get("prev_close") is not None:
+                    cond_bits.append(f"昨收 {_fmt_px(h.get('prev_close'))}")
+                out.append(
+                    {
+                        "name": name,
+                        "code": code,
+                        "action": "可加仓",
+                        "reason": reason,
+                        "condition": "，".join(cond_bits),
+                    }
+                )
+            elif kind == "sell":
+                out.append(
+                    {
+                        "name": name,
+                        "code": code,
+                        "action": "该卖/减仓",
+                        "reason": reason,
+                    }
+                )
+            else:
+                out.append(
+                    {
+                        "name": name,
+                        "code": code,
+                        "action": "继续持有",
+                        "reason": reason,
+                    }
+                )
+        return out
+
+    watch: list[str] = []
+    for t in (pre.get("overnight_evidence") or [])[:5]:
+        watch.append(str(t)[:120])
+    for h in holdings:
+        ov = h.get("open_vs_prev_pct")
+        if ov is None:
+            continue
+        try:
+            if abs(float(ov)) >= 1.5:
+                watch.append(
+                    f"{h.get('name')}({h.get('code')}) 开盘相对昨收 {_fmt_pct(ov)}，留意开盘后强弱"
+                )
+        except (TypeError, ValueError):
+            pass
+    prev = facts.get("prev_close") or {}
+    for ev in (prev.get("intraday_events") or [])[:4]:
+        if not isinstance(ev, dict):
+            continue
+        bit = (ev.get("text") or "").strip()
+        if bit:
+            watch.append(f"昨盘中·{ev.get('code') or ''} {bit}"[:120])
+
+    compare_rows: list[list[str]] = []
+    for h in holdings:
+        compare_rows.append(
+            [
+                f"{h.get('name') or ''}({h.get('code')})",
+                _fmt_px(h.get("prev_close")),
+                _fmt_px(h.get("open") if h.get("open") is not None else h.get("last")),
+                _fmt_pct(h.get("open_vs_prev_pct")),
+            ]
         )
-        user = (
-            "请写盘前复盘正文。\n\n【事实】\n"
-            + _facts_for_prompt(facts)
-            + "\n\n输出结构建议：①一句话总览 ②门控变化 ③持仓要点 ④今日关注与行动提示。"
-        )
-        text = chat_text(
-            system=system,
-            user=user,
-            model=model_name(spec),
-            temperature=0.2,
-            timeout=min(45.0, spec.timeout_s + 20),
-        )
-        body = (text or "").strip()
-        if not body:
-            return _fallback_text(facts), "facts_fallback_empty"
-        # 去掉可能夹带的免责声明
-        from .schema import DISCLAIMER
 
-        if DISCLAIMER in body:
-            body = body.replace(DISCLAIMER, "").strip()
-        return body, "flash"
-    except Exception:  # noqa: BLE001
-        return _fallback_text(facts), "facts_fallback_error"
+    empty = empty_placeholder()
+    return [
+        {"key": "conclusion", "title": "今日结论一句话", "body": conclusion},
+        {
+            "key": "add",
+            "title": "该买/可加仓",
+            "items": _action_items(add_rows, "add"),
+            "empty_text": empty,
+        },
+        {
+            "key": "sell",
+            "title": "该卖/减仓",
+            "items": _action_items(sell_rows, "sell"),
+            "empty_text": empty,
+        },
+        {
+            "key": "hold",
+            "title": "继续持有",
+            "items": _action_items(hold_rows, "hold"),
+            "empty_text": empty,
+        },
+        {
+            "key": "watch",
+            "title": "今天重点关注",
+            "items": watch,
+            "empty_text": empty,
+        },
+        {
+            "key": "compare",
+            "title": "昨收 vs 今开 对比",
+            "kind": "table",
+            "headers": ["标的", "昨收", "今开/盘前", "变化"],
+            "rows": compare_rows,
+            "empty_text": empty,
+        },
+    ]
 
 
-def _persist(facts: dict[str, Any], text: str, *, path_tag: str) -> dict[str, str]:
+def format_premarket_text(
+    facts: dict[str, Any],
+    sections: list[dict[str, Any]] | None = None,
+) -> str:
+    """结构化分区 → 微信可读正文（无免责声明、无内部术语）。"""
+    from .weixin_format import format_weixin_message
+
+    secs = sections if sections is not None else build_premarket_sections(facts)
+    day = facts.get("as_of") or ""
+    prev = facts.get("previous_trading_day") or "—"
+    title = f"盘前复盘 {day}"
+    footer = f"上一交易日：{prev}"
+    if facts.get("quote_provider"):
+        footer += f" · 行情：{facts.get('quote_provider')}"
+    return format_weixin_message(title=title, sections=secs, footer=footer)
+
+
+def _persist(
+    facts: dict[str, Any],
+    text: str,
+    *,
+    path_tag: str,
+    sections: list[dict[str, Any]] | None = None,
+) -> dict[str, str]:
     day = str(facts.get("as_of") or _today())
     d = _premarket_dir()
     payload = {
@@ -364,15 +475,15 @@ def _persist(facts: dict[str, Any], text: str, *, path_tag: str) -> dict[str, st
         "tenant_id": facts.get("tenant_id"),
         "text_path": path_tag,
         "text": text,
+        "sections": sections or [],
         "facts": facts,
     }
     json_path = d / f"{day}.json"
     md_path = d / f"{day}.md"
     latest_md = d / "latest.md"
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    md = f"# 盘前复盘 {day}\n\n{text}\n"
-    md_path.write_text(md, encoding="utf-8")
-    latest_md.write_text(md, encoding="utf-8")
+    md_path.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+    latest_md.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
     return {"json": str(json_path), "md": str(md_path), "latest_md": str(latest_md)}
 
 
@@ -384,25 +495,59 @@ def _notify_owner_key(owner: str) -> str:
     return (owner or "").strip() or primary_owner()
 
 
-def _push_weixin(text: str, *, owner: str, title: str) -> dict[str, Any]:
+def _push_weixin(
+    text: str,
+    *,
+    owner: str,
+    title: str,
+    sections: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     from .notify import WeChatChannel, notify_blocked_for_guest, wechat_configured
     from .schema import DISCLAIMER
+    from .weixin_format import format_weixin_message, split_weixin_message
 
     if is_guest(owner) or notify_blocked_for_guest() or tenant.is_guest(resolve_tenant_id(owner)):
         return {"ok": False, "skipped": True, "reason": "游客不推送"}
     if not wechat_configured():
         return {"ok": False, "skipped": True, "reason": "未配置微信推送"}
     body = text.replace(DISCLAIMER, "").strip()
+    if sections and not body:
+        body = format_weixin_message(title=title, sections=sections).strip()
+    parts = split_weixin_message(body)
     own_key = _notify_owner_key(owner)
+    results: list[dict[str, Any]] = []
     try:
         from .notify_settings import effective_wechat
         from .weixin_clawbot import send_alert_text
 
         prov = (effective_wechat().get("provider") or "").strip().lower()
         if prov in ("openclaw-weixin", "openclaw_weixin", "openclaw", "weixin"):
-            return send_alert_text(body, title=title, owner=own_key)
+            for i, part in enumerate(parts):
+                r = send_alert_text(part, title=title if i == 0 else None, owner=own_key)
+                results.append({"ok": bool(r.get("ok")), "skipped": bool(r.get("skipped")), "part": i + 1})
+                if r.get("skipped") or not r.get("ok"):
+                    return {
+                        "ok": bool(r.get("ok")),
+                        "skipped": bool(r.get("skipped")),
+                        "reason": r.get("reason"),
+                        "parts": len(parts),
+                        "sent_parts": i,
+                        "channel": r.get("channel"),
+                        "provider": r.get("provider"),
+                        "results": results,
+                    }
+            return {
+                "ok": True,
+                "skipped": False,
+                "parts": len(parts),
+                "sent_parts": len(parts),
+                "channel": "wechat",
+                "provider": "openclaw-weixin",
+                "results": results,
+            }
     except Exception:  # noqa: BLE001
         pass
+    # 非 clawbot：整段一次（旧通道）
     return WeChatChannel().send_text(body, title=title)
 
 
@@ -467,10 +612,12 @@ def _run_premarket_review_body(
         }
 
     facts = collect_premarket_facts(owner, as_of=day)
-    text, path_tag = _flash_body(facts)
+    sections = build_premarket_sections(facts)
+    path_tag = "sections"
+    text = format_premarket_text(facts, sections)
     paths_out: dict[str, str] = {}
     if persist:
-        paths_out = _persist(facts, text, path_tag=path_tag)
+        paths_out = _persist(facts, text, path_tag=path_tag, sections=sections)
 
     notify_out: dict[str, Any] | None = None
     if notify:
@@ -478,7 +625,7 @@ def _run_premarket_review_body(
             notify_out = {"ok": False, "skipped": True, "reason": "游客不推送"}
         else:
             title = f"盘前复盘 {day}"
-            notify_out = _push_weixin(text, owner=owner, title=title)
+            notify_out = _push_weixin(text, owner=owner, title=title, sections=sections)
     else:
         notify_out = {"ok": True, "skipped": True, "reason": "notify=false"}
 
@@ -494,6 +641,7 @@ def _run_premarket_review_body(
         "holdings": facts.get("holdings"),
         "prev_close": facts.get("prev_close"),
         "premarket": facts.get("premarket"),
+        "sections": sections,
         "text_path": path_tag,
         "paths": paths_out,
         "notify": notify_out,
