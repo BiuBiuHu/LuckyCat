@@ -188,6 +188,8 @@ def test_run_premarket_returns_text_and_data(
     assert "【今日结论一句话】" in out["text"]
     assert "贵州茅台" in out["text"]
     assert "1700" in out["text"]
+    assert "昨收 1700 → 今开" in out["text"]
+    assert "|" not in out["text"]  # 禁止表格
     assert "门控" not in out["text"]
     assert out["data"]["sections"]
     assert [s["key"] for s in out["data"]["sections"]] == [

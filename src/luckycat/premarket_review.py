@@ -314,24 +314,37 @@ def _fmt_pct(v: Any) -> str:
         return str(v)
 
 
-def _row_reason(h: dict[str, Any], *, kind: str) -> str:
+def _row_reason(h: dict[str, Any], *, kind: str, compact: bool = False) -> str:
+    """精简理由：持仓多时只留动作依据一句。"""
+    y = h.get("y_action")
+    if compact:
+        if kind == "sell" and y:
+            return f"昨收「{y}」"
+        if kind == "add":
+            bits = []
+            if y:
+                bits.append(f"昨收「{y}」")
+            if h.get("open") is not None:
+                bits.append(f"开 {_fmt_px(h.get('open'))}")
+            return "，".join(bits) if bits else "具备加仓条件"
+        if y:
+            return f"昨收「{y}」"
+        return "观望"
     bits: list[str] = []
     ev = _scrub_user_text(str(h.get("evidence") or ""))
-    # 原始 evidence 常是「报价 last=…」技术串，改写成人话数字
     if ev and "报价" in ev and h.get("last") is not None:
         bits.append(f"现价 {_fmt_px(h.get('last'))}")
-    elif ev:
-        bits.append(ev[:80])
-    y = h.get("y_action")
+    elif ev and len(ev) <= 40:
+        bits.append(ev)
     if y:
-        bits.append(f"昨收提示「{y}」")
-    if kind == "add" and h.get("open_vs_prev_pct") is not None:
-        bits.append(f"开盘相对昨收 {_fmt_pct(h.get('open_vs_prev_pct'))}")
+        bits.append(f"昨收「{y}」")
+    if kind == "add" and h.get("open") is not None:
+        bits.append(f"参考开盘 {_fmt_px(h.get('open'))}")
     if kind == "sell" and h.get("chg_pct") is not None:
         bits.append(f"涨跌 {_fmt_pct(h.get('chg_pct'))}")
     if h.get("gate_suppressed_add"):
-        bits.append("大环境偏弱，暂不加仓")
-    return "；".join(bits) if bits else "依据昨收提示与盘前行情"
+        bits.append("大环境偏弱暂不加")
+    return "；".join(bits) if bits else "依据昨收与盘前行情"
 
 
 def build_premarket_sections(facts: dict[str, Any]) -> list[dict[str, Any]]:
@@ -341,67 +354,46 @@ def build_premarket_sections(facts: dict[str, Any]) -> list[dict[str, Any]]:
     holdings = [h for h in (facts.get("holdings") or []) if isinstance(h, dict)]
     pre = facts.get("premarket") or {}
     climate = _climate_plain(pre.get("liquidity_gate"), str(pre.get("gate_note") or ""))
+    compact = len(holdings) >= 4
 
     sell_rows = [h for h in holdings if h.get("bucket") == "sell"]
     add_rows = [h for h in holdings if h.get("bucket") == "add"]
     hold_rows = [h for h in holdings if h.get("bucket") == "hold"]
 
     if sell_rows and add_rows:
-        conclusion = f"{climate}。有标的可考虑减仓，也有标的具备加仓条件，先分清优先级。"
+        conclusion = f"{climate}。有减有加，先分清优先级。"
     elif sell_rows:
-        conclusion = f"{climate}。今天优先处理该减/该卖的持仓。"
+        conclusion = f"{climate}。今天优先处理该减/该卖。"
     elif add_rows:
-        conclusion = f"{climate}。在风险可控前提下，可关注具备加仓条件的标的。"
+        conclusion = f"{climate}。可关注具备加仓条件的标的。"
     elif holdings:
-        conclusion = f"{climate}。持仓以观望为主，今天先盯关键价位与强弱。"
+        conclusion = f"{climate}。持仓以观望为主。"
     else:
-        conclusion = f"{climate}。当前账户无持仓记录。"
+        conclusion = f"{climate}。当前账户无持仓。"
 
     def _action_items(rows: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for h in rows:
             name = str(h.get("name") or "")
             code = str(h.get("code") or "")
-            reason = _row_reason(h, kind=kind)
-            if kind == "add":
-                cond_bits = []
-                if h.get("open") is not None:
-                    cond_bits.append(f"参考开盘价 {_fmt_px(h.get('open'))}")
-                if h.get("prev_close") is not None:
-                    cond_bits.append(f"昨收 {_fmt_px(h.get('prev_close'))}")
-                out.append(
-                    {
-                        "name": name,
-                        "code": code,
-                        "action": "可加仓",
-                        "reason": reason,
-                        "condition": "，".join(cond_bits),
-                    }
-                )
-            elif kind == "sell":
-                out.append(
-                    {
-                        "name": name,
-                        "code": code,
-                        "action": "该卖/减仓",
-                        "reason": reason,
-                    }
-                )
-            else:
-                out.append(
-                    {
-                        "name": name,
-                        "code": code,
-                        "action": "继续持有",
-                        "reason": reason,
-                    }
-                )
+            reason = _row_reason(h, kind=kind, compact=compact or kind == "hold")
+            action = {"add": "可加仓", "sell": "减仓", "hold": "持有"}.get(kind, "持有")
+            item: dict[str, Any] = {
+                "name": name,
+                "code": "" if compact or kind == "hold" else code,
+                "action": action,
+                "reason": reason,
+                "compact": compact or kind == "hold",
+            }
+            if kind == "add" and not compact and h.get("open") is not None:
+                item["condition"] = f"开盘参考 {_fmt_px(h.get('open'))}"
+            out.append(item)
         return out
 
     watch: list[str] = []
-    for t in (pre.get("overnight_evidence") or [])[:5]:
-        bit = _scrub_user_text(str(t)[:120])
-        if bit:
+    for t in (pre.get("overnight_evidence") or [])[:3]:
+        bit = _scrub_user_text(str(t)[:90])
+        if bit and "大环境有变化" not in bit:
             watch.append(bit)
     for h in holdings:
         ov = h.get("open_vs_prev_pct")
@@ -409,33 +401,29 @@ def build_premarket_sections(facts: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         try:
             if abs(float(ov)) >= 1.5:
-                watch.append(
-                    f"{h.get('name')}({h.get('code')}) 开盘相对昨收 {_fmt_pct(ov)}，留意开盘后强弱"
-                )
+                watch.append(f"{h.get('name')} 开盘 {_fmt_pct(ov)}，留意强弱")
         except (TypeError, ValueError):
             pass
     prev = facts.get("prev_close") or {}
-    for ev in (prev.get("intraday_events") or [])[:4]:
+    for ev in (prev.get("intraday_events") or [])[:3]:
         if not isinstance(ev, dict):
             continue
-        bit = _scrub_user_text((ev.get("text") or "").strip())
-        if not bit:
+        raw = (ev.get("text") or "").strip()
+        bit = _scrub_user_text(raw)
+        if not bit or "大环境有变化" in bit or "大环境变化" in bit:
             continue
-        # 跳过仍含内部味道或空替换后无意义的条目
-        if "大环境变化" in bit and "→" not in str(ev.get("text") or ""):
-            pass
-        code = ev.get("code") or ""
-        watch.append(f"昨盘中·{code} {bit}"[:120])
+        name = (ev.get("name") or ev.get("code") or "").strip()
+        short = bit[:70]
+        watch.append(f"昨盘中·{name} {short}" if name else f"昨盘中·{short}")
+    watch = watch[:6]
 
-    compare_rows: list[list[str]] = []
+    compare_items: list[str] = []
     for h in holdings:
-        compare_rows.append(
-            [
-                f"{h.get('name') or ''}({h.get('code')})",
-                _fmt_px(h.get("prev_close")),
-                _fmt_px(h.get("open") if h.get("open") is not None else h.get("last")),
-                _fmt_pct(h.get("open_vs_prev_pct")),
-            ]
+        name = str(h.get("name") or h.get("code") or "标的")
+        open_px = h.get("open") if h.get("open") is not None else h.get("last")
+        compare_items.append(
+            f"{name} 昨收 {_fmt_px(h.get('prev_close'))} → 今开 {_fmt_px(open_px)}"
+            f"（{_fmt_pct(h.get('open_vs_prev_pct'))}）"
         )
 
     empty = empty_placeholder()
@@ -468,9 +456,7 @@ def build_premarket_sections(facts: dict[str, Any]) -> list[dict[str, Any]]:
         {
             "key": "compare",
             "title": "昨收 vs 今开 对比",
-            "kind": "table",
-            "headers": ["标的", "昨收", "今开/盘前", "变化"],
-            "rows": compare_rows,
+            "items": compare_items,
             "empty_text": empty,
         },
     ]
@@ -488,8 +474,6 @@ def format_premarket_text(
     prev = facts.get("previous_trading_day") or "—"
     title = f"盘前复盘 {day}"
     footer = f"上一交易日：{prev}"
-    if facts.get("quote_provider"):
-        footer += f" · 行情：{facts.get('quote_provider')}"
     text = format_weixin_message(title=title, sections=secs, footer=footer)
     return _scrub_user_text(text, trim_edges=False)
 
@@ -558,8 +542,16 @@ def _push_weixin(
         prov = (effective_wechat().get("provider") or "").strip().lower()
         if prov in ("openclaw-weixin", "openclaw_weixin", "openclaw", "weixin"):
             for i, part in enumerate(parts):
-                r = send_alert_text(part, title=title if i == 0 else None, owner=own_key)
-                results.append({"ok": bool(r.get("ok")), "skipped": bool(r.get("skipped")), "part": i + 1})
+                # 正文已含标题；勿再叠 title，避免无谓超长
+                r = send_alert_text(part, title=None, owner=own_key)
+                results.append(
+                    {
+                        "ok": bool(r.get("ok")),
+                        "skipped": bool(r.get("skipped")),
+                        "part": i + 1,
+                        "chars": len(part),
+                    }
+                )
                 if r.get("skipped") or not r.get("ok"):
                     return {
                         "ok": bool(r.get("ok")),
@@ -567,6 +559,8 @@ def _push_weixin(
                         "reason": r.get("reason"),
                         "parts": len(parts),
                         "sent_parts": i,
+                        "chars": [len(p) for p in parts],
+                        "text_chars": len(body),
                         "channel": r.get("channel"),
                         "provider": r.get("provider"),
                         "results": results,
@@ -576,6 +570,8 @@ def _push_weixin(
                 "skipped": False,
                 "parts": len(parts),
                 "sent_parts": len(parts),
+                "chars": [len(p) for p in parts],
+                "text_chars": len(body),
                 "channel": "wechat",
                 "provider": "openclaw-weixin",
                 "results": results,

@@ -30,7 +30,11 @@ GUEST_DENIED = "游客账号不开放微信顾问。"
 _DEFAULT_MAX_IN = 800
 _DEFAULT_MAX_OUT = 1200
 _DEFAULT_RATE_PER_MIN = 6
-_CHUNK = 700
+# 与 weixin_format 对齐：ilink 社区可靠上限约 2k，勿再用过紧的 700
+try:
+    from .weixin_format import DEFAULT_CHUNK_CHARS as _CHUNK
+except Exception:  # noqa: BLE001
+    _CHUNK = 2000
 
 _TZ = timezone(timedelta(hours=8))
 _lock = threading.Lock()
