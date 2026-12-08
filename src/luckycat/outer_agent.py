@@ -19,9 +19,11 @@ _OUTER_SYSTEM = """你是 LuckyCat 最外层助手。facts 里是已经核对过
 把代码收成交易所代码时调用 normalize_code。查持仓或关注列表时调用 lookup_symbol。
 查今天以外的某一个公历日期时调用 trading_day。不要编造日期、代码和持仓。
 
+会话消息历史（若有）与上一轮识图提取/待确认方案都属于同一对话，必须沿用，不要装作没见过截图或清单。
 若会话带有图片：可用 image_recognize 识别截图（可带 focus 追问缺字段，同一轮最多 3 次）。
 更新用户自己的持仓时用 update_portfolio（upsert/delete/replace/set_cash）；撤销用 undo_portfolio。
 整仓替换、大改动、缺股数/成本等含糊信息时：先用文字向用户确认，用户同意后再调用并设 confirmed=true；不要猜测、不要擅自写入。
+若用户回复「确认 / 同意 / 整仓替换 / 没错」等，且历史或 pending_update 已有待执行的持仓方案：立刻调用 update_portfolio（action 与 positions 按方案），confirmed=true；不要再问「你有哪些持仓」，不要要求用户重发截图或重打清单。
 工具不会改其他用户持仓。微信回复不要附加免责声明。
 
 工具调用结束后，只输出一个 JSON 对象：
@@ -29,8 +31,8 @@ _OUTER_SYSTEM = """你是 LuckyCat 最外层助手。facts 里是已经核对过
 或
 {"action":"handoff","intent":"chat|portfolio_review|deep_symbol|macro_only|out_of_scope","reason":"...","symbols":[],"decision":true,"scope":"named|holdings|watchlist|all"}
 
-只靠 facts 和工具就能回答的问题用 reply，不要进入分析。
-复盘、深研、买卖建议、流动性门控用 handoff。持仓增删改、识图核对、撤销用 reply（配合工具）。
+只靠 facts、历史和工具就能回答的问题用 reply，不要进入分析。
+复盘、深研、买卖建议、流动性门控用 handoff。持仓增删改、识图核对、确认写入、撤销用 reply（配合工具）。
 身份和闲聊用 reply。不确定时 handoff 且 intent 用 chat。"""
 
 _INTENTS = frozenset({"chat", "portfolio_review", "deep_symbol", "macro_only", "out_of_scope"})
@@ -189,6 +191,24 @@ def _active_tools(*, has_images: bool, has_owner: bool) -> list[dict[str, Any]]:
     return tools
 
 
+def _history_messages(history: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """把近 N 轮 user/assistant 文本塞进模型上下文（截断过长内容）。"""
+    out: list[dict[str, Any]] = []
+    for row in history or []:
+        if not isinstance(row, dict):
+            continue
+        role = str(row.get("role") or "").strip()
+        if role not in {"user", "assistant"}:
+            continue
+        content = str(row.get("content") or "").strip()
+        if not content:
+            continue
+        if len(content) > 3500:
+            content = content[:3490].rstrip() + "\n…(已截断)"
+        out.append({"role": role, "content": content})
+    return out
+
+
 def run_outer_agent(
     query: str,
     *,
@@ -197,10 +217,13 @@ def run_outer_agent(
     complete: CompleteFn | None = None,
     owner: str | None = None,
     image_session_id: str | None = None,
+    history: list[dict[str, Any]] | None = None,
+    pending_update: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """跑最外层。complete 只在测试里替换模型。
 
     owner：持仓工具作用域；image_session_id：会话临时图，先自动识图再交给模型。
+    history：同一会话近 N 轮消息；pending_update：待确认的持仓变更方案。
     """
     packet = empty_packet()
     ctx: dict[str, Any] = {
@@ -265,12 +288,34 @@ def run_outer_agent(
             f"{user_content}\n\n[自动识图失败] {auto_vision.get('error')}"
         ).strip()
 
+    pending = pending_update if isinstance(pending_update, dict) else None
+    if pending and pending.get("positions"):
+        packet["pending_update"] = {
+            "action": pending.get("action") or "replace",
+            "positions": pending.get("positions"),
+            "cash_cny": pending.get("cash_cny"),
+            "reason": pending.get("reason") or "",
+            "source": pending.get("source") or "",
+        }
+        user_content = (
+            f"{user_content}\n\n[待确认持仓方案 pending_update]\n"
+            + json.dumps(packet["pending_update"], ensure_ascii=False)[:2500]
+        ).strip()
+
+    prior = _history_messages(history)
+    system_content = _OUTER_SYSTEM + "\n\nfacts=" + json.dumps(packet, ensure_ascii=False)
+    if prior:
+        system_content += (
+            f"\n\n已附带近 {len(prior)} 条会话历史；确认类回复请承接其中的识图/变更方案。"
+        )
+
     spec = resolve("outer", profile)
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
-            "content": _OUTER_SYSTEM + "\n\nfacts=" + json.dumps(packet, ensure_ascii=False),
+            "content": system_content,
         },
+        *prior,
         {"role": "user", "content": user_content},
     ]
     caller = complete

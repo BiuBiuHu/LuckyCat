@@ -98,6 +98,38 @@ def test_outer_agent_hands_analysis_off() -> None:
     assert out["facts"]["ambient"]["as_of"]
 
 
+def test_outer_agent_includes_history_and_pending() -> None:
+    seen: dict = {}
+
+    def complete(messages, _tools):  # noqa: ANN001
+        seen["messages"] = messages
+        return {
+            "content": json.dumps(
+                {"action": "reply", "text": "已按待确认方案写入。"},
+                ensure_ascii=False,
+            )
+        }
+
+    out = run_outer_agent(
+        "确认",
+        complete=complete,
+        history=[
+            {"role": "user", "content": "附图持仓"},
+            {"role": "assistant", "content": "请确认整仓替换"},
+        ],
+        pending_update={
+            "action": "replace",
+            "positions": [{"code": "002625.SZ", "name": "光启技术", "shares": 800, "cost": 19.1}],
+            "reason": "截图",
+        },
+    )
+    assert out["action"] == "reply"
+    roles = [m["role"] for m in seen["messages"]]
+    assert roles[:3] == ["system", "user", "assistant"]
+    assert any("pending_update" in str(m.get("content") or "") for m in seen["messages"])
+    assert any("请确认整仓替换" in str(m.get("content") or "") for m in seen["messages"])
+
+
 def test_offline_date_uses_clock_tool(monkeypatch) -> None:  # noqa: ANN001
     fixed = datetime(2026, 12, 3, 8, 42, tzinfo=TZ)
     monkeypatch.setattr("luckycat.agent_tools._now", lambda now=None: fixed)

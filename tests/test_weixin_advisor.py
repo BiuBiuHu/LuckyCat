@@ -157,3 +157,160 @@ def test_outer_reply_short_circuits(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         out = wa.run_weixin_advisor(owner="bob", text="今天是交易日吗")
     assert out["path"] == "outer_reply"
     assert "交易日" in out["assistant_text"]
+
+
+def test_history_passed_to_outer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """同一 wx-<owner> 会话要把近轮历史传给外层，确认语不能当新会话。"""
+    from luckycat import paths
+    from luckycat import weixin_advisor as wa
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    cid = wa.weixin_conversation_id("alice")
+    d = tmp_path / "conversations" / cid
+    d.mkdir(parents=True)
+    (d / "messages.ndjson").write_text(
+        '{"ts":"t1","role":"user","content":"请识别附图\\n[附图]\\n[识图提取]\\n光启 800股"}\n'
+        '{"ts":"t2","role":"assistant","content":"请确认后整仓替换写入"}\n',
+        encoding="utf-8",
+    )
+    captured: dict = {}
+
+    def fake_outer(query, **kwargs):  # noqa: ANN001
+        captured["query"] = query
+        captured["history"] = kwargs.get("history")
+        captured["pending_update"] = kwargs.get("pending_update")
+        return {"action": "reply", "reply": "已按上表写入。", "intent": "chat", "facts": {"lookups": []}}
+
+    with patch("luckycat.outer_agent.run_outer_agent", side_effect=fake_outer):
+        out = wa.run_weixin_advisor(owner="alice", text="确认")
+    assert out["ok"] is True
+    assert out["conversation_id"] == "wx-alice"
+    assert captured["query"] == "确认"
+    assert captured["history"] and any("识图提取" in m["content"] for m in captured["history"])
+    assert out["timing"]["history_msgs"] >= 2
+
+
+def test_confirm_applies_pending_not_holdings_flash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """有 pending 时回复确认应写入，绝不能走 holdings_list/flash。"""
+    from luckycat import paths
+    from luckycat import weixin_advisor as wa
+    from luckycat.portfolio_store import write_portfolio_for
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    monkeypatch.setenv("LUCKYCAT_AUTH_USER", "alice")
+    write_portfolio_for(
+        "alice",
+        {
+            "cash_cny": 1000,
+            "positions": [
+                {"code": "000001.SZ", "name": "旧票", "shares": 100, "cost": 10.0},
+            ],
+        },
+    )
+    cid = wa.weixin_conversation_id("alice")
+    wa._ensure_conv_meta(cid, "alice")
+    wa.set_pending_portfolio_update(
+        cid,
+        {
+            "action": "replace",
+            "positions": [
+                {"code": "002625.SZ", "name": "光启技术", "shares": 800, "cost": 19.157},
+                {"code": "300058.SZ", "name": "蓝色光标", "shares": 600, "cost": 12.589},
+            ],
+            "cash_cny": None,
+            "reason": "测试待确认",
+            "source": "test",
+        },
+    )
+
+    with patch(
+        "luckycat.outer_agent.run_outer_agent",
+        return_value={
+            "action": "reply",
+            "reply": "我这边没有待确认的持仓变更记录",
+            "intent": "chat",
+            "facts": {"lookups": []},
+        },
+    ), patch.object(wa, "_flash_phrase", return_value="你有哪些持仓？"), patch.object(
+        wa, "_holdings_snapshot_text", return_value="持仓共 1 只"
+    ):
+        out = wa.run_weixin_advisor(owner="alice", text="确认")
+
+    assert out["path"] == "confirm_pending_apply"
+    assert "你有哪些持仓" not in out["assistant_text"]
+    assert "holdings_flash" != out["path"]
+    assert wa.get_pending_portfolio_update(cid) is None
+    from luckycat.portfolio_store import load_portfolio_for
+
+    codes = [p["code"] for p in load_portfolio_for("alice").get("positions") or []]
+    assert codes == ["002625.SZ", "300058.SZ"]
+
+
+def test_confirm_without_pending_skips_flash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from luckycat import paths
+    from luckycat import weixin_advisor as wa
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    with patch(
+        "luckycat.outer_agent.run_outer_agent",
+        return_value={
+            "action": "handoff",
+            "intent": "portfolio_review",
+            "reply": None,
+            "facts": {"lookups": []},
+        },
+    ), patch.object(wa, "_flash_phrase", return_value="你当前有哪些持仓呢？"):
+        out = wa.run_weixin_advisor(owner="alice", text="确认")
+    assert out["path"] == "confirm_missing_pending"
+    assert "你当前有哪些持仓" not in out["assistant_text"]
+
+
+def test_image_turn_saves_pending_from_structured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from luckycat import paths
+    from luckycat import weixin_advisor as wa
+
+    monkeypatch.setattr(paths, "INTERNAL", tmp_path)
+    outer = {
+        "action": "reply",
+        "reply": "请确认后写入",
+        "intent": "chat",
+        "facts": {
+            "lookups": [
+                {
+                    "tool": "image_recognize",
+                    "arguments": {"auto": True},
+                    "result": {
+                        "ok": True,
+                        "text": "光启技术 800股",
+                        "structured": {
+                            "positions": [
+                                {
+                                    "code": "002625.SZ",
+                                    "name": "光启技术",
+                                    "shares": 800,
+                                    "cost": 19.157,
+                                }
+                            ]
+                        },
+                    },
+                }
+            ]
+        },
+    }
+    with patch("luckycat.outer_agent.run_outer_agent", return_value=outer):
+        out = wa.run_weixin_advisor(owner="alice", text="看图", image_session_id="sess1")
+    assert out["path"] == "outer_image_reply"
+    pending = wa.get_pending_portfolio_update("wx-alice")
+    assert pending and pending["positions"][0]["code"] == "002625.SZ"
+    # 用户消息应写入识图提取，供下一轮历史使用
+    nd = (tmp_path / "conversations" / "wx-alice" / "messages.ndjson").read_text(
+        encoding="utf-8"
+    )
+    assert "[识图提取]" in nd
+    assert "光启技术" in nd
