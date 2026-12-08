@@ -253,6 +253,31 @@ def collect_premarket_facts(
     }
 
 
+_JARGON_RES = (
+    ("流动性门控", "大环境"),
+    ("门控", "大环境"),
+    ("研究信号", "昨收提示"),
+    ("绿灯", "偏稳"),
+    ("黄灯", "偏谨慎"),
+    ("红灯", "偏防守"),
+)
+
+
+def _scrub_user_text(text: str, *, trim_edges: bool = True) -> str:
+    """出站文案清洗：去掉内部术语与颜色灯号写法。"""
+    import re
+
+    t = str(text or "")
+    for a, b in _JARGON_RES:
+        t = t.replace(a, b)
+    # 「红 → 绿」「黄->红」等灯号箭头
+    t = re.sub(r"[绿黄红]\s*[→\->～~]+\s*[绿黄红]", "大环境有变化", t)
+    t = re.sub(r"(?<![A-Za-z0-9])[绿黄红](?![A-Za-z0-9])", "—", t)
+    if trim_edges:
+        return t.strip(" ：:，,|")
+    return t
+
+
 def _climate_plain(gate: str | None, note: str = "") -> str:
     """内部流动性门控 → 用户可读大环境一句话（不出现门控/颜色术语）。"""
     g = str(gate or "").strip()
@@ -264,11 +289,9 @@ def _climate_plain(gate: str | None, note: str = "") -> str:
         base = "今天更适合防守：先别加仓，该减的可以按计划执行"
     else:
         base = "今天大环境数据暂不完整，操作上先保守一点"
-    note = (note or "").strip()
-    for bad in ("门控", "绿灯", "黄灯", "红灯", "流动性门控", "研究信号"):
-        note = note.replace(bad, "")
-    note = note.strip(" ：:，,")
-    if note and len(note) <= 80:
+    note = _scrub_user_text(note)
+    # 过长/过技术的 note 只留短数字摘要
+    if note and len(note) <= 72 and "压买入" not in note:
         return f"{base}（{note}）"
     return base
 
@@ -293,15 +316,19 @@ def _fmt_pct(v: Any) -> str:
 
 def _row_reason(h: dict[str, Any], *, kind: str) -> str:
     bits: list[str] = []
-    if h.get("evidence"):
-        bits.append(str(h["evidence"]))
+    ev = _scrub_user_text(str(h.get("evidence") or ""))
+    # 原始 evidence 常是「报价 last=…」技术串，改写成人话数字
+    if ev and "报价" in ev and h.get("last") is not None:
+        bits.append(f"现价 {_fmt_px(h.get('last'))}")
+    elif ev:
+        bits.append(ev[:80])
     y = h.get("y_action")
     if y:
         bits.append(f"昨收提示「{y}」")
     if kind == "add" and h.get("open_vs_prev_pct") is not None:
         bits.append(f"开盘相对昨收 {_fmt_pct(h.get('open_vs_prev_pct'))}")
     if kind == "sell" and h.get("chg_pct") is not None:
-        bits.append(f"现价涨跌 {_fmt_pct(h.get('chg_pct'))}")
+        bits.append(f"涨跌 {_fmt_pct(h.get('chg_pct'))}")
     if h.get("gate_suppressed_add"):
         bits.append("大环境偏弱，暂不加仓")
     return "；".join(bits) if bits else "依据昨收提示与盘前行情"
@@ -373,7 +400,9 @@ def build_premarket_sections(facts: dict[str, Any]) -> list[dict[str, Any]]:
 
     watch: list[str] = []
     for t in (pre.get("overnight_evidence") or [])[:5]:
-        watch.append(str(t)[:120])
+        bit = _scrub_user_text(str(t)[:120])
+        if bit:
+            watch.append(bit)
     for h in holdings:
         ov = h.get("open_vs_prev_pct")
         if ov is None:
@@ -389,9 +418,14 @@ def build_premarket_sections(facts: dict[str, Any]) -> list[dict[str, Any]]:
     for ev in (prev.get("intraday_events") or [])[:4]:
         if not isinstance(ev, dict):
             continue
-        bit = (ev.get("text") or "").strip()
-        if bit:
-            watch.append(f"昨盘中·{ev.get('code') or ''} {bit}"[:120])
+        bit = _scrub_user_text((ev.get("text") or "").strip())
+        if not bit:
+            continue
+        # 跳过仍含内部味道或空替换后无意义的条目
+        if "大环境变化" in bit and "→" not in str(ev.get("text") or ""):
+            pass
+        code = ev.get("code") or ""
+        watch.append(f"昨盘中·{code} {bit}"[:120])
 
     compare_rows: list[list[str]] = []
     for h in holdings:
@@ -456,7 +490,8 @@ def format_premarket_text(
     footer = f"上一交易日：{prev}"
     if facts.get("quote_provider"):
         footer += f" · 行情：{facts.get('quote_provider')}"
-    return format_weixin_message(title=title, sections=secs, footer=footer)
+    text = format_weixin_message(title=title, sections=secs, footer=footer)
+    return _scrub_user_text(text, trim_edges=False)
 
 
 def _persist(

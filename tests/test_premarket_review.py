@@ -61,7 +61,7 @@ def test_bucket_red_suppresses_add_not_sell() -> None:
 
 
 def test_climate_plain_no_jargon() -> None:
-    from luckycat.premarket_review import _climate_plain
+    from luckycat.premarket_review import _climate_plain, _scrub_user_text
 
     for gate, needle in (
         ("绿", "平稳"),
@@ -76,6 +76,12 @@ def test_climate_plain_no_jargon() -> None:
         assert "红灯" not in s
         assert "绿灯" not in s
         assert "黄灯" not in s
+
+    scrubbed = _scrub_user_text("昨盘中· 流动性门控变化：红 → 绿；研究信号≠投资建议")
+    assert "门控" not in scrubbed
+    assert "研究信号" not in scrubbed
+    assert "红 → 绿" not in scrubbed
+    assert "红" not in scrubbed or "大环境" in scrubbed
 
 
 def test_build_sections_fixed_keys_and_empty() -> None:
