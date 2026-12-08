@@ -145,7 +145,7 @@ def list_backups(owner: str) -> list[dict[str, str]]:
 
 
 def rollback_portfolio(owner: str, backup_name: str | None = None) -> Path:
-    """回滚到指定备份；默认最近一份。"""
+    """回滚到指定备份；默认最近一份（写前备份）。"""
     assert_owner_allowed(owner)
     backs = list_backups(owner)
     if not backs:
@@ -154,10 +154,13 @@ def rollback_portfolio(owner: str, backup_name: str | None = None) -> Path:
     src = backups_dir(owner) / name
     if not src.is_file():
         raise FileNotFoundError(f"备份不存在：{name}")
-    # 回滚前再备份当前
+    # 先读出要恢复的内容，再备份当前，最后写入（避免备份操作干扰选定文件）
+    payload = src.read_text(encoding="utf-8")
     with _lock:
         backup_portfolio(owner)
         target = portfolio_path(owner)
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, target)
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_text(payload, encoding="utf-8")
+        os.replace(tmp, target)
     return target

@@ -244,11 +244,12 @@ def format_advisor_reply(
     return body
 
 
-def _holdings_snapshot_text() -> str:
+def _holdings_snapshot_text(owner: str | None = None) -> str:
     """持仓快照（不强制刷新行情，避免拖慢微信）。"""
-    from .portfolio_view import load_portfolio, summarize_portfolio
+    from .portfolio_store import load_portfolio_for, primary_owner
+    from .portfolio_view import summarize_portfolio
 
-    snap = summarize_portfolio(load_portfolio())
+    snap = summarize_portfolio(load_portfolio_for(owner or primary_owner()))
     totals = snap.get("totals") or {}
     lines = [
         f"持仓共 {totals.get('position_count') or 0} 只",
@@ -291,16 +292,48 @@ def _flash_phrase(system: str, user: str, *, timeout: float = 20.0) -> str | Non
         return None
 
 
-def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+def _weixin_fast_answer(
+    query: str,
+    outer: dict[str, Any],
+    *,
+    owner: str | None = None,
+    has_images: bool = False,
+) -> tuple[str, str, dict[str, Any]]:
     """返回 (reply, path, meta)。禁止完整 LangGraph 持仓复盘；禁止门控摘要当答案。"""
     intent = str(outer.get("intent") or "chat")
     meta: dict[str, Any] = {"intent": intent, "include_gate_supplement": False}
 
+    # 工具已更新/撤销持仓：优先用工具摘要
+    facts_lookups = (outer.get("facts") or {}).get("lookups") or []
+    for item in reversed(list(facts_lookups)):
+        if not isinstance(item, dict):
+            continue
+        if item.get("tool") in ("update_portfolio", "undo_portfolio"):
+            res = item.get("result") or {}
+            if res.get("ok") and res.get("summary_text"):
+                return str(res["summary_text"]), f"tool_{item.get('tool')}", meta
+            if res.get("needs_confirmation") and res.get("message"):
+                preview = res.get("preview") or {}
+                lines = [str(res.get("message"))]
+                for p in preview.get("positions") or []:
+                    lines.append(
+                        f"- {p.get('name') or ''} {p.get('code')} "
+                        f"{p.get('shares')}股@{p.get('cost')}"
+                    )
+                return "\n".join(lines), "tool_needs_confirm", meta
+
+    # 有图时以外层 reply 为主（已含识图/工具结果）
+    if has_images and outer.get("action") == "reply" and str(outer.get("reply") or "").strip():
+        reply = str(outer["reply"]).strip()
+        if not _is_gate_only_blurb(reply):
+            return reply, "outer_image_reply", meta
+
     # 「持仓是什么」优先本地持仓快照：外层 lookup 可能空转，不能盖过真实 portfolio
-    if _looks_like_holdings_list_ask(query) or (
-        intent == "portfolio_review" and re.search(r"是什么|有哪些|列表|明细", query or "")
+    if (not has_images) and (
+        _looks_like_holdings_list_ask(query)
+        or (intent == "portfolio_review" and re.search(r"是什么|有哪些|列表|明细", query or ""))
     ):
-        facts = _holdings_snapshot_text()
+        facts = _holdings_snapshot_text(owner)
         return f"你当前持仓如下：\n{facts}", "holdings_list", meta
 
     if outer.get("action") == "reply" and str(outer.get("reply") or "").strip():
@@ -328,7 +361,7 @@ def _weixin_fast_answer(query: str, outer: dict[str, Any]) -> tuple[str, str, di
         return "流动性门控暂不可用，请稍后再问。", "macro_error", meta
 
     symbols = [str(c) for c in (outer.get("symbols") or []) if str(c).strip()]
-    facts = _holdings_snapshot_text()
+    facts = _holdings_snapshot_text(owner)
 
     if intent == "deep_symbol" and symbols:
         phrased = _flash_phrase(
@@ -405,14 +438,22 @@ def _persist_turn(conversation_id: str, *, user: str, assistant: str, extra: dic
         pass
 
 
-def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
-    """微信顾问：外层路由 + 快路径回答（默认不跑完整复盘图）。"""
+def run_weixin_advisor(
+    *,
+    owner: str,
+    text: str,
+    image_session_id: str | None = None,
+) -> dict[str, Any]:
+    """微信顾问：外层工具（识图/持仓）+ 快路径；默认不跑完整复盘图。"""
     t0 = time.monotonic()
     timing: dict[str, Any] = {"owner": owner}
+    has_images = bool(image_session_id)
 
     query = (text or "").strip()
-    if not query:
+    if not query and not has_images:
         return {"ok": False, "reason": "empty", "assistant_text": EMPTY_TEXT, "timing": timing}
+    if not query and has_images:
+        query = "请识别附图中的持仓信息，必要时向我确认后更新我的持仓。"
 
     limit = max_in_chars()
     if len(query) > limit:
@@ -423,12 +464,18 @@ def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
     mode = _chat_mode()
     timing["mode"] = mode
     timing["query_preview"] = query[:80]
+    timing["has_images"] = has_images
 
     t_outer = time.monotonic()
     try:
         from .outer_agent import run_outer_agent
 
-        outer = run_outer_agent(query, profile="interactive")
+        outer = run_outer_agent(
+            query,
+            profile="interactive",
+            owner=owner,
+            image_session_id=image_session_id,
+        )
     except Exception as e:  # noqa: BLE001
         timing["outer_s"] = round(time.monotonic() - t_outer, 3)
         timing["path"] = "outer_failed"
@@ -449,7 +496,9 @@ def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
     timing["outer_reason"] = str(outer.get("reason") or "")[:120]
 
     t_ans = time.monotonic()
-    raw_reply, path, meta = _weixin_fast_answer(query, outer)
+    raw_reply, path, meta = _weixin_fast_answer(
+        query, outer, owner=owner, has_images=has_images
+    )
     timing["answer_s"] = round(time.monotonic() - t_ans, 3)
     timing["path"] = path
     timing["intent"] = meta.get("intent") or outer.get("intent")
@@ -463,7 +512,7 @@ def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
     )
     _persist_turn(
         cid,
-        user=query,
+        user=query if not has_images else f"{query}\n[附图]",
         assistant=reply,
         extra={
             "intent": outer.get("intent"),
@@ -471,6 +520,7 @@ def run_weixin_advisor(*, owner: str, text: str) -> dict[str, Any]:
             "mode": mode,
             "outer_action": outer.get("action"),
             "outer_reason": str(outer.get("reason") or "")[:120],
+            "has_images": has_images,
         },
     )
     timing["total_s"] = round(time.monotonic() - t0, 3)
