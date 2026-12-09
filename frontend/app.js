@@ -81,6 +81,18 @@
     document.getElementById("foot").textContent = data.disclaimer || "";
   }
 
+  const GATE_TONE = { "绿": "绿（正常）", "黄": "黄（谨慎）", "红": "红（风险高）", "数据不足": "数据不足" };
+  function gateLabel(g) {
+    const v = String(g || "").trim();
+    if (!v) return "—";
+    return GATE_TONE[v] || v;
+  }
+  function gateDisplay(g) {
+    const v = String(g || "").trim();
+    if (!v) return "大环境风险 · —";
+    return "大环境风险 · " + (GATE_TONE[v] || v);
+  }
+
   function emptyRow(cols) {
     return `<tr><td colspan="${cols}">（无）</td></tr>`;
   }
@@ -89,7 +101,7 @@
     const g = board.liquidity_gate || "数据不足";
     const c = board.counts || {};
     document.getElementById("boardStats").innerHTML = `
-      <div class="stat"><div class="label">门控</div><div class="value"><span class="pill gate-${g}">${g}</span></div></div>
+      <div class="stat"><div class="label">大环境风险</div><div class="value"><span class="pill gate-${g}" title="绿=环境正常，可按信号操作；黄=偏谨慎，以持有观察为主，少加仓；红=风险高，不建议加仓，但需要卖出的仍然提示。">${gateLabel(g)}</span></div></div>
       <div class="stat"><div class="label">卖/减</div><div class="value">${c.sell || 0}</div></div>
       <div class="stat"><div class="label">加仓</div><div class="value">${c.add || 0}</div></div>
       <div class="stat"><div class="label">持有</div><div class="value">${c.hold || 0}</div></div>`;
@@ -149,7 +161,7 @@
                 : "hold"
           }">${c.action}</span>
           <span class="pill">置信 ${c.confidence || "—"}</span>
-          <span class="pill gate-${c.liquidity_gate || ""}">门控 ${c.liquidity_gate || "—"}</span>
+          <span class="pill gate-${c.liquidity_gate || ""}" title="绿=环境正常，可按信号操作；黄=偏谨慎，以持有观察为主，少加仓；红=风险高，不建议加仓，但需要卖出的仍然提示。">${gateDisplay(c.liquidity_gate)}</span>
         </div>
         <div class="code">浮盈亏 ${pct(ctx.pnl_pct)} · 成本 ${ctx.cost ?? "—"} · 股数 ${ctx.shares ?? "—"}</div>
         <div class="mono" style="margin-top:8px">${ev || "无证据"}</div>

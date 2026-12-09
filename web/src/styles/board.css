@@ -364,7 +364,7 @@
 /* T-54 watch + shadcn helpers */
 .follow-tag {
   display: inline-block;
-  margin-left: 6px;
+  margin-left: 0;
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 0.68rem;
@@ -372,6 +372,8 @@
   background: rgba(14, 107, 92, 0.12);
   color: var(--lc-accent);
   vertical-align: middle;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .watch-tabs { margin-bottom: 4px; }
 .watch-status-stats .sub {
@@ -380,4 +382,132 @@
   font-size: 0.78rem;
   color: var(--lc-muted);
   font-weight: 500;
+}
+
+/* 盯盘 / 同类信号表：列宽、徽章横排、窄屏卡片 */
+.symbol-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.symbol-cell-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.symbol-cell-top .name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.signal-badges {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.signal-row-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+.signal-board-table th,
+.signal-board-table td {
+  padding: 12px 10px;
+  vertical-align: middle;
+}
+.signal-board-table .col-symbol { min-width: 8.5rem; width: 10rem; }
+.signal-board-table .col-action { min-width: 12rem; width: 13.5rem; white-space: nowrap; }
+.signal-board-table .col-num { min-width: 4.5rem; white-space: nowrap; }
+.signal-board-table .col-sizing { min-width: 7rem; max-width: 9rem; }
+.signal-board-table .col-reason { min-width: 11rem; }
+.signal-board-table .col-ops { min-width: 9rem; white-space: nowrap; }
+.signal-board-table .sizing-line { max-width: 9rem; }
+.signal-board-panel .dash-table .one-liner,
+.signal-board-table .one-liner {
+  max-width: 16rem;
+}
+
+.signal-mobile-only { display: none; }
+.signal-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.signal-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  padding: 12px 14px;
+}
+.signal-card.empty {
+  color: var(--lc-muted);
+  font-size: 0.88rem;
+}
+.signal-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin-bottom: 10px;
+}
+.signal-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+}
+.signal-card-grid dt {
+  margin: 0;
+  color: var(--lc-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.signal-card-grid dd {
+  margin: 2px 0 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+.signal-card-more {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.signal-card-more summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--lc-accent);
+  margin-bottom: 8px;
+}
+.signal-card-more .signal-row-actions { margin-top: 10px; }
+.signal-card-chg { margin-top: 6px; }
+
+.dash-table td .pill + .pill,
+.hold-table td .pill + .pill {
+  margin-left: 0;
+}
+
+@media (max-width: 1024px) {
+  .signal-board-table { min-width: 1040px; }
+  .signal-desktop-only {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 768px) {
+  .signal-desktop-only { display: none; }
+  .signal-mobile-only { display: block; }
+  .signal-card-head .signal-badges {
+    flex-wrap: wrap;
+  }
 }
