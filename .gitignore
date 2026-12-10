@@ -45,6 +45,8 @@ internal/notify/*
 !internal/notify/.gitkeep
 data/paper-ledger/
 data/portfolio/
+data/market/
+data/ledger/
 logs/
 
 *.sqlite

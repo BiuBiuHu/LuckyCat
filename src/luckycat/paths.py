@@ -24,6 +24,12 @@ PROMPTS = REPO_ROOT / "docs" / "prompts" / "signal"
 PORTFOLIO_EXAMPLE = REPO_ROOT / "configs" / "portfolio.example.yaml"
 WATCHLIST_EXAMPLE = REPO_ROOT / "configs" / "watchlist.example.yaml"
 
+
+def market_dir() -> Path:
+    """日线 / 交易日历（行情是公共数据，所有用户共用）。LUCKYCAT_MARKET_DIR 可覆盖。"""
+    raw = (os.environ.get("LUCKYCAT_MARKET_DIR") or "").strip()
+    return Path(raw) if raw else REPO_ROOT / "data" / "market"
+
 # 名称 -> (上级名称, 相对路径)；上级为 None 表示相对用户根目录
 _SCOPED: dict[str, tuple[str | None, tuple[str, ...]]] = {
     "CONFIGS": (None, ("configs",)),
@@ -34,6 +40,8 @@ _SCOPED: dict[str, tuple[str | None, tuple[str, ...]]] = {
     "QUOTES_LATEST": ("INTERNAL", ("quotes", "latest.json")),
     "SIGNALS": ("DOCS", ("signals",)),
     "PORTFOLIO_BOARDS": ("DOCS", ("portfolio",)),
+    "LEDGER_DB": ("DATA", ("ledger", "signals.sqlite")),  # 信号台账（每个用户一份）
+    "EVALUATION": ("DOCS", ("evaluation",)),  # 信号评估报告
 }
 SCOPED_NAMES = frozenset(_SCOPED)
 

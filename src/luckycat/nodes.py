@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -1031,8 +1032,8 @@ def auditor(state: PipelineState) -> dict[str, Any]:
     return {"audit": result}
 
 
-def persist_signal(code: str, card: dict[str, Any], as_of: str) -> None:
-    """单票信号落盘。Postgres 为主，文件双写过渡。"""
+def persist_signal(code: str, card: dict[str, Any], as_of: str, *, mode: str | None = None) -> None:
+    """单票信号落盘。Postgres 为主，文件双写过渡；同时追加进信号台账（用于评估）。"""
     from .db import repos as db_repos
     from .db.config import write_files_enabled
     from .db.safe import db_write
@@ -1045,6 +1046,25 @@ def persist_signal(code: str, card: dict[str, Any], as_of: str) -> None:
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
     db_write(lambda s: db_repos.upsert_signal(s, code=code, as_of=as_of, payload=payload))
+    record_signal_ledger(payload, as_of, mode=mode)
+
+
+def record_signal_ledger(card: dict[str, Any], as_of: str, *, mode: str | None = None) -> str | None:
+    """信号追加进台账（只追加，评估用）；失败只返回错误文本，不影响看板。
+
+    LUCKYCAT_LEDGER=off 关闭。
+    """
+    if os.environ.get("LUCKYCAT_LEDGER", "").strip().lower() in ("off", "0", "false"):
+        return None
+    if not card.get("code"):
+        return None
+    try:
+        from .signal_ledger import SignalLedger, pipeline_signal
+
+        SignalLedger(paths.LEDGER_DB).record(pipeline_signal({**card, "as_of": as_of}, mode=mode))
+        return None
+    except Exception as e:  # noqa: BLE001
+        return f"ledger:{card.get('code')}:{e}"
 
 
 def accumulate_signal(state: PipelineState) -> dict[str, Any]:
@@ -1057,7 +1077,7 @@ def accumulate_signal(state: PipelineState) -> dict[str, Any]:
         card["run_id"] = getattr(rec, "run_id", None)
     signals[code] = card
     audits[code] = state.get("audit") or {}
-    persist_signal(code, card, state.get("as_of") or _today())
+    persist_signal(code, card, state.get("as_of") or _today(), mode=state.get("mode"))
     return {"signals": signals, "audits": audits, "signal": card}
 
 

@@ -110,7 +110,15 @@ def main(argv: list[str] | None = None) -> int:
         help="规范路径已存在时仍覆盖（危险；站长全局仓慎用）",
     )
 
+    from .cli_research import add_parsers as add_research_parsers
+
+    add_research_parsers(sub)
+
     args = p.parse_args(argv)
+    if args.cmd in ("data", "ledger", "eval"):
+        from .cli_research import dispatch
+
+        return dispatch(args)
     if args.cmd == "migrate-portfolios":
         from . import portfolio_store as pstore
 
