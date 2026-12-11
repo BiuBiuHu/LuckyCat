@@ -30,7 +30,11 @@ GUEST_DENIED = "游客账号不开放微信顾问。"
 _DEFAULT_MAX_IN = 800
 _DEFAULT_MAX_OUT = 1200
 _DEFAULT_RATE_PER_MIN = 6
-_CHUNK = 700
+# 与 weixin_format 对齐：ilink 社区可靠上限约 2k，勿再用过紧的 700
+try:
+    from .weixin_format import DEFAULT_CHUNK_CHARS as _CHUNK
+except Exception:  # noqa: BLE001
+    _CHUNK = 2000
 
 _TZ = timezone(timedelta(hours=8))
 _lock = threading.Lock()
@@ -737,6 +741,72 @@ def _run_weixin_advisor_body(
     timing["conversation_id"] = cid
     timing["history_msgs"] = len(history)
     timing["has_pending"] = bool(pending)
+
+    # 盘前复盘能力：对话与手动同一入口；正文回会话，不二次推送
+    from .capabilities import ensure_builtin_capabilities_loaded, run_capability
+    from .premarket_review import looks_like_premarket_ask
+
+    if (not has_images) and looks_like_premarket_ask(query):
+        t_pm = time.monotonic()
+        ensure_builtin_capabilities_loaded()
+        try:
+            pm = run_capability(
+                "premarket_review",
+                owner=owner,
+                force=False,
+                notify=False,
+                persist=True,
+            )
+        except Exception as e:  # noqa: BLE001
+            timing["premarket_s"] = round(time.monotonic() - t_pm, 3)
+            timing["path"] = "premarket_error"
+            reply = format_advisor_reply(f"盘前复盘失败：{str(e)[:160]}")
+            _persist_turn(cid, user=query, assistant=reply, extra={"error": str(e)[:200]})
+            timing["total_s"] = round(time.monotonic() - t0, 3)
+            log_latency(timing)
+            return {
+                "ok": False,
+                "reason": "premarket_error",
+                "assistant_text": reply,
+                "conversation_id": cid,
+                "timing": timing,
+            }
+        timing["premarket_s"] = round(time.monotonic() - t_pm, 3)
+        timing["path"] = "premarket_review"
+        timing["premarket_skipped"] = bool(pm.get("skipped"))
+        data = pm.get("data") or {}
+        reply = format_advisor_reply(str(pm.get("text") or pm.get("assistant_text") or "盘前复盘完成。"))
+        _persist_turn(
+            cid,
+            user=query,
+            assistant=reply,
+            extra={
+                "intent": "premarket_review",
+                "capability_id": "premarket_review",
+                "path": "premarket_review",
+                "mode": mode,
+                "as_of": data.get("as_of") or pm.get("as_of"),
+                "previous_trading_day": data.get("previous_trading_day"),
+            },
+        )
+        timing["total_s"] = round(time.monotonic() - t0, 3)
+        log_latency(timing)
+        return {
+            "ok": True,
+            "assistant_text": reply,
+            "conversation_id": cid,
+            "intent": "premarket_review",
+            "mode": mode,
+            "path": "premarket_review",
+            "elapsed_s": timing["total_s"],
+            "timing": timing,
+            "premarket": {
+                "as_of": data.get("as_of"),
+                "skipped": pm.get("skipped"),
+                "paths": data.get("paths"),
+                "gate_change": data.get("gate_change"),
+            },
+        }
 
     t_outer = time.monotonic()
     try:

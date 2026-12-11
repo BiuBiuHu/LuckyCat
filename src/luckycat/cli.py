@@ -37,6 +37,32 @@ def main(argv: list[str] | None = None) -> int:
         help="即使无卖出/加仓变化也推飞书摘要（微信仍仅卖出/减仓升级）",
     )
 
+    ppm = sub.add_parser(
+        "run-premarket",
+        help="交易日盘前复盘：昨收 vs 盘前/开盘初，落盘并可选推微信",
+    )
+    ppm.add_argument("--as-of", default=None)
+    ppm.add_argument(
+        "--owner",
+        default=None,
+        help="用户名或 tenant id；默认站长",
+    )
+    ppm.add_argument(
+        "--force",
+        action="store_true",
+        help="非交易日也跑",
+    )
+    ppm.add_argument(
+        "--no-notify",
+        action="store_true",
+        help="不推微信（仍落盘）",
+    )
+    ppm.add_argument(
+        "--all-users",
+        action="store_true",
+        help="站长 + 其他活跃用户各跑一遍",
+    )
+
     pn = sub.add_parser(
         "notify-test",
         help="手动发一条测试通知（wechat|feishu）",
@@ -211,6 +237,33 @@ def main(argv: list[str] | None = None) -> int:
             notify_even_if_unchanged=args.notify_always,
         )
         print(json.dumps(out, ensure_ascii=False, indent=2))
+        if out.get("skipped"):
+            return 0
+        return 0 if out.get("ok") else 1
+
+    if args.cmd == "run-premarket":
+        from .capabilities import ensure_builtin_capabilities_loaded, run_capability
+        from .portfolio_store import primary_owner
+        from .premarket_review import run_premarket_all
+
+        ensure_builtin_capabilities_loaded()
+        if args.all_users:
+            out = run_premarket_all(force=args.force, notify=not args.no_notify)
+        else:
+            # 与对话同一能力入口；CLI 默认推微信（可用 --no-notify 关掉）
+            out = run_capability(
+                "premarket_review",
+                owner=(args.owner or primary_owner()).strip(),
+                as_of=args.as_of,
+                force=args.force,
+                notify=not args.no_notify,
+            )
+        # 打印时去掉过长正文可选；保留摘要字段
+        printable = dict(out)
+        if isinstance(printable.get("assistant_text"), str) and len(printable["assistant_text"]) > 800:
+            printable["assistant_text_preview"] = printable["assistant_text"][:800] + "…"
+            printable.pop("assistant_text", None)
+        print(json.dumps(printable, ensure_ascii=False, indent=2))
         if out.get("skipped"):
             return 0
         return 0 if out.get("ok") else 1
