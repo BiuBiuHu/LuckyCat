@@ -101,6 +101,6 @@ data/                    # 纸面台账（本地）
 - 架构：`docs/architecture-overview.md`
 - 部署：`docs/deploy-shanghai.md`
 
-## License
+## 许可证 / License
 
-私有仓；代码与文档仅供仓库所有者使用。
+本项目采用 [MIT 许可证](LICENSE)。第三方依赖仍适用各自的许可证。
