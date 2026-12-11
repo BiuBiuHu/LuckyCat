@@ -543,6 +543,28 @@ def _weixin_fast_answer(
                         f"{p.get('shares')}股@{p.get('cost')}"
                     )
                 return "\n".join(lines), "tool_needs_confirm", meta
+        if item.get("tool") in (
+            "schedule_task",
+            "list_tasks",
+            "cancel_task",
+            "list_capabilities",
+        ):
+            res = item.get("result") or {}
+            if res.get("ok") and res.get("summary_text"):
+                return str(res["summary_text"]), f"tool_{item.get('tool')}", meta
+            if res.get("ok") and item.get("tool") == "schedule_task" and res.get("task"):
+                t = res["task"]
+                return (
+                    f"已创建定时任务「{t.get('title')}」({t.get('id')})，"
+                    f"触发 {t.get('kind')} → 能力 {t.get('capability_id')}，"
+                    f"下次 {t.get('next_run_at') or '由盯盘评估'}。",
+                    "tool_schedule_task",
+                    meta,
+                )
+            if res.get("ok") and item.get("tool") == "list_tasks":
+                return str(res.get("summary_text") or "无任务"), "tool_list_tasks", meta
+            if not res.get("ok") and res.get("error"):
+                return str(res["error"]), f"tool_{item.get('tool')}_error", meta
 
     # 有图时以外层 reply 为主（已含识图/工具结果）
     if has_images and outer.get("action") == "reply" and str(outer.get("reply") or "").strip():
@@ -696,6 +718,7 @@ def run_weixin_advisor(
     owner: str,
     text: str,
     image_session_id: str | None = None,
+    schedule_trigger: bool = False,
 ) -> dict[str, Any]:
     """微信顾问：稳定会话 + 近 N 轮历史 + 外层工具（识图/持仓）+ 快路径。"""
     from . import tenant
@@ -707,6 +730,7 @@ def run_weixin_advisor(
             owner=owner,
             text=text,
             image_session_id=image_session_id,
+            schedule_trigger=schedule_trigger,
         )
 
 
@@ -715,9 +739,10 @@ def _run_weixin_advisor_body(
     owner: str,
     text: str,
     image_session_id: str | None = None,
+    schedule_trigger: bool = False,
 ) -> dict[str, Any]:
     t0 = time.monotonic()
-    timing: dict[str, Any] = {"owner": owner}
+    timing: dict[str, Any] = {"owner": owner, "schedule_trigger": bool(schedule_trigger)}
     has_images = bool(image_session_id)
 
     query = (text or "").strip()
@@ -818,7 +843,8 @@ def _run_weixin_advisor_body(
             owner=owner,
             image_session_id=image_session_id,
             history=history,
-            pending_update=pending,
+            pending_update=None if schedule_trigger else pending,
+            schedule_trigger=bool(schedule_trigger),
         )
     except Exception as e:  # noqa: BLE001
         timing["outer_s"] = round(time.monotonic() - t_outer, 3)

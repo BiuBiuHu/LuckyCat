@@ -88,6 +88,13 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("watch-loop", help="盘中盯盘常驻进程（systemd luckycat-watch 调用）")
     sub.add_parser("watch-status", help="盯盘状态（同 GET /api/watch/status）")
+    sub.add_parser(
+        "schedule-loop",
+        help="用户定时任务常驻调度（systemd luckycat-scheduler；需 Postgres）",
+    )
+    sub.add_parser("schedule-once", help="手动扫一遍到期日历任务（调试）")
+    psl = sub.add_parser("schedule-list", help="列出某用户定时任务")
+    psl.add_argument("--owner", default="owner", help="租户 id 或站长映射名")
 
     ps = sub.add_parser("run-symbol", help="单票深研")
     ps.add_argument("code")
@@ -298,6 +305,29 @@ def main(argv: list[str] | None = None) -> int:
         from .intraday_watch import status
 
         print(json.dumps(status(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "schedule-loop":
+        from .scheduler import run_loop as schedule_run_loop
+
+        schedule_run_loop()
+        return 0
+
+    if args.cmd == "schedule-once":
+        from .scheduler import run_once_all
+
+        print(json.dumps(run_once_all(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.cmd == "schedule-list":
+        from . import tenant
+        from .schedule_store import list_tasks
+        from .weixin_clawbot import resolve_tenant_for_owner
+
+        tid = resolve_tenant_for_owner(args.owner)
+        with tenant.use(tid):
+            rows = list_tasks(owner=tid, include_cancelled=True)
+        print(json.dumps({"owner": tid, "tasks": rows}, ensure_ascii=False, indent=2))
         return 0
 
     if args.cmd == "run-symbol":

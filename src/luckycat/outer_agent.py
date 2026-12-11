@@ -24,6 +24,9 @@ _OUTER_SYSTEM = """你是 LuckyCat 最外层助手。facts 里是已经核对过
 更新用户自己的持仓时用 update_portfolio（upsert/delete/replace/set_cash）；撤销用 undo_portfolio。
 整仓替换、大改动、缺股数/成本等含糊信息时：先用文字向用户确认，用户同意后再调用并设 confirmed=true；不要猜测、不要擅自写入。
 若用户回复「确认 / 同意 / 整仓替换 / 没错」等，且历史或 pending_update 已有待执行的持仓方案：立刻调用 update_portfolio（action 与 positions 按方案），confirmed=true；不要再问「你有哪些持仓」，不要要求用户重发截图或重打清单。
+定时任务是「触发规则 + 能力」两层：先 list_capabilities，再用 schedule_task（kind+时刻/价格，capability_id+params）。
+管理用 list_tasks / cancel_task。「收盘后」slot=after_close（默认 15:30）。
+能力默认 flash 短答；仅 params.mode=full 才完整复盘。定时触发禁止改持仓。
 工具不会改其他用户持仓。微信回复不要附加免责声明。
 
 工具调用结束后，只输出一个 JSON 对象：
@@ -176,7 +179,12 @@ def _finish_from_text(content: str, packet: dict[str, Any]) -> dict[str, Any]:
     return _handoff(packet, reason="外层没有给出可用结论")
 
 
-def _active_tools(*, has_images: bool, has_owner: bool) -> list[dict[str, Any]]:
+def _active_tools(
+    *,
+    has_images: bool,
+    has_owner: bool,
+    schedule_trigger: bool = False,
+) -> list[dict[str, Any]]:
     tools = list(TOOLS)
     if has_images or has_owner:
         from .portfolio_tools import portfolio_tool_defs
@@ -185,9 +193,14 @@ def _active_tools(*, has_images: bool, has_owner: bool) -> list[dict[str, Any]]:
             name = ((t.get("function") or {}).get("name") or "")
             if name == "image_recognize" and not has_images:
                 continue
-            if name in ("update_portfolio", "undo_portfolio") and not has_owner:
-                continue
+            if name in ("update_portfolio", "undo_portfolio"):
+                if not has_owner or schedule_trigger:
+                    continue
             tools.append(t)
+    if has_owner and not schedule_trigger:
+        from .schedule_tools import schedule_tool_defs
+
+        tools.extend(schedule_tool_defs())
     return tools
 
 
@@ -219,17 +232,20 @@ def run_outer_agent(
     image_session_id: str | None = None,
     history: list[dict[str, Any]] | None = None,
     pending_update: dict[str, Any] | None = None,
+    schedule_trigger: bool = False,
 ) -> dict[str, Any]:
     """跑最外层。complete 只在测试里替换模型。
 
     owner：持仓工具作用域；image_session_id：会话临时图，先自动识图再交给模型。
     history：同一会话近 N 轮消息；pending_update：待确认的持仓变更方案。
+    schedule_trigger：定时触发上下文，禁用改仓与再建任务。
     """
     packet = empty_packet()
     ctx: dict[str, Any] = {
         "owner": (owner or "").strip() or None,
         "image_session_id": (image_session_id or "").strip() or None,
         "image_recognize_calls": 0,
+        "schedule_trigger": bool(schedule_trigger),
     }
     if should_cancel and should_cancel():
         from .runtime import PipelineCancelled
@@ -263,7 +279,11 @@ def run_outer_agent(
 
     has_images = bool(ctx["image_session_id"])
     has_owner = bool(ctx["owner"])
-    tools = _active_tools(has_images=has_images, has_owner=has_owner)
+    tools = _active_tools(
+        has_images=has_images,
+        has_owner=has_owner,
+        schedule_trigger=bool(schedule_trigger),
+    )
 
     # 有图：先自动 image_recognize 一轮
     auto_vision = None

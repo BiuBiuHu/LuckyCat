@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { api } from "@/api/client";
+import { ScheduledTasksPanel } from "@/features/schedule/ScheduledTasksPanel";
 import { dailyActionClass, tone } from "@/lib/format";
 
 type MetaItem = { label: string; value: string };
@@ -52,6 +53,7 @@ type WindowState = {
 
 type Props = {
   runMode: string;
+  isGuest?: boolean;
 };
 
 function MetaRow({ items }: { items: MetaItem[] }) {
@@ -67,7 +69,7 @@ function MetaRow({ items }: { items: MetaItem[] }) {
   );
 }
 
-export function DailyView({ runMode }: Props) {
+export function DailyView({ runMode, isGuest = false }: Props) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [alert, setAlert] = useState<AlertPayload | null | undefined>(undefined);
@@ -329,6 +331,8 @@ export function DailyView({ runMode }: Props) {
           </table>
         </div>
       </div>
+
+      <ScheduledTasksPanel isGuest={isGuest} />
 
       <div className="daily-card daily-card-wide">
         <div className="daily-card-head">

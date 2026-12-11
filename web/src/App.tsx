@@ -296,7 +296,7 @@ export default function App() {
   } else if (view === "watch") {
     main = <WatchView onAsk={(q) => goChatWith(q, false)} />;
   } else if (view === "daily") {
-    main = <DailyView runMode={runMode} />;
+    main = <DailyView runMode={runMode} isGuest={isGuest} />;
   } else if (view === "settings") {
     main = (
       <SettingsView
