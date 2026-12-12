@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
+import { LiquidityGatePill } from "@/components/LiquidityGatePill";
 import { LoadingState } from "@/components/LoadingState";
 import { Spinner } from "@/components/ui/spinner";
 import { PositionDialog } from "@/features/holdings/PositionDialog";
 import { WhyPanel } from "@/features/holdings/WhyPanel";
 import type { DashboardData, HoldingRow } from "@/features/holdings/types";
 import { actionClass, money, pct, priceBandText, signedMoney, tone } from "@/lib/format";
+import { GATE_SECTION_LABEL } from "@/lib/liquidityGate";
 
 type Props = {
   runMode: string;
@@ -365,11 +367,9 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
           <div className={`sub ${tone(t.day_pnl_pct)}`}>{pct(t.day_pnl_pct)}</div>
         </div>
         <div className="stat">
-          <div className="label">门控</div>
+          <div className="label">{GATE_SECTION_LABEL}</div>
           <div className="value">
-            <span className={`pill gate-${data?.liquidity_gate || ""}`}>
-              {data?.liquidity_gate || "—"}
-            </span>
+            <LiquidityGatePill gate={data?.liquidity_gate} mode="compact" />
           </div>
         </div>
       </div>
@@ -470,7 +470,14 @@ export function HoldingsView({ runMode, onAsk, onVerify }: Props) {
                     </td>
                     <td>{row.weight_pct != null ? `${money(row.weight_pct)}%` : "—"}</td>
                     <td>
-                      <span className={`pill ${actionClass(action)}`}>{action}</span>
+                      <div className="signal-badges">
+                        <span className={`pill whitespace-nowrap ${actionClass(action)}`}>
+                          {action}
+                        </span>
+                        {sig.confidence ? (
+                          <span className="pill whitespace-nowrap">置信 {sig.confidence}</span>
+                        ) : null}
+                      </div>
                       <div className="one-liner">{sig.one_liner || ""}</div>
                     </td>
                     <td>
