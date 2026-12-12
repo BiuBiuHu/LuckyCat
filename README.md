@@ -64,6 +64,27 @@ PYTHONPATH=src python -m luckycat ui
 产出补充：`internal/paper-ledger/`、`internal/alerts/`（相对昨日卖出/加仓变化）。  
 **阿里云上线**见 `deploy/aliyun/README.md`；公网域名经 Cloudflare Tunnel。
 
+## 信号台账与评估
+
+流水线每出一张信号卡，都会追加进本用户的信号台账 `data/ledger/signals.sqlite`（只追加，带策略/提示词/模型版本）。专家观点也可以录进来，用同一把尺子打分。口径与路线图见 [`docs/upgrade-plan.md`](docs/upgrade-plan.md)。
+
+```bash
+# 同步日线（不复权价 + 后复权因子 + 交易日历 + 沪深300），默认含持仓和台账里出现过的代码
+PYTHONPATH=src python -m luckycat data sync 600519.SH 510300.SH
+
+# 录入专家观点（同一来源同一天同一票只保留第一条）
+PYTHONPATH=src python -m luckycat ledger add 600519.SH 买入 --who 老王 --confidence 高 --note "回踩20日线企稳"
+# 补录历史观点：填专家实际发出的时间，评估从那之后的开盘算起
+PYTHONPATH=src python -m luckycat ledger add 300750.SZ 卖出 --who 老王 --as-of 2026-12-01 --recorded-at 2026-12-01T20:15+08:00
+# 导入历史 docs/signals 卡片
+PYTHONPATH=src python -m luckycat ledger import-docs
+
+# 评估：T+1/5/20 收益、相对沪深300超额、扣费后收益、胜率、IC → docs/evaluation/{date}.md
+PYTHONPATH=src python -m luckycat eval --sync
+```
+
+单元测试：`PYTHONPATH=src:backend python -m pytest -q`（CI 同口径）。
+
 ## 登录与多用户
 
 `web/` 控制台支持邮箱验证码登录（无密码，首次验证即注册）。每个用户一套独立数据：持仓、关注、对话、信号、盯盘状态、推送设置互相看不到；部署者（站长）的数据仍在仓库根目录，其他用户在 `data/tenants/<用户 id>/` 与 Postgres 的 `tenant_<用户 id>` schema。
@@ -96,6 +117,7 @@ data/                    # 纸面台账（本地）
 
 ## 文档入口
 
+- 升级计划：`docs/upgrade-plan.md`
 - 状态：`docs/a-share-signal-agent/00-status.md`
 - 技术案：`docs/a-share-signal-agent-tech-plan.md`
 - 架构：`docs/architecture-overview.md`

@@ -365,7 +365,7 @@ def node_persist(state: SymbolState, config: RunnableConfig) -> dict[str, Any]:
     if rt.recorder is not None:
         card["run_id"] = getattr(rt.recorder, "run_id", None)
         rt.recorder.emit_card(code, card)
-    nodes.persist_signal(code, card, rt.as_of)
+    nodes.persist_signal(code, card, rt.as_of, mode=rt.mode)
     if rt.on_card:
         rt.on_card(card)
     return {"signal": card}

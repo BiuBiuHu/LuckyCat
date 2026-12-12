@@ -67,3 +67,19 @@ def multiuser(monkeypatch, tmp_path):  # noqa: ANN001
     guests.reset_cache()
     accounts.reset_store()
     db_engine.reset_engine()
+
+
+@pytest.fixture
+def days():
+    """2026-11-02 起 40 个工作日（合成交易日）。"""
+    from datetime import date
+
+    from market_helpers import weekdays
+
+    return weekdays(date(2026, 11, 2), 40)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_signal_ledger(monkeypatch):
+    """单测默认不往仓库 data/ledger 写台账；台账相关用例自己 delenv 并指向 tmp。"""
+    monkeypatch.setenv("LUCKYCAT_LEDGER", "off")
