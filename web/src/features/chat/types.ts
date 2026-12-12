@@ -54,14 +54,26 @@ export type ChatResult = {
   signal_update_note?: string;
   signal_updated?: boolean;
   files?: unknown[];
+  attachments?: MessageAttachment[];
   report?: ChatReport;
   summary?: { gate?: string };
+};
+
+export type MessageAttachment = {
+  name: string;
+  title?: string;
+  kind?: string;
+  mime?: string;
+  source?: string;
+  /** 发送瞬间本地预览；落盘后改用会话文件 URL */
+  preview_url?: string;
 };
 
 export type UserMessage = {
   id: string;
   role: "user";
   content: string;
+  attachments?: MessageAttachment[];
 };
 
 export type AssistantMessage = {
