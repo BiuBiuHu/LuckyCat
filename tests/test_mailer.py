@@ -10,6 +10,7 @@ from luckycat import mailer
 MAIL_ENV = (
     "LUCKYCAT_MAIL_PROVIDER",
     "EMAIL_SERVICE_URL",
+    "EMAIL_SERVICE_BASE_URL",
     "EMAIL_SERVICE_API_KEY",
     "RESEND_API_KEY",
     "MAIL_FROM",
@@ -101,6 +102,42 @@ def test_email_service_failure_is_scrubbed(clean_env) -> None:  # noqa: ANN001
     out = mailer.send_mail("a@example.com", "s", "t")
     assert out["ok"] is False
     assert "key-for-test" not in out["error"]
+
+
+def test_documented_base_url_takes_precedence(clean_env) -> None:  # noqa: ANN001
+    clean_env.setenv("EMAIL_SERVICE_URL", "https://old.example.com")
+    clean_env.setenv("EMAIL_SERVICE_BASE_URL", "https://mail.example.com/api/v1/")
+    clean_env.setenv("EMAIL_SERVICE_API_KEY", "key-for-test")
+    assert mailer.mail_provider() == "email_service"
+    assert mailer.mail_configured()
+    assert mailer._email_service_url() == "https://mail.example.com/api/v1/email/send"
+    clean_env.delenv("EMAIL_SERVICE_URL")
+    assert mailer.mail_configured()
+
+
+@pytest.mark.parametrize("status,data", [
+    (200, {"success": "false", "messageId": "m1"}),
+    (200, {"success": 1, "messageId": "m1"}),
+    (200, {"success": True}),
+    (200, {"success": True, "messageId": " "}),
+    (200, {"success": True, "messageId": 12}),
+    (200, [True]),
+    (200, ValueError()),
+    (302, {"success": True, "messageId": "m1"}),
+    (500, {"success": True, "messageId": "m1"}),
+])
+def test_email_service_rejects_ambiguous_response_without_retry(clean_env, status, data) -> None:  # noqa: ANN001
+    clean_env.setenv("EMAIL_SERVICE_BASE_URL", "https://mail.example.com")
+    clean_env.setenv("EMAIL_SERVICE_API_KEY", "key-for-test")
+    calls = []
+
+    def fake_post(url, **kwargs):  # noqa: ANN001, ANN003
+        calls.append(url)
+        return FakeResp(status, data)
+
+    clean_env.setattr(httpx, "post", fake_post)
+    assert mailer.send_mail("a@example.com", "s", "t")["ok"] is False
+    assert len(calls) == 1
 
 
 def test_resend_request(clean_env) -> None:  # noqa: ANN001
