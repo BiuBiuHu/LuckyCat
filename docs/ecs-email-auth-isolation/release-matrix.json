@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "environment": "production",
+  "status": "approved",
+  "candidateCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+  "userVisibleChange": true,
+  "behaviorId": "python-email-login-owner-preserved-20261213",
+  "inventory": "docs/ecs-email-auth-isolation/release-entry-inventory.json",
+  "impactEvidence": [
+    "docs/ecs-email-auth-isolation/evidence/discovery.md",
+    "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+  ],
+  "approval": {
+    "status": "approved",
+    "source": "user",
+    "candidateCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+    "environment": "production",
+    "evidence": [
+      "docs/ecs-email-auth-isolation/evidence/authorization.md"
+    ]
+  },
+  "systems": [
+    {
+      "id": "web",
+      "decision": "publish",
+      "reason": "邮箱入口由本次 API 配置激活，静态产物保持已核验版本；覆盖桌面与手机浏览器",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": []
+      },
+      "repository": "https://github.com/BiuBiuHu/LuckyCat",
+      "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+      "version": "email-login-ca89c8eb9ef0",
+      "entrypoint": "https://ecardaily.top",
+      "rollbackEvidence": [
+        "docs/ecs-email-auth-isolation/evidence/rollback.md"
+      ],
+      "deployment": null,
+      "regression": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "desktop",
+      "decision": "unchanged",
+      "reason": "不存在独立桌面原生客户端",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "mobile",
+      "decision": "unchanged",
+      "reason": "不存在独立移动原生客户端；移动浏览器包含在 Web",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "website",
+      "decision": "publish",
+      "reason": "与 Web 同一产物和同域入口，一并验证",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": []
+      },
+      "repository": "https://github.com/BiuBiuHu/LuckyCat",
+      "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+      "version": "email-login-ca89c8eb9ef0",
+      "entrypoint": "https://ecardaily.top",
+      "rollbackEvidence": [
+        "docs/ecs-email-auth-isolation/evidence/rollback.md"
+      ],
+      "deployment": null,
+      "regression": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "api",
+      "decision": "publish",
+      "reason": "发布严格邮件契约适配和指定登录配置",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": []
+      },
+      "repository": "https://github.com/BiuBiuHu/LuckyCat",
+      "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+      "version": "email-login-ca89c8eb9ef0",
+      "entrypoint": "https://ecardaily.top/api",
+      "rollbackEvidence": [
+        "docs/ecs-email-auth-isolation/evidence/rollback.md"
+      ],
+      "deployment": null,
+      "regression": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "mail-service",
+      "decision": "unchanged",
+      "reason": "只调用既有生产邮件服务，不部署外部项目",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": []
+      }
+    },
+    {
+      "id": "background-services",
+      "decision": "unchanged",
+      "reason": "本次 mailer 更新不影响既有 watch/scheduler 进程，保持原状态",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ],
+      "verification": {
+        "status": "pending",
+        "evidence": []
+      }
+    }
+  ],
+  "checks": {
+    "preview": {
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/preview.json"
+      ]
+    },
+    "codeReview": {
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/code-review.md"
+      ]
+    },
+    "defaultBranch": {
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/default-branch.md"
+      ]
+    },
+    "userVerification": {
+      "status": "pending",
+      "evidence": []
+    },
+    "syntheticProbes": {
+      "status": "pending",
+      "evidence": []
+    },
+    "dataAfter": {
+      "status": "pending",
+      "evidence": []
+    },
+    "runtimeLogs": {
+      "status": "pending",
+      "evidence": []
+    },
+    "aliasDrift": {
+      "status": "pending",
+      "evidence": []
+    },
+    "publicEntrypoints": {
+      "status": "pending",
+      "evidence": []
+    },
+    "worktreeSync": {
+      "status": "pending",
+      "evidence": []
+    },
+    "worktreeCleanup": {
+      "status": "pending",
+      "evidence": []
+    }
+  }
+}

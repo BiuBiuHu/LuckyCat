@@ -1,0 +1,29 @@
+{
+  "sourceCommit": "ebc8cd0520e6ad532cb54e3c76fbf91793d9dcd7",
+  "productionCandidate": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+  "runtime": "ECS Python 3.11.13, existing virtualenv",
+  "api": "127.0.0.1:18081",
+  "browser": "SSH tunnel http://127.0.0.1:18081",
+  "database": "luckycat_auth_preview_20261213 (separate database)",
+  "mail": "private preview capture; no real emails",
+  "browserChecks": {
+    "emailForm": true,
+    "cooldown": true,
+    "ownerBusinessPortfolio": true,
+    "ownerIdentity": true,
+    "reload": true,
+    "newPageRestoresIdentity": true,
+    "logout401": true
+  },
+  "apiChecks": {
+    "aliceBobDistinct": true,
+    "emptyNewPortfolios": true,
+    "cashIsolation": true,
+    "admin403": true,
+    "otpReplay401": true,
+    "logout401": true
+  },
+  "limitations": [
+    "Preview quote providers unavailable; quote/model code and production environment unchanged; auth/data assertions passed."
+  ]
+}

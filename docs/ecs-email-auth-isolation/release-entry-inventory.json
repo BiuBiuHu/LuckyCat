@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "systems": [
+    {
+      "id": "web",
+      "platform": "web",
+      "present": true,
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ]
+    },
+    {
+      "id": "desktop",
+      "platform": "desktop",
+      "present": false,
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ]
+    },
+    {
+      "id": "mobile",
+      "platform": "mobile",
+      "present": false,
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ]
+    },
+    {
+      "id": "website",
+      "platform": "website",
+      "present": true,
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ]
+    },
+    {
+      "id": "api",
+      "platform": "other",
+      "present": true,
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ]
+    },
+    {
+      "id": "mail-service",
+      "platform": "other",
+      "present": true,
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ]
+    },
+    {
+      "id": "background-services",
+      "platform": "other",
+      "present": true,
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
+      ]
+    }
+  ]
+}
