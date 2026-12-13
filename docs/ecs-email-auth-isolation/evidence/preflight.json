@@ -1,0 +1,8 @@
+{
+  "passed": true,
+  "stage": "preflight",
+  "requestedStage": "preflight",
+  "completionAllowed": false,
+  "matrixSha256": "9b89c0bd5f3ec893c95293f4cda27627453fa38186d0e372ff6d6a64ce6cd96a",
+  "errors": []
+}
