@@ -1,0 +1,58 @@
+{
+  "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+  "checkedAt": "2026-12-13T03:32:30.118645+00:00",
+  "apiStartedAt": "Sun 2026-12-13 11:27:55 CST",
+  "businessRows": {
+    "conversations": {
+      "originalRows": 35,
+      "currentRows": 35,
+      "preserved": true
+    },
+    "messages": {
+      "originalRows": 109,
+      "currentRows": 109,
+      "preserved": true
+    },
+    "follow_symbols": {
+      "originalRows": 7,
+      "currentRows": 7,
+      "preserved": true
+    },
+    "portfolio_digests": {
+      "originalRows": 10,
+      "currentRows": 10,
+      "preserved": true
+    },
+    "paper_ledgers": {
+      "originalRows": 9,
+      "currentRows": 9,
+      "preserved": true
+    }
+  },
+  "originalUserFilesUnchanged": 135,
+  "otherConfigValuesUnchanged": true,
+  "changedServices": [
+    "luckycat-api.service"
+  ],
+  "other35ServicesUnchanged": true,
+  "runtimeErrorCount": 0,
+  "journalLines": 81,
+  "probes": [
+    {
+      "status": 200,
+      "email": true
+    },
+    {
+      "status": 200,
+      "email": true
+    },
+    {
+      "status": 200,
+      "email": true
+    }
+  ],
+  "ownerMappingConfirmed": true,
+  "previewRemoved": true,
+  "mailerSha256": "81681d94b4b66ee528ae9e85bc3b9d88775f555438d00c79d658d13ffdc814c0",
+  "webIndexSha256": "2e1fd760273e47d36d5d648390a4e4ea2bfddb773a945d684292314f0a2f08b7"
+}

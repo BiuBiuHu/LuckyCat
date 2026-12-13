@@ -1,0 +1,17 @@
+{
+  "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+  "service": "luckycat-api",
+  "mailerSha256": "81681d94b4b66ee528ae9e85bc3b9d88775f555438d00c79d658d13ffdc814c0",
+  "webIndexSha256": "2e1fd760273e47d36d5d648390a4e4ea2bfddb773a945d684292314f0a2f08b7",
+  "configKeys": [
+    "EMAIL_SERVICE_API_KEY",
+    "EMAIL_SERVICE_BASE_URL",
+    "LUCKYCAT_EMAIL_LOGIN",
+    "LUCKYCAT_GUEST_LOGIN",
+    "LUCKYCAT_MAIL_PROVIDER",
+    "LUCKYCAT_OWNER_EMAIL",
+    "LUCKYCAT_TENANT_STRICT"
+  ],
+  "backup": "/var/backups/luckycat/email-login-20261213T031706Z",
+  "otherServicesUnchanged": true
+}

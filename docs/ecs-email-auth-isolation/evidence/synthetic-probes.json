@@ -1,0 +1,58 @@
+{
+  "target": "https://ecardaily.top",
+  "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+  "sideEffects": "no email or business data writes",
+  "probes": [
+    {
+      "method": "GET",
+      "path": "/healthz",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/me",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/holdings",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "path": "/api/follow?quotes=false",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "path": "/api/conversations",
+      "status": 401
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/users",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/guest",
+      "status": 503
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/email/code",
+      "status": 400
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/email/code",
+      "status": 403
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/email/login",
+      "status": 401
+    }
+  ],
+  "correctedExpectation": "Disabled guest route returns 503 by existing API contract; no code change required."
+}

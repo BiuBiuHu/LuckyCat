@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "environment": "production",
-  "status": "preview-verified",
+  "status": "post-release-reconciled",
   "candidateCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
   "userVisibleChange": true,
   "behaviorId": "python-email-login-owner-preserved-20261213",
@@ -28,8 +28,10 @@
         "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
       ],
       "verification": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
       },
       "repository": "https://github.com/BiuBiuHu/LuckyCat",
       "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
@@ -38,10 +40,25 @@
       "rollbackEvidence": [
         "docs/ecs-email-auth-isolation/evidence/rollback.md"
       ],
-      "deployment": null,
+      "deployment": {
+        "id": "ecs-email-login-20261213-ca89c8eb9ef0",
+        "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+        "version": "email-login-ca89c8eb9ef0",
+        "entrypoint": "https://ecardaily.top",
+        "environment": "production",
+        "behaviorId": "python-email-login-owner-preserved-20261213",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/activation-receipt.json",
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
+      },
       "regression": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production-browser.json",
+          "docs/ecs-email-auth-isolation/evidence/production-auth.json",
+          "docs/ecs-email-auth-isolation/evidence/synthetic-probes.json"
+        ]
       }
     },
     {
@@ -52,8 +69,10 @@
         "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
       ],
       "verification": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
       }
     },
     {
@@ -64,8 +83,10 @@
         "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
       ],
       "verification": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
       }
     },
     {
@@ -76,8 +97,10 @@
         "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
       ],
       "verification": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
       },
       "repository": "https://github.com/BiuBiuHu/LuckyCat",
       "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
@@ -86,10 +109,25 @@
       "rollbackEvidence": [
         "docs/ecs-email-auth-isolation/evidence/rollback.md"
       ],
-      "deployment": null,
+      "deployment": {
+        "id": "ecs-email-login-20261213-ca89c8eb9ef0",
+        "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+        "version": "email-login-ca89c8eb9ef0",
+        "entrypoint": "https://ecardaily.top",
+        "environment": "production",
+        "behaviorId": "python-email-login-owner-preserved-20261213",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/activation-receipt.json",
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
+      },
       "regression": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production-browser.json",
+          "docs/ecs-email-auth-isolation/evidence/production-auth.json",
+          "docs/ecs-email-auth-isolation/evidence/synthetic-probes.json"
+        ]
       }
     },
     {
@@ -100,8 +138,10 @@
         "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
       ],
       "verification": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
       },
       "repository": "https://github.com/BiuBiuHu/LuckyCat",
       "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
@@ -110,10 +150,25 @@
       "rollbackEvidence": [
         "docs/ecs-email-auth-isolation/evidence/rollback.md"
       ],
-      "deployment": null,
+      "deployment": {
+        "id": "ecs-email-login-20261213-ca89c8eb9ef0",
+        "sourceCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
+        "version": "email-login-ca89c8eb9ef0",
+        "entrypoint": "https://ecardaily.top/api",
+        "environment": "production",
+        "behaviorId": "python-email-login-owner-preserved-20261213",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/activation-receipt.json",
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
+      },
       "regression": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production-browser.json",
+          "docs/ecs-email-auth-isolation/evidence/production-auth.json",
+          "docs/ecs-email-auth-isolation/evidence/synthetic-probes.json"
+        ]
       }
     },
     {
@@ -124,8 +179,10 @@
         "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
       ],
       "verification": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
       }
     },
     {
@@ -136,8 +193,10 @@
         "docs/ecs-email-auth-isolation/evidence/entry-inventory.md"
       ],
       "verification": {
-        "status": "pending",
-        "evidence": []
+        "status": "passed",
+        "evidence": [
+          "docs/ecs-email-auth-isolation/evidence/production.md"
+        ]
       }
     }
   ],
@@ -161,28 +220,40 @@
       ]
     },
     "userVerification": {
-      "status": "pending",
-      "evidence": []
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/production-browser.json"
+      ]
     },
     "syntheticProbes": {
-      "status": "pending",
-      "evidence": []
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/synthetic-probes.json"
+      ]
     },
     "dataAfter": {
-      "status": "pending",
-      "evidence": []
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/final-verification.json"
+      ]
     },
     "runtimeLogs": {
-      "status": "pending",
-      "evidence": []
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/final-verification.json"
+      ]
     },
     "aliasDrift": {
-      "status": "pending",
-      "evidence": []
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/activation-receipt.json"
+      ]
     },
     "publicEntrypoints": {
-      "status": "pending",
-      "evidence": []
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/synthetic-probes.json"
+      ]
     },
     "worktreeSync": {
       "status": "pending",

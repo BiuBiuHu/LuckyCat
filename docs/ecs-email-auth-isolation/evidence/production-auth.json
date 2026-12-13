@@ -1,0 +1,17 @@
+{
+  "otpConsumed": true,
+  "cookieFlags": {
+    "httponly": true,
+    "secure": true,
+    "samesite=lax": true
+  },
+  "passwordFallback": true,
+  "conversationsResponseType": "dict",
+  "logout401": true,
+  "ownerMapping": {
+    "id": "owner",
+    "emailMatchesDesignatedOwner": true,
+    "role": "owner",
+    "status": "active"
+  }
+}
