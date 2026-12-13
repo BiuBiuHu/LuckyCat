@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "environment": "production",
-  "status": "post-release-reconciled",
+  "status": "worktrees-cleaned",
   "candidateCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
   "userVisibleChange": true,
   "behaviorId": "python-email-login-owner-preserved-20261213",
@@ -228,7 +228,8 @@
     "syntheticProbes": {
       "status": "passed",
       "evidence": [
-        "docs/ecs-email-auth-isolation/evidence/synthetic-probes.json"
+        "docs/ecs-email-auth-isolation/evidence/synthetic-probes.json",
+        "docs/ecs-email-auth-isolation/evidence/observation.json"
       ]
     },
     "dataAfter": {
@@ -240,7 +241,8 @@
     "runtimeLogs": {
       "status": "passed",
       "evidence": [
-        "docs/ecs-email-auth-isolation/evidence/final-verification.json"
+        "docs/ecs-email-auth-isolation/evidence/production.md",
+        "docs/ecs-email-auth-isolation/evidence/observation.json"
       ]
     },
     "aliasDrift": {
@@ -256,12 +258,16 @@
       ]
     },
     "worktreeSync": {
-      "status": "pending",
-      "evidence": []
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/worktree-cleanup.md"
+      ]
     },
     "worktreeCleanup": {
-      "status": "pending",
-      "evidence": []
+      "status": "passed",
+      "evidence": [
+        "docs/ecs-email-auth-isolation/evidence/worktree-cleanup.md"
+      ]
     }
   }
 }

@@ -1,0 +1,18 @@
+{
+  "continuousHealthySeconds": 385,
+  "restarts": 0,
+  "probes": [
+    {
+      "url": "https://ecardaily.top/healthz",
+      "status": 200
+    },
+    {
+      "url": "https://ecardaily.top/api/auth/me",
+      "status": 200
+    },
+    {
+      "url": "http://127.0.0.1:8000/healthz",
+      "status": 200
+    }
+  ]
+}
