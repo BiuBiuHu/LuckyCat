@@ -305,6 +305,19 @@
     setStatus(on ? "busy" : "live", on ? "研究执行中…" : "已连接");
   }
 
+  const GATE_TONE = { "绿": "绿（正常）", "黄": "黄（谨慎）", "红": "红（风险高）", "数据不足": "数据不足" };
+  function gateLabel(g) {
+    const v = String(g || "").trim();
+    if (!v) return "—";
+    return GATE_TONE[v] || v;
+  }
+  function gateDisplay(g) {
+    const v = String(g || "").trim();
+    if (!v) return "大环境风险 · —";
+    return "大环境风险 · " + (GATE_TONE[v] || v);
+  }
+  const GATE_HELP = "绿=环境正常，可按信号操作；黄=偏谨慎，以持有观察为主，少加仓；红=风险高，不建议加仓，但需要卖出的仍然提示。";
+
   function esc(s) {
     return String(s || "")
       .replace(/&/g, "&amp;")
@@ -885,7 +898,7 @@
     card.className = "report-card";
     card.innerHTML = `
       <h3 class="title">${esc(report.title || "研究报告")}</h3>
-      <p class="sub">已推到右侧栏 · ${esc(report.filename || "")} · 意图 ${esc(result.intent || "")} · 门控 ${esc((result.summary || {}).gate || "—")}</p>
+      <p class="sub">已推到右侧栏 · ${esc(report.filename || "")} · 意图 ${esc(result.intent || "")} · 大环境风险 ${esc(gateLabel((result.summary || {}).gate))}</p>
       <div class="report-actions">
         <button type="button" class="btn" data-act="open">右侧查看</button>
         <button type="button" class="btn" data-act="download">下载</button>
@@ -1305,7 +1318,7 @@
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
           <span class="pill ${actionClass(sig.action)}">${esc(sig.action || "观望")}</span>
           <span class="pill">置信 ${esc(sig.confidence || "—")}</span>
-          <span class="pill gate-${esc(sig.liquidity_gate || "")}">门控 ${esc(sig.liquidity_gate || "—")}</span>
+          <span class="pill gate-${esc(sig.liquidity_gate || "")}" title="${esc(GATE_HELP)}">${esc(gateDisplay(sig.liquidity_gate))}</span>
         </div>
         <p style="margin:0;font-size:0.9rem">${esc(sig.one_liner || "")}</p>
         <div class="sec"><h4>价位 / 止损 / 仓位</h4>
@@ -1379,7 +1392,7 @@
         <div class="value ${tone(t.day_pnl)}">${money(t.day_pnl)}</div>
         <div class="sub ${tone(t.day_pnl_pct)}">${pct(t.day_pnl_pct)}</div>
       </div>
-      <div class="stat"><div class="label">门控</div><div class="value"><span class="pill gate-${esc(data.liquidity_gate || "")}">${esc(data.liquidity_gate || "—")}</span></div></div>`;
+      <div class="stat"><div class="label">大环境风险</div><div class="value"><span class="pill gate-${esc(data.liquidity_gate || "")}" title="${esc(GATE_HELP)}">${esc(gateLabel(data.liquidity_gate))}</span></div></div>`;
     const disc = document.getElementById("dashDisclaimer");
     if (disc) disc.textContent = data.disclaimer || disc.textContent;
     const meta = document.getElementById("dashMeta");
@@ -1543,7 +1556,7 @@
           if (alertMeta) {
             alertMeta.innerHTML = dailyMetaHtml([
               { label: "日期", value: a.as_of || alerts.as_of },
-              { label: "门控", value: a.liquidity_gate || "—" },
+              { label: "大环境风险", value: gateLabel(a.liquidity_gate) },
               { label: "推送", value: notify ? "是" : "否" },
               { label: "落盘", value: (a.saved_at || "").replace("T", " ").slice(0, 19) },
             ]);
@@ -1589,7 +1602,7 @@
           if (ledgerMeta) {
             ledgerMeta.innerHTML = dailyMetaHtml([
               { label: "日期", value: L.as_of || ledger.as_of },
-              { label: "门控", value: L.liquidity_gate || "—" },
+              { label: "大环境风险", value: gateLabel(L.liquidity_gate) },
               { label: "模式", value: L.mode || "—" },
             ]);
           }
@@ -1654,7 +1667,7 @@
                   c.alerts_ok ? "alerts✓" : "alerts✗",
                 ].join(" · ");
                 return `<div class="daily-item ${d.n_alert_changes ? "warn" : "ok"}">
-                  <div class="t">${esc(d.as_of || "—")} · 门控 ${esc(d.gate || "—")}</div>
+                  <div class="t">${esc(d.as_of || "—")} · 大环境风险 ${esc(gateLabel(d.gate))}</div>
                   <div class="m">变化 ${esc(String(d.n_alert_changes ?? 0))} · ${esc(flags)}</div>
                 </div>`;
               })

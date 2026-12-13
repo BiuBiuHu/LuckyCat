@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/api/client";
+import { LiquidityGatePill } from "@/components/LiquidityGatePill";
 import { LoadingState } from "@/components/LoadingState";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -13,6 +14,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { actionClass, money, pct, signedMoney, tone } from "@/lib/format";
+import { GATE_SECTION_LABEL } from "@/lib/liquidityGate";
 
 type Sizing = {
   target_weight_pct?: number | null;
@@ -122,6 +124,74 @@ function sizingText(s?: Sizing | string | null): string {
   return s.text || (s.target_weight_pct != null ? `目标 ${s.target_weight_pct}%` : "—");
 }
 
+function badgeClass(badge: string): string {
+  if (badge.startsWith("暂缓")) return "hold";
+  if (badge === "可开仓") return "add";
+  return "hold";
+}
+
+function SymbolCell({ row }: { row: BoardRow }) {
+  return (
+    <div className="symbol-cell">
+      <div className="symbol-cell-top">
+        <span className="name">{row.name || row.code}</span>
+        {row.followed ? <span className="follow-tag">关注</span> : null}
+      </div>
+      <div className="code">{row.code}</div>
+    </div>
+  );
+}
+
+function ActionBadges({ row }: { row: BoardRow }) {
+  const badge = row.badge;
+  return (
+    <div className="signal-badges">
+      <span className={`pill whitespace-nowrap ${actionClass(row.action)}`}>
+        {row.action || "—"}
+      </span>
+      {badge ? (
+        <span className={`pill whitespace-nowrap ${badgeClass(badge)}`}>{badge}</span>
+      ) : null}
+      {row.confidence ? (
+        <span className="pill whitespace-nowrap">置信 {row.confidence}</span>
+      ) : null}
+      {row.model_unchecked ? (
+        <span className="pill hold whitespace-nowrap">未经模型复核</span>
+      ) : null}
+    </div>
+  );
+}
+
+function RowActions({
+  row,
+  onAsk,
+  onOpen,
+}: {
+  row: BoardRow;
+  onAsk?: (q: string) => void;
+  onOpen: (row: BoardRow) => void;
+}) {
+  return (
+    <div className="signal-row-actions">
+      <Button type="button" variant="outline" size="sm" onClick={() => onOpen(row)}>
+        详情
+      </Button>
+      {onAsk && row.code ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            onAsk(`为什么对 ${row.name || row.code}（${row.code}）给出「${row.action}」？`)
+          }
+        >
+          问顾问
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function SignalTable({
   rows,
   empty,
@@ -136,111 +206,130 @@ function SignalTable({
   onOpen: (row: BoardRow) => void;
 }) {
   return (
-    <div className="hold-panel dash-panel">
-      <Table className="min-w-[960px] watch-quote-table">
-        <TableHeader>
-          <TableRow>
-            <TableHead>标的</TableHead>
-            <TableHead>动作</TableHead>
-            <TableHead className="num">现价</TableHead>
-            <TableHead className="num">涨跌额</TableHead>
-            <TableHead className="num">涨跌幅</TableHead>
-            <TableHead className="num">盈亏</TableHead>
-            <TableHead>仓位</TableHead>
-            <TableHead>依据</TableHead>
-            <TableHead />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {!rows.length ? (
+    <div className="hold-panel dash-panel signal-board-panel">
+      <div className="signal-desktop-only">
+        <Table className="min-w-[1100px] watch-quote-table signal-board-table">
+          <TableHeader>
             <TableRow>
-              <TableCell colSpan={9}>{empty}</TableCell>
+              <TableHead className="col-symbol">标的</TableHead>
+              <TableHead className="col-action">动作</TableHead>
+              <TableHead className="num col-num">现价</TableHead>
+              <TableHead className="num col-num">涨跌额</TableHead>
+              <TableHead className="num col-num">涨跌幅</TableHead>
+              <TableHead className="num col-num">盈亏</TableHead>
+              <TableHead className="col-sizing">仓位</TableHead>
+              <TableHead className="col-reason">依据</TableHead>
+              <TableHead className="col-ops" />
             </TableRow>
-          ) : (
-            rows.map((r) => {
-              const dig = isEtfLike(r.code) ? 3 : 2;
-              const t = tone(r.chg_pct ?? r.chg);
-              const qErr = r.code ? quotesMeta?.errors?.[r.code] : undefined;
-              const badge = r.badge;
-              return (
-                <TableRow key={r.code || r.name}>
-                  <TableCell>
-                    <div className="name">
-                      {r.name || r.code}
-                      {r.followed ? <span className="follow-tag">关注</span> : null}
-                    </div>
-                    <div className="code">{r.code}</div>
-                  </TableCell>
-                  <TableCell>
-                    <span className={`pill ${actionClass(r.action)}`}>{r.action || "—"}</span>
-                    {badge ? (
-                      <div>
-                        <span
-                          className={`pill ${
-                            badge.startsWith("暂缓") ? "hold" : badge === "可开仓" ? "add" : "hold"
-                          }`}
-                        >
-                          {badge}
+          </TableHeader>
+          <TableBody>
+            {!rows.length ? (
+              <TableRow>
+                <TableCell colSpan={9}>{empty}</TableCell>
+              </TableRow>
+            ) : (
+              rows.map((r) => {
+                const dig = isEtfLike(r.code) ? 3 : 2;
+                const t = tone(r.chg_pct ?? r.chg);
+                const qErr = r.code ? quotesMeta?.errors?.[r.code] : undefined;
+                return (
+                  <TableRow key={r.code || r.name}>
+                    <TableCell className="col-symbol">
+                      <SymbolCell row={r} />
+                    </TableCell>
+                    <TableCell className="col-action">
+                      <ActionBadges row={r} />
+                    </TableCell>
+                    <TableCell className={`num col-num ${t}`} title={qErr || undefined}>
+                      {money(r.last, dig as 2 | 3)}
+                    </TableCell>
+                    <TableCell className={`num col-num ${t}`}>
+                      {signedMoney(r.chg, dig as 2 | 3)}
+                    </TableCell>
+                    <TableCell className={`num col-num ${t}`}>{pct(r.chg_pct)}</TableCell>
+                    <TableCell className="num col-num">
+                      {r.pnl_pct != null ? (
+                        <span className={Number(r.pnl_pct) >= 0 ? "up" : "down"}>
+                          {pct(r.pnl_pct)}
                         </span>
-                      </div>
-                    ) : null}
-                    {r.confidence ? <div className="code">置信 {r.confidence}</div> : null}
-                    {r.model_unchecked ? (
-                      <div className="code">未经模型复核</div>
-                    ) : null}
-                  </TableCell>
-                  <TableCell className={`num ${t}`} title={qErr || undefined}>
-                    {money(r.last, dig as 2 | 3)}
-                  </TableCell>
-                  <TableCell className={`num ${t}`}>
-                    {signedMoney(r.chg, dig as 2 | 3)}
-                  </TableCell>
-                  <TableCell className={`num ${t}`}>{pct(r.chg_pct)}</TableCell>
-                  <TableCell>
-                    {r.pnl_pct != null ? (
-                      <span className={Number(r.pnl_pct) >= 0 ? "up" : "down"}>
-                        {pct(r.pnl_pct)}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <div className="one-liner" style={{ maxWidth: "9rem" }}>
-                      {sizingText(r.sizing)}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="one-liner">{r.reason || "—"}</div>
-                    {r.trigger ? <div className="code">触发：{r.trigger}</div> : null}
-                  </TableCell>
-                  <TableCell>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <Button type="button" variant="outline" size="sm" onClick={() => onOpen(r)}>
-                        详情
-                      </Button>
-                      {onAsk && r.code ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            onAsk(
-                              `为什么对 ${r.name || r.code}（${r.code}）给出「${r.action}」？`
-                            )
-                          }
-                        >
-                          问顾问
-                        </Button>
-                      ) : null}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              );
-            })
-          )}
-        </TableBody>
-      </Table>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                    <TableCell className="col-sizing">
+                      <div className="one-liner sizing-line">{sizingText(r.sizing)}</div>
+                    </TableCell>
+                    <TableCell className="col-reason">
+                      <div className="one-liner">{r.reason || "—"}</div>
+                      {r.trigger ? <div className="code">触发：{r.trigger}</div> : null}
+                    </TableCell>
+                    <TableCell className="col-ops">
+                      <RowActions row={r} onAsk={onAsk} onOpen={onOpen} />
+                    </TableCell>
+                  </TableRow>
+                );
+              })
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      <div className="signal-card-list signal-mobile-only" aria-label="信号列表（窄屏）">
+        {!rows.length ? (
+          <div className="signal-card empty">{empty}</div>
+        ) : (
+          rows.map((r) => {
+            const dig = isEtfLike(r.code) ? 3 : 2;
+            const t = tone(r.chg_pct ?? r.chg);
+            const qErr = r.code ? quotesMeta?.errors?.[r.code] : undefined;
+            return (
+              <article key={r.code || r.name} className="signal-card">
+                <div className="signal-card-head">
+                  <SymbolCell row={r} />
+                  <ActionBadges row={r} />
+                </div>
+                <dl className="signal-card-grid">
+                  <div>
+                    <dt>现价</dt>
+                    <dd className={t} title={qErr || undefined}>
+                      {money(r.last, dig as 2 | 3)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>涨跌幅</dt>
+                    <dd className={t}>{pct(r.chg_pct)}</dd>
+                  </div>
+                  <div>
+                    <dt>盈亏</dt>
+                    <dd>
+                      {r.pnl_pct != null ? (
+                        <span className={Number(r.pnl_pct) >= 0 ? "up" : "down"}>
+                          {pct(r.pnl_pct)}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>仓位</dt>
+                    <dd>{sizingText(r.sizing)}</dd>
+                  </div>
+                </dl>
+                <details className="signal-card-more">
+                  <summary>依据与操作</summary>
+                  <div className="one-liner">{r.reason || "—"}</div>
+                  {r.trigger ? <div className="code">触发：{r.trigger}</div> : null}
+                  <div className="signal-card-chg code">
+                    涨跌额 {signedMoney(r.chg, dig as 2 | 3)}
+                  </div>
+                  <RowActions row={r} onAsk={onAsk} onOpen={onOpen} />
+                </details>
+              </article>
+            );
+          })
+        )}
+      </div>
     </div>
   );
 }
@@ -558,13 +647,12 @@ export function WatchView({ onAsk }: Props) {
               </div>
             </div>
             <div className="stat">
-              <div className="label">门控</div>
+              <div className="label">{GATE_SECTION_LABEL}</div>
               <div className="value">
-                <span
-                  className={`pill gate-${board?.liquidity_gate || watch?.liquidity_gate || ""}`}
-                >
-                  {board?.liquidity_gate || watch?.liquidity_gate || "—"}
-                </span>
+                <LiquidityGatePill
+                  gate={board?.liquidity_gate || watch?.liquidity_gate}
+                  mode="compact"
+                />
               </div>
             </div>
             <div className="stat">

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { api } from "@/api/client";
 import { dailyActionClass, tone } from "@/lib/format";
+import { GATE_SECTION_LABEL, gateToneLabel } from "@/lib/liquidityGate";
 
 type MetaItem = { label: string; value: string };
 
@@ -167,7 +168,10 @@ export function DailyView({ runMode }: Props) {
             <MetaRow
               items={[
                 { label: "日期", value: alert.as_of || alertAsOf || "—" },
-                { label: "门控", value: alert.liquidity_gate || "—" },
+                {
+                  label: GATE_SECTION_LABEL,
+                  value: gateToneLabel(alert.liquidity_gate),
+                },
                 { label: "推送", value: notify ? "是" : "否" },
                 {
                   label: "落盘",
@@ -241,7 +245,7 @@ export function DailyView({ runMode }: Props) {
                     className={`daily-item ${d.n_alert_changes ? "warn" : "ok"}`}
                   >
                     <div className="t">
-                      {d.as_of || "—"} · 门控 {d.gate || "—"}
+                      {d.as_of || "—"} · {GATE_SECTION_LABEL} {gateToneLabel(d.gate)}
                     </div>
                     <div className="m">
                       变化 {String(d.n_alert_changes ?? 0)} · {flags}
@@ -265,7 +269,10 @@ export function DailyView({ runMode }: Props) {
           <MetaRow
             items={[
               { label: "日期", value: ledger.as_of || ledgerAsOf || "—" },
-              { label: "门控", value: ledger.liquidity_gate || "—" },
+              {
+                label: GATE_SECTION_LABEL,
+                value: gateToneLabel(ledger.liquidity_gate),
+              },
               { label: "模式", value: ledger.mode || "—" },
             ]}
           />
@@ -312,7 +319,9 @@ export function DailyView({ runMode }: Props) {
                         </div>
                       </td>
                       <td>
-                        <span className={`pill ${dailyActionClass(act)}`}>{act}</span>
+                        <span className={`pill whitespace-nowrap ${dailyActionClass(act)}`}>
+                          {act}
+                        </span>
                       </td>
                       <td>{r.cost != null ? Number(r.cost).toFixed(3) : "—"}</td>
                       <td>{r.last != null ? Number(r.last).toFixed(3) : "—"}</td>
@@ -320,7 +329,7 @@ export function DailyView({ runMode }: Props) {
                         {pnl == null ? "—" : `${pnl.toFixed(2)}%`}
                       </td>
                       <td>{r.shares != null ? String(r.shares) : "—"}</td>
-                      <td>{r.confidence || "—"}</td>
+                      <td className="whitespace-nowrap">{r.confidence || "—"}</td>
                     </tr>
                   );
                 })

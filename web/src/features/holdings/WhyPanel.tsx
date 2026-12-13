@@ -1,4 +1,5 @@
 import { X } from "lucide-react";
+import { LiquidityGatePill } from "@/components/LiquidityGatePill";
 import { actionClass, priceBandText } from "@/lib/format";
 import type { Evidence, HoldingRow } from "./types";
 
@@ -58,12 +59,12 @@ export function WhyPanel({ row, onClose, onAsk, onVerify }: Props) {
           <h3>
             {row.name || row.code} · {sig.action || "观望"}
           </h3>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-            <span className={`pill ${actionClass(sig.action)}`}>{sig.action || "观望"}</span>
-            <span className="pill">置信 {sig.confidence || "—"}</span>
-            <span className={`pill gate-${sig.liquidity_gate || ""}`}>
-              门控 {sig.liquidity_gate || "—"}
+          <div className="signal-badges" style={{ marginBottom: 8 }}>
+            <span className={`pill whitespace-nowrap ${actionClass(sig.action)}`}>
+              {sig.action || "观望"}
             </span>
+            <span className="pill whitespace-nowrap">置信 {sig.confidence || "—"}</span>
+            <LiquidityGatePill gate={sig.liquidity_gate} mode="full" />
           </div>
           <p style={{ margin: 0, fontSize: "0.9rem" }}>{sig.one_liner || ""}</p>
           <div className="sec">

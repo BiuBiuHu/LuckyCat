@@ -1,3 +1,4 @@
+import { GATE_SECTION_LABEL, gateToneLabel } from "@/lib/liquidityGate";
 import type { ChatResult } from "./types";
 
 type Props = {
@@ -27,8 +28,8 @@ export function ReportCard({ result, onOpenSide, onVerify }: Props) {
       ) : null}
       <h3 className="title">{report.title || "研究报告"}</h3>
       <p className="sub">
-        已推到右侧栏 · {report.filename || ""} · 意图 {result.intent || ""} · 门控{" "}
-        {result.summary?.gate || "—"}
+        已推到右侧栏 · {report.filename || ""} · 意图 {result.intent || ""} ·{" "}
+        {GATE_SECTION_LABEL} {gateToneLabel(result.summary?.gate)}
       </p>
       <div className="report-actions">
         <button type="button" className="btn" onClick={onOpenSide}>
