@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "environment": "production",
-  "status": "worktrees-cleaned",
+  "status": "complete",
   "candidateCommit": "ca89c8eb9ef05cec6e535b89f864994424185fda",
   "userVisibleChange": true,
   "behaviorId": "python-email-login-owner-preserved-20261213",
