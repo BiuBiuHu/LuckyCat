@@ -212,9 +212,10 @@ def execute_tool(
     *,
     context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """执行工具。context 可含 owner / image_session_id / image_recognize_calls。"""
+    """执行工具。context 可含 owner / image_session_id / image_recognize_calls / schedule_trigger。"""
     args = arguments or {}
     ctx = context or {}
+    schedule_trigger = bool(ctx.get("schedule_trigger"))
     if name == "beijing_clock":
         return tool_beijing_clock()
     if name == "trading_day":
@@ -238,6 +239,8 @@ def execute_tool(
             ctx["image_recognize_calls"] = int(out.get("call_count") or calls)
         return out
     if name == "update_portfolio":
+        if schedule_trigger:
+            return {"ok": False, "error": "定时任务触发上下文禁止修改持仓"}
         from .portfolio_tools import tool_update_portfolio
 
         owner = str(ctx.get("owner") or "").strip()
@@ -253,10 +256,42 @@ def execute_tool(
             reason=str(args.get("reason") or ""),
         )
     if name == "undo_portfolio":
+        if schedule_trigger:
+            return {"ok": False, "error": "定时任务触发上下文禁止撤销持仓"}
         from .portfolio_tools import tool_undo_portfolio
 
         owner = str(ctx.get("owner") or "").strip()
         if not owner:
             return {"ok": False, "error": "未绑定用户，无法撤销持仓"}
         return tool_undo_portfolio(owner=owner)
+    if name == "list_capabilities":
+        from .schedule_tools import tool_list_capabilities
+
+        owner = str(ctx.get("owner") or "").strip()
+        return tool_list_capabilities(owner, args)
+    if name == "schedule_task":
+        from .schedule_tools import tool_schedule_task
+
+        owner = str(ctx.get("owner") or "").strip()
+        if not owner:
+            return {"ok": False, "error": "未绑定用户"}
+        if schedule_trigger:
+            return {"ok": False, "error": "定时触发上下文不可再创建任务"}
+        return tool_schedule_task(owner, args)
+    if name == "list_tasks":
+        from .schedule_tools import tool_list_tasks
+
+        owner = str(ctx.get("owner") or "").strip()
+        if not owner:
+            return {"ok": False, "error": "未绑定用户"}
+        return tool_list_tasks(owner, args)
+    if name == "cancel_task":
+        from .schedule_tools import tool_cancel_task
+
+        owner = str(ctx.get("owner") or "").strip()
+        if not owner:
+            return {"ok": False, "error": "未绑定用户"}
+        if schedule_trigger:
+            return {"ok": False, "error": "定时触发上下文不可取消任务"}
+        return tool_cancel_task(owner, args)
     return {"error": f"未知工具 {name}"}

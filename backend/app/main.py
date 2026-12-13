@@ -1148,6 +1148,266 @@ def api_watch_run(request: Request, body: WatchRunBody) -> dict[str, Any]:
             _WATCH_RUN_BUSY.discard(tenant_id)
 
 
+# ----- 用户定时任务（挂 capabilities；游客禁用）-----
+
+
+class ScheduleTaskCreateBody(BaseModel):
+    title: str = ""
+    kind: str
+    capability_id: str
+    params: dict[str, Any] = Field(default_factory=dict)
+    schedule: dict[str, Any] = Field(default_factory=dict)
+    # 便捷字段（与顾问工具对齐；也可全部塞进 schedule）
+    time: str | None = None
+    slot: str | None = None
+    at: str | None = None
+    code: str | None = None
+    price: float | None = None
+    op: str | None = None
+
+
+class ScheduleTaskUpdateBody(BaseModel):
+    title: str | None = None
+    capability_id: str | None = None
+    params: dict[str, Any] | None = None
+    schedule: dict[str, Any] | None = None
+    status: str | None = None
+    time: str | None = None
+    slot: str | None = None
+    at: str | None = None
+    code: str | None = None
+    price: float | None = None
+    op: str | None = None
+
+
+def _schedule_owner(request: Request) -> str:
+    _forbid_guest(request, "使用定时任务")
+    return str(getattr(request.state, "user_id", None) or tenant.current_id())
+
+
+def _merge_schedule_fields(
+    kind: str,
+    schedule: dict[str, Any] | None,
+    *,
+    time: str | None = None,
+    slot: str | None = None,
+    at: str | None = None,
+    code: str | None = None,
+    price: float | None = None,
+    op: str | None = None,
+) -> dict[str, Any]:
+    sched = dict(schedule or {})
+    if time:
+        sched["time"] = time
+    if slot:
+        sched["slot"] = slot
+    if at:
+        sched["at"] = at
+    if code:
+        sched["code"] = code
+    if price is not None:
+        sched["price"] = price
+    if op:
+        sched["op"] = op
+    if kind == "trading_day_time" and not sched.get("time") and not sched.get("slot"):
+        # 盘前能力默认 09:00 由 store / 工具侧处理；API 层留给调用方显式传
+        pass
+    return sched
+
+
+def _schedule_http(out: dict[str, Any]) -> dict[str, Any]:
+    if not out.get("ok"):
+        raise HTTPException(400, out.get("error") or "操作失败")
+    return out
+
+
+@app.get("/api/schedule/capabilities")
+def api_schedule_capabilities(request: Request) -> dict[str, Any]:
+    """可挂定时任务的能力列表（只读摘要）。"""
+    _forbid_guest(request, "查看定时能力")
+    from luckycat.capabilities import list_capability_summaries
+
+    rows = list_capability_summaries(for_agent=True)
+    return {"ok": True, "capabilities": rows}
+
+
+@app.get("/api/schedule/tasks")
+def api_schedule_tasks_list(request: Request, status: str | None = None) -> dict[str, Any]:
+    """列出当前用户定时任务（默认不含已取消）。"""
+    owner = _schedule_owner(request)
+    from luckycat import schedule_store as store
+
+    include_cancelled = (status or "").strip().lower() == "all"
+    st = None if include_cancelled or not status else status.strip()
+    if include_cancelled:
+        tasks = store.list_tasks(owner=owner, include_cancelled=True)
+    elif st:
+        tasks = store.list_tasks(owner=owner, status=st)
+    else:
+        tasks = store.list_tasks(owner=owner, status=None, include_cancelled=False)
+    return {"ok": True, "tasks": tasks, "count": len(tasks)}
+
+
+@app.post("/api/schedule/tasks")
+def api_schedule_tasks_create(request: Request, body: ScheduleTaskCreateBody) -> dict[str, Any]:
+    owner = _schedule_owner(request)
+    from luckycat import schedule_store as store
+
+    kind = (body.kind or "").strip()
+    cid = (body.capability_id or "").strip()
+    if kind == "premarket_review":  # 容错：有人把能力 id 填到 kind
+        raise HTTPException(400, "kind 须为 trading_day_time / one_shot / price_alert")
+    sched = _merge_schedule_fields(
+        kind,
+        body.schedule,
+        time=body.time,
+        slot=body.slot,
+        at=body.at,
+        code=body.code,
+        price=body.price,
+        op=body.op,
+    )
+    if kind == "trading_day_time" and not sched.get("time") and not sched.get("slot"):
+        if cid == "premarket_review":
+            try:
+                from luckycat.premarket_review import SUGGESTED_DEFAULT_TIME
+
+                sched["time"] = SUGGESTED_DEFAULT_TIME
+            except Exception:  # noqa: BLE001
+                sched["time"] = "09:00"
+        elif cid == "closing_review":
+            sched["slot"] = "after_close"
+    if kind == "price_alert":
+        cid = cid or "price_alert"
+    out = store.create_task(
+        owner=owner,
+        title=(body.title or "").strip(),
+        kind=kind,
+        schedule=sched,
+        capability_id=cid,
+        params=dict(body.params or {}),
+    )
+    return _schedule_http(out)
+
+
+@app.get("/api/schedule/tasks/{task_id}")
+def api_schedule_task_get(request: Request, task_id: str) -> dict[str, Any]:
+    owner = _schedule_owner(request)
+    from luckycat import schedule_store as store
+
+    task = store.get_task(owner=owner, task_id=_safe_id(task_id, "task_id"))
+    if not task or task.get("status") == "cancelled":
+        # 已取消仍可读详情（便于审计）；不存在才 404
+        if not task:
+            raise HTTPException(404, "任务不存在")
+    return {"ok": True, "task": task}
+
+
+@app.put("/api/schedule/tasks/{task_id}")
+def api_schedule_task_update(
+    request: Request, task_id: str, body: ScheduleTaskUpdateBody
+) -> dict[str, Any]:
+    owner = _schedule_owner(request)
+    from luckycat import schedule_store as store
+
+    tid = _safe_id(task_id, "task_id")
+    existing = store.get_task(owner=owner, task_id=tid)
+    if not existing:
+        raise HTTPException(404, "任务不存在")
+    kind = existing.get("kind") or ""
+    sched = None
+    if any(
+        x is not None
+        for x in (body.schedule, body.time, body.slot, body.at, body.code, body.price, body.op)
+    ):
+        base = dict(body.schedule) if body.schedule is not None else dict(existing.get("schedule") or {})
+        sched = _merge_schedule_fields(
+            kind,
+            base,
+            time=body.time,
+            slot=body.slot,
+            at=body.at,
+            code=body.code,
+            price=body.price,
+            op=body.op,
+        )
+    out = store.update_task(
+        owner=owner,
+        task_id=tid,
+        title=body.title,
+        schedule=sched,
+        capability_id=body.capability_id,
+        params=body.params,
+        status=body.status,
+    )
+    return _schedule_http(out)
+
+
+@app.post("/api/schedule/tasks/{task_id}/pause")
+def api_schedule_task_pause(request: Request, task_id: str) -> dict[str, Any]:
+    owner = _schedule_owner(request)
+    from luckycat import schedule_store as store
+
+    return _schedule_http(
+        store.update_task(owner=owner, task_id=_safe_id(task_id, "task_id"), status="paused")
+    )
+
+
+@app.post("/api/schedule/tasks/{task_id}/resume")
+def api_schedule_task_resume(request: Request, task_id: str) -> dict[str, Any]:
+    owner = _schedule_owner(request)
+    from luckycat import schedule_store as store
+
+    return _schedule_http(
+        store.update_task(owner=owner, task_id=_safe_id(task_id, "task_id"), status="active")
+    )
+
+
+@app.delete("/api/schedule/tasks/{task_id}")
+def api_schedule_task_delete(request: Request, task_id: str) -> dict[str, Any]:
+    owner = _schedule_owner(request)
+    from luckycat import schedule_store as store
+
+    return _schedule_http(store.cancel_task(owner=owner, task_id=_safe_id(task_id, "task_id")))
+
+
+@app.post("/api/schedule/tasks/{task_id}/run")
+def api_schedule_task_run(request: Request, task_id: str) -> dict[str, Any]:
+    """立即运行一次（写入 runs；不依赖日历到期）。"""
+    import uuid
+
+    owner = _schedule_owner(request)
+    from luckycat import schedule_store as store
+    from luckycat.scheduler import execute_task
+
+    tid = _safe_id(task_id, "task_id")
+    task = store.get_task(owner=owner, task_id=tid)
+    if not task:
+        raise HTTPException(404, "任务不存在")
+    if task.get("status") == "cancelled":
+        raise HTTPException(400, "任务已取消")
+    planned = f"manual:{datetime.now(TZ).strftime('%Y%m%dT%H%M%S')}:{uuid.uuid4().hex[:8]}"
+    try:
+        out = execute_task(task, planned_for=planned)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, str(e)[:300]) from e
+    return {"ok": bool(out.get("ok")), "result": out, "planned_for": planned}
+
+
+@app.get("/api/schedule/runs")
+def api_schedule_runs(
+    request: Request,
+    task_id: str | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    owner = _schedule_owner(request)
+    from luckycat import schedule_store as store
+
+    tid = _safe_id(task_id, "task_id") if task_id else None
+    runs = store.list_runs(owner=owner, task_id=tid, limit=limit)
+    return {"ok": True, "runs": runs, "count": len(runs)}
+
+
 @app.get("/api/ledger")
 def api_ledger(as_of: str | None = None) -> dict[str, Any]:
     """阶段 3：纸面台账快照。"""

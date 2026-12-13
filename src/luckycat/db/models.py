@@ -279,3 +279,64 @@ class WatchRun(Base):
     summary: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default="{}")
     force: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     username: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class UserScheduledTask(Base):
+    """用户定时任务（日历/一次性/价格提醒）。按租户 schema 隔离。"""
+
+    __tablename__ = "user_scheduled_tasks"
+    __table_args__ = (
+        Index("ix_user_scheduled_tasks_status_next", "status", "next_run_at"),
+        Index("ix_user_scheduled_tasks_kind_status", "kind", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
+    # 触发层：kind + schedule（trading_day_time / one_shot / price_alert …）
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    schedule: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default="{}")
+    # 能力层：到点调用 capability_id(params)
+    capability_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    params: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default="{}")
+    channels: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default='["weixin","inbox"]')
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="active", index=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    meta: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class UserScheduledTaskRun(Base):
+    """定时任务触发审计；task_id+planned_for 唯一防重复。"""
+
+    __tablename__ = "user_scheduled_task_runs"
+    __table_args__ = (
+        UniqueConstraint("task_id", "planned_for", name="uq_task_run_planned"),
+        Index("ix_user_scheduled_task_runs_owner_started", "owner", "started_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    task_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("user_scheduled_tasks.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    owner: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    planned_for: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="running")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    result_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    conversation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    push: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default="{}")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)

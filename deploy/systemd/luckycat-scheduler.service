@@ -1,0 +1,21 @@
+[Unit]
+Description=LuckyCat user scheduled tasks (calendar; Postgres required)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__DEPLOY_USER__
+WorkingDirectory=/opt/luckycat
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONPATH=/opt/luckycat/src
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/opt/luckycat/.env
+# 进程按 LUCKYCAT_SCHEDULE_TICK_SEC（默认 20s）轮询到期日历任务；价格提醒由 luckycat-watch 评估
+ExecStart=/opt/luckycat/.venv/bin/python -m luckycat schedule-loop
+Restart=always
+RestartSec=15
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

@@ -187,6 +187,44 @@
 .daily-md h1, .daily-md h2, .daily-md h3 {
   font-family: var(--font-display); margin: 0.45em 0 0.3em;
 }
+.schedule-panel .schedule-head-actions,
+.schedule-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.schedule-failed {
+  color: var(--bad, #b42318);
+}
+.schedule-row-failed td {
+  background: rgba(253, 236, 235, 0.55);
+}
+.schedule-run-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.schedule-select {
+  width: 100%;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+  background: #fff;
+  padding: 8px 10px;
+  font-size: 0.9rem;
+  color: var(--ink, #111);
+}
+.schedule-form .hint {
+  margin: 0;
+}
+
 @media (max-width: 980px) {
   .daily-grid { grid-template-columns: 1fr; }
 }

@@ -1193,10 +1193,21 @@ def _run_locked(
         follow_codes = []
 
     codes = [str(p["code"]) for p in positions]
+    price_alert_codes: list[str] = []
+    try:
+        from .schedule_store import list_active_price_alerts
+
+        price_alert_codes = [
+            str((t.get("schedule") or {}).get("code") or "")
+            for t in list_active_price_alerts(owner=tenant.current_id())
+            if (t.get("schedule") or {}).get("code")
+        ]
+    except Exception:  # noqa: BLE001
+        price_alert_codes = []
     payload = quote_fetcher(
         list(
             dict.fromkeys(
-                codes + [s["proxy"] for s in sectors] + follow_codes
+                codes + [s["proxy"] for s in sectors] + follow_codes + price_alert_codes
             )
         )
     )
@@ -1293,6 +1304,26 @@ def _run_locked(
     alerts_written.extend(buy_out.get("alerts") or [])
     pushes.extend(buy_out.get("pushes") or [])
 
+    # 用户价格提醒（并入盯盘轮询，不单独扫）
+    schedule_price_hits = 0
+    if notify:
+        try:
+            from .scheduler import process_price_hits
+
+            for r in process_price_hits(tenant.current_id(), quotes):
+                schedule_price_hits += 1
+                if isinstance(r.get("push"), dict):
+                    pushes.append(r["push"])
+                alerts_written.append(
+                    {
+                        "dedupe_key": f"schedule_price:{r.get('run_id')}",
+                        "action": "价格提醒",
+                        "ok": r.get("ok"),
+                    }
+                )
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"价格提醒: {type(e).__name__}: {str(e)[:120]}")
+
     _retry_pending(
         state,
         cfg,
@@ -1338,6 +1369,7 @@ def _run_locked(
         "llm_calls_today": state["llm_calls_today"],
         "alerts": alerts_written,
         "pushes": pushes,
+        "schedule_price_hits": schedule_price_hits,
         "wechat_configured": wechat_configured(),
         "errors": errors,
     }

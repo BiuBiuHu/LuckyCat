@@ -34,20 +34,24 @@ cleanup() {
 trap cleanup EXIT
 
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new -p "$PORT")
+# scp 用 -P 指定端口（-p 是保留时间戳，会把端口号当成路径）
+SCP_OPTS=(-o StrictHostKeyChecking=accept-new -P "$PORT")
 if [[ -n "${LUCKYCAT_SSH_PRIVATE_KEY:-}" ]]; then
   TMP_KEY="$(mktemp)"
   printf '%s\n' "$LUCKYCAT_SSH_PRIVATE_KEY" >"$TMP_KEY"
   chmod 600 "$TMP_KEY"
   SSH_OPTS+=(-i "$TMP_KEY")
+  SCP_OPTS+=(-i "$TMP_KEY")
 elif [[ -n "${LUCKYCAT_SSH_IDENTITY_FILE:-}" ]]; then
   SSH_OPTS+=(-i "$LUCKYCAT_SSH_IDENTITY_FILE")
+  SCP_OPTS+=(-i "$LUCKYCAT_SSH_IDENTITY_FILE")
 else
   echo "MISSING_SECRET: LUCKYCAT_SSH_PRIVATE_KEY 或 LUCKYCAT_SSH_IDENTITY_FILE" >&2
   exit 2
 fi
 
 SSH=(ssh "${SSH_OPTS[@]}" "${LUCKYCAT_SSH_USER}@${LUCKYCAT_SSH_HOST}")
-SCP=(scp "${SSH_OPTS[@]}")
+SCP=(scp "${SCP_OPTS[@]}")
 
 echo "==> remote prep $REMOTE_DIR"
 "${SSH[@]}" "sudo mkdir -p '$REMOTE_DIR' && sudo chown -R \$(whoami): '$REMOTE_DIR' && command -v docker >/dev/null"
@@ -64,7 +68,7 @@ tar -C "$ROOT" -czf "$TAR" \
   --exclude='data' \
   --exclude='.env' \
   --exclude='*.pyc' \
-  backend frontend src configs docs docker-compose.yml requirements.txt README.md \
+  backend frontend src configs docs deploy docker-compose.yml requirements.txt README.md \
   alembic alembic.ini scripts tests
 "${SCP[@]}" "$TAR" "${LUCKYCAT_SSH_USER}@${LUCKYCAT_SSH_HOST}:/tmp/luckycat.tgz"
 
