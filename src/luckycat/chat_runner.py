@@ -777,6 +777,65 @@ def run_chat(
     recorder.update_meta(intent=intent, as_of=state.get("as_of"))
 
     try:
+        from .capabilities import ensure_builtin_capabilities_loaded, run_capability
+        from .premarket_review import looks_like_premarket_ask
+
+        if looks_like_premarket_ask(query):
+            _guard()
+            emit(step="premarket_review", status="running", label="盘前复盘")
+            t_pm = time.monotonic()
+            owner = None
+            try:
+                from . import tenant
+
+                owner = tenant.current_id()
+            except Exception:  # noqa: BLE001
+                owner = None
+            from .portfolio_store import primary_owner
+
+            ensure_builtin_capabilities_loaded()
+            pm = run_capability(
+                "premarket_review",
+                owner=owner or primary_owner(),
+                force=False,
+                notify=False,
+                persist=True,
+            )
+            data = pm.get("data") or {}
+            assistant_text = str(pm.get("text") or pm.get("assistant_text") or "盘前复盘完成。")
+            _guard()
+            emit(
+                step="premarket_review",
+                status="done",
+                label="盘前复盘",
+                summary=str(data.get("as_of") or ""),
+                detail=assistant_text[:240],
+                elapsed_ms=int((time.monotonic() - t_pm) * 1000),
+            )
+            elapsed = time.monotonic() - t0
+            emit(step="done", status="done", label="结束", detail="premarket_review")
+            return _finish_ok(
+                {
+                    "ok": True,
+                    "conversation_id": conversation_id,
+                    "intent": "premarket_review",
+                    "capability_id": "premarket_review",
+                    "mode": mode,
+                    "elapsed_s": round(elapsed, 2),
+                    "assistant_text": assistant_text,
+                    "report": None,
+                    "files": list_conversation_files(conversation_id),
+                    "summary": {
+                        "ok": True,
+                        "intent": "premarket_review",
+                        "gate": (data.get("gate_change") or {}).get("to"),
+                        "graph": False,
+                        "as_of": data.get("as_of"),
+                    },
+                    "verify": verify,
+                }
+            )
+
         if intent == "chat":
             _guard()
             emit(step="chat_reply", status="running", label="轻量直答")
