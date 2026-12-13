@@ -73,11 +73,15 @@ def list_conversation_files(conversation_id: str) -> list[dict[str, Any]]:
         return []
     meta_path = d / "meta.json"
     titles: dict[str, str] = {}
+    file_meta: dict[str, Any] = {}
     if meta_path.exists():
         try:
-            titles = (json.loads(meta_path.read_text(encoding="utf-8")) or {}).get("file_titles") or {}
+            raw_meta = json.loads(meta_path.read_text(encoding="utf-8")) or {}
+            titles = raw_meta.get("file_titles") or {}
+            file_meta = raw_meta.get("file_meta") or {}
         except Exception:  # noqa: BLE001
             titles = {}
+            file_meta = {}
     files: list[dict[str, Any]] = []
     for p in sorted(d.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
         if not p.is_file() or p.name in _PROCESS_FILE_NAMES:
@@ -89,9 +93,13 @@ def list_conversation_files(conversation_id: str) -> list[dict[str, Any]]:
             kind = "md"
         else:
             kind = "image"
-        files.append(
-            _file_entry(p, title=titles.get(p.name) or p.name, kind=kind)
-        )
+        entry = _file_entry(p, title=titles.get(p.name) or p.name, kind=kind)
+        extra = file_meta.get(p.name) if isinstance(file_meta, dict) else None
+        if isinstance(extra, dict):
+            for key in ("source", "mime", "original_name", "bytes"):
+                if key in extra and extra[key] is not None:
+                    entry[key] = extra[key]
+        files.append(entry)
     return files
 
 
@@ -434,17 +442,133 @@ def _normalize_chat_images(images: list[dict[str, Any]] | None) -> list[dict[str
     return out
 
 
-def _save_chat_images(cdir: Path, images: list[dict[str, str]]) -> list[str]:
+_MAX_IMAGE_BYTES = 12 * 1024 * 1024
+_ALLOWED_IMAGE_SOURCES = {"web", "wechat"}
+
+
+def _safe_image_basename(name: str | None, ext: str) -> str:
+    base = re.sub(r"[^\w.\-]+", "_", (name or "").strip())[:80]
+    if not base:
+        return f"upload{ext}"
+    if "." not in base:
+        return f"{base}{ext}"
+    return base
+
+
+def save_conversation_image_bytes(
+    conversation_id: str,
+    data: bytes,
+    *,
+    mime: str,
+    name: str | None = None,
+    source: str = "web",
+    index: int = 0,
+    stamp: str | None = None,
+) -> dict[str, Any]:
+    """将图片字节写入会话产物目录，返回附件元数据（供消息 extra / 文件栏）。"""
+    if not data:
+        raise ValueError("空图片")
+    if len(data) > _MAX_IMAGE_BYTES:
+        raise ValueError("图片过大（>12MB）")
+    mime_s = (mime or "image/jpeg").strip().lower()
+    if mime_s not in _IMAGE_EXT:
+        raise ValueError(f"不支持的图片类型：{mime_s}")
+    src = (source or "web").strip().lower()
+    if src not in _ALLOWED_IMAGE_SOURCES:
+        src = "web"
+    cdir = _conv_dir(conversation_id)
+    ext = _IMAGE_EXT[mime_s]
+    stamp_s = stamp or _now().strftime("%Y%m%d-%H%M%S")
+    fname = f"img-{stamp_s}-{int(index)}{ext}"
+    # 防路径穿越：只允许落在 cdir 内的纯文件名
+    if "/" in fname or "\\" in fname or fname.startswith(".") or ".." in fname:
+        raise ValueError("非法文件名")
+    path = cdir / fname
+    path.write_bytes(data)
+    original = _safe_image_basename(name, ext)
+    title = original if original != fname else f"上传图片 {int(index) + 1}"
+    _update_meta(
+        cdir,
+        conversation_id,
+        file_titles={fname: title},
+        file_meta={
+            fname: {
+                "source": src,
+                "mime": mime_s,
+                "original_name": original,
+                "bytes": len(data),
+                "saved_at": _ts(),
+            }
+        },
+    )
+    return {
+        "name": fname,
+        "title": title,
+        "kind": "image",
+        "mime": mime_s,
+        "size": len(data),
+        "source": src,
+        "original_name": original,
+    }
+
+
+def _save_chat_images(
+    conversation_id: str,
+    images: list[dict[str, str]],
+    *,
+    source: str = "web",
+) -> list[dict[str, Any]]:
+    """将 data_url 图片落为会话文件；返回 attachments 列表。"""
     import base64
 
-    saved: list[str] = []
+    saved: list[dict[str, Any]] = []
     stamp = _now().strftime("%Y%m%d-%H%M%S")
     for i, img in enumerate(images):
-        ext = _IMAGE_EXT.get(img.get("mime") or "", ".png")
-        fname = f"img-{stamp}-{i}{ext}"
         _hdr, _, b64 = img["data_url"].partition(",")
-        (cdir / fname).write_bytes(base64.b64decode(b64))
-        saved.append(fname)
+        try:
+            raw = base64.b64decode(b64, validate=False)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError("图片 base64 无效") from e
+        saved.append(
+            save_conversation_image_bytes(
+                conversation_id,
+                raw,
+                mime=str(img.get("mime") or "image/png"),
+                name=str(img.get("name") or ""),
+                source=source,
+                index=i,
+                stamp=stamp,
+            )
+        )
+    return saved
+
+
+def persist_session_images_to_conversation(
+    conversation_id: str,
+    image_session_id: str,
+    *,
+    source: str = "wechat",
+) -> list[dict[str, Any]]:
+    """把临时会话图复制进对话产物目录（微信入站等）。"""
+    from .image_session import get_image_bytes, list_images
+
+    images = list_images(image_session_id)
+    if not images:
+        return []
+    stamp = _now().strftime("%Y%m%d-%H%M%S")
+    saved: list[dict[str, Any]] = []
+    for i, row in enumerate(images[:3]):
+        raw, mime, meta = get_image_bytes(image_session_id, str(row.get("id") or "") or None)
+        att = save_conversation_image_bytes(
+            conversation_id,
+            raw,
+            mime=mime,
+            name=str(meta.get("name") or row.get("name") or "weixin.png"),
+            source=source,
+            index=i,
+            stamp=stamp,
+        )
+        saved.append(att)
     return saved
 
 
@@ -513,15 +637,20 @@ def run_chat(
         query = "请识别附图中的持仓/行情信息；若要更新我的持仓，先确认再写入。"
     chat_owner = (owner or "").strip() or None
     image_session_id: str | None = None
+    saved_attachments: list[dict[str, Any]] = []
     if norm_images:
+        # 先落盘为会话文件（本对话文件 / 气泡预览），再写入临时会话供本轮识图
+        saved_attachments = _save_chat_images(conversation_id, norm_images, source="web")
         from .image_session import create_session, put_data_url
 
         image_session_id = create_session(prefix=f"chat-{conversation_id}")
-        for im in norm_images:
+        for i, im in enumerate(norm_images):
+            artifact = saved_attachments[i]["name"] if i < len(saved_attachments) else None
             put_data_url(
                 image_session_id,
                 im["data_url"],
                 name=str(im.get("name") or "upload.png"),
+                artifact=artifact,
             )
 
     symbols = _extract_codes(query)
@@ -534,12 +663,29 @@ def run_chat(
         model=cfg.get("model") if mode == "llm" else None,
         query=query,
         verify=verify,
-        extra_meta={"has_images": bool(norm_images), "n_images": len(norm_images)},
+        extra_meta={
+            "has_images": bool(norm_images),
+            "n_images": len(norm_images),
+            "attachments": [a.get("name") for a in saved_attachments],
+        },
     )
     user_log = query
     if norm_images:
         user_log = f"{query}\n\n[附图片 ×{len(norm_images)}]"
-    append_message(conversation_id, role="user", content=user_log, run_id=recorder.run_id)
+    user_extra: dict[str, Any] | None = None
+    if saved_attachments:
+        user_extra = {
+            "attachments": saved_attachments,
+            "has_images": True,
+            "channel": "web",
+        }
+    append_message(
+        conversation_id,
+        role="user",
+        content=user_log,
+        run_id=recorder.run_id,
+        extra=user_extra,
+    )
     link_run_to_conversation(conversation_id, recorder.run_id)
 
     def _cancelled() -> bool:
@@ -575,7 +721,14 @@ def run_chat(
             )
 
     def _finish_ok(result: dict[str, Any], *, artifacts: dict[str, Any] | None = None) -> dict[str, Any]:
-        result = {**result, "run_id": recorder.run_id}
+        result = {
+            **result,
+            "run_id": recorder.run_id,
+            "conversation_id": conversation_id,
+        }
+        if saved_attachments:
+            result.setdefault("attachments", saved_attachments)
+            result.setdefault("files", list_conversation_files(conversation_id))
         append_message(
             conversation_id,
             role="assistant",
@@ -633,14 +786,15 @@ def run_chat(
     )
     _guard()
 
-    # 图片走会话临时目录 + outer image_recognize 工具（最多 3 轮）；不再把原图永久落进会话
+    # 图片已落会话文件；本轮识图仍用临时 session，结束后销毁临时目录
     if norm_images:
+        names = ", ".join(a.get("name") or "" for a in saved_attachments) or image_session_id or ""
         emit(
             step="vision",
             status="done",
             label="图片入会话",
-            summary=f"{len(norm_images)} 张临时图 · 将由 image_recognize 处理",
-            detail=image_session_id or "",
+            summary=f"{len(norm_images)} 张已保存 · image_recognize 将引用会话文件",
+            detail=names,
         )
         _guard()
 
@@ -1118,7 +1272,12 @@ def run_chat(
         raise
 
 
-def _update_meta(cdir: Path, conversation_id: str, file_titles: dict[str, str]) -> None:
+def _update_meta(
+    cdir: Path,
+    conversation_id: str,
+    file_titles: dict[str, str] | None = None,
+    file_meta: dict[str, dict[str, Any]] | None = None,
+) -> None:
     meta_path = cdir / "meta.json"
     meta: dict[str, Any] = {}
     if meta_path.exists():
@@ -1127,12 +1286,20 @@ def _update_meta(cdir: Path, conversation_id: str, file_titles: dict[str, str]) 
         except Exception:  # noqa: BLE001
             meta = {}
     titles = dict(meta.get("file_titles") or {})
-    titles.update(file_titles)
+    if file_titles:
+        titles.update(file_titles)
+    meta_files = dict(meta.get("file_meta") or {})
+    if file_meta:
+        for k, v in file_meta.items():
+            prev = dict(meta_files.get(k) or {})
+            prev.update(v)
+            meta_files[k] = prev
     meta.update(
         {
             "conversation_id": conversation_id,
             "updated_at": _ts(),
             "file_titles": titles,
+            "file_meta": meta_files,
         }
     )
     _write_json(meta_path, meta)

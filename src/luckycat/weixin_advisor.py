@@ -653,13 +653,24 @@ def _weixin_fast_answer(
     return f"按你的问题，先给你持仓事实：\n{facts}", "holdings_facts", meta
 
 
-def _persist_turn(conversation_id: str, *, user: str, assistant: str, extra: dict[str, Any]) -> None:
+def _persist_turn(
+    conversation_id: str,
+    *,
+    user: str,
+    assistant: str,
+    extra: dict[str, Any],
+    attachments: list[dict[str, Any]] | None = None,
+) -> None:
     """落盘 messages.ndjson；DB 尽力而为（避免缺 sqlalchemy / 重复写文件）。"""
     d = paths.INTERNAL / "conversations" / conversation_id
     d.mkdir(parents=True, exist_ok=True)
     path = d / "messages.ndjson"
+    user_extra: dict[str, Any] = {"channel": "weixin"}
+    if attachments:
+        user_extra["attachments"] = attachments
+        user_extra["has_images"] = True
     rows = [
-        ("user", user, {"channel": "weixin"}),
+        ("user", user, user_extra),
         ("assistant", assistant, {"channel": "weixin", **extra}),
     ]
     for role, content, ex in rows:
@@ -728,12 +739,28 @@ def _run_weixin_advisor_body(
 
     cid = weixin_conversation_id(owner)
     _ensure_conv_meta(cid, owner)
+    saved_attachments: list[dict[str, Any]] = []
+    if has_images and image_session_id:
+        try:
+            from .chat_runner import persist_session_images_to_conversation
+            from .image_session import set_artifacts
+
+            saved_attachments = persist_session_images_to_conversation(
+                cid, image_session_id, source="wechat"
+            )
+            set_artifacts(
+                image_session_id,
+                [str(a.get("name") or "") for a in saved_attachments],
+            )
+        except Exception:  # noqa: BLE001
+            saved_attachments = []
     history = load_recent_history(cid)
     pending = get_pending_portfolio_update(cid)
     mode = _chat_mode()
     timing["mode"] = mode
     timing["query_preview"] = query[:80]
     timing["has_images"] = has_images
+    timing["n_saved_images"] = len(saved_attachments)
     timing["conversation_id"] = cid
     timing["history_msgs"] = len(history)
     timing["has_pending"] = bool(pending)
@@ -754,7 +781,16 @@ def _run_weixin_advisor_body(
         timing["outer_s"] = round(time.monotonic() - t_outer, 3)
         timing["path"] = "outer_failed"
         reply = format_advisor_reply(f"分析失败：{str(e)[:160]}")
-        _persist_turn(cid, user=query, assistant=reply, extra={"error": str(e)[:200]})
+        fail_user = query
+        if saved_attachments:
+            fail_user = f"{query}\n[附图]"
+        _persist_turn(
+            cid,
+            user=fail_user,
+            assistant=reply,
+            attachments=saved_attachments or None,
+            extra={"error": str(e)[:200]},
+        )
         timing["total_s"] = round(time.monotonic() - t0, 3)
         log_latency(timing)
         return {
@@ -850,6 +886,7 @@ def _run_weixin_advisor_body(
         cid,
         user=user_log,
         assistant=reply,
+        attachments=saved_attachments or None,
         extra={
             "intent": outer.get("intent"),
             "path": path,

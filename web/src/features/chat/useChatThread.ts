@@ -84,7 +84,18 @@ export function useChatThread({
       const openedAt = Date.now();
       try {
         const data = await api<{
-          messages: { role: string; content?: string; run_id?: string }[];
+          messages: {
+            role: string;
+            content?: string;
+            run_id?: string;
+            attachments?: {
+              name: string;
+              title?: string;
+              kind?: string;
+              mime?: string;
+              source?: string;
+            }[];
+          }[];
         }>(`/api/conversations/${encodeURIComponent(cid)}/messages`);
         const msgs = data.messages || [];
         const savedSignals = new Map<string, Record<string, SignalCard & { run_id?: string }>>();
@@ -116,10 +127,20 @@ export function useChatThread({
         const built: ThreadMessage[] = await Promise.all(
           msgs.map(async (m) => {
             if (m.role === "user") {
+              const attachments = (m.attachments || [])
+                .filter((a) => a && a.name)
+                .map((a) => ({
+                  name: a.name,
+                  title: a.title,
+                  kind: a.kind || "image",
+                  mime: a.mime,
+                  source: a.source,
+                }));
               return {
                 id: uid("u"),
                 role: "user" as const,
                 content: m.content || "",
+                attachments: attachments.length ? attachments : undefined,
               };
             }
             const id = uid("a");
@@ -230,13 +251,23 @@ export function useChatThread({
       setOpening(false);
       setThreadError("");
       setLastQuery(message);
+      const userMsgId = uid("u");
       if (!opts.skipUserBubble) {
+        const attachments = images.map((img, i) => ({
+          name: img.name || `upload-${i + 1}`,
+          title: img.name || `上传图片 ${i + 1}`,
+          kind: "image",
+          mime: img.mime,
+          source: "web",
+          preview_url: img.data_url,
+        }));
         setMessages((prev) => [
           ...prev,
           {
-            id: uid("u"),
+            id: userMsgId,
             role: "user",
             content: message || `（附图 ×${images.length}）`,
+            attachments: attachments.length ? attachments : undefined,
           },
         ]);
       }
@@ -440,6 +471,23 @@ export function useChatThread({
           if (firstTokenMs != null) result.first_token_ms = firstTokenMs;
           result.wall_s = wall;
           if (result.conversation_id) setConversationFromStream(result.conversation_id);
+          if (result.attachments?.length) {
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.role !== "user" || m.id !== userMsgId) return m;
+                return {
+                  ...m,
+                  attachments: result.attachments!.map((a) => ({
+                    name: a.name,
+                    title: a.title || a.name,
+                    kind: a.kind || "image",
+                    mime: a.mime,
+                    source: a.source || "web",
+                  })),
+                };
+              })
+            );
+          }
           patchAssistant(assistantId, {
             live: false,
             showCancel: false,

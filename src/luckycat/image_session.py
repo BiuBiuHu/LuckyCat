@@ -73,6 +73,7 @@ def put_image(
     data: bytes,
     mime: str = "image/jpeg",
     name: str | None = None,
+    artifact: str | None = None,
 ) -> dict[str, Any]:
     if not data:
         raise ValueError("空图片")
@@ -99,7 +100,7 @@ def put_image(
             except Exception:  # noqa: BLE001
                 meta = {}
         images = list(meta.get("images") or [])
-        row = {
+        row: dict[str, Any] = {
             "id": img_id,
             "path": path.name,
             "mime": mime,
@@ -107,6 +108,9 @@ def put_image(
             "bytes": len(data),
             "created_at": time.time(),
         }
+        art = (artifact or "").strip()
+        if art and "/" not in art and "\\" not in art and not art.startswith("."):
+            row["artifact"] = art[:120]
         images.append(row)
         meta.update(
             {
@@ -119,7 +123,13 @@ def put_image(
     return row
 
 
-def put_data_url(session_id: str, data_url: str, *, name: str | None = None) -> dict[str, Any]:
+def put_data_url(
+    session_id: str,
+    data_url: str,
+    *,
+    name: str | None = None,
+    artifact: str | None = None,
+) -> dict[str, Any]:
     url = (data_url or "").strip()
     if not url.startswith("data:image/") or ";base64," not in url:
         raise ValueError("仅支持 data:image/*;base64")
@@ -129,7 +139,7 @@ def put_data_url(session_id: str, data_url: str, *, name: str | None = None) -> 
         raw = base64.b64decode(b64, validate=False)
     except Exception as e:  # noqa: BLE001
         raise ValueError("图片 base64 无效") from e
-    return put_image(session_id, data=raw, mime=mime, name=name)
+    return put_image(session_id, data=raw, mime=mime, name=name, artifact=artifact)
 
 
 def list_images(session_id: str) -> list[dict[str, Any]]:
@@ -169,6 +179,29 @@ def as_data_url(session_id: str, image_id: str | None = None) -> str:
     raw, mime, _ = get_image_bytes(session_id, image_id)
     b64 = base64.b64encode(raw).decode("ascii")
     return f"data:{mime};base64,{b64}"
+
+
+def set_artifacts(session_id: str, artifacts: list[str]) -> None:
+    """按顺序给会话图写入 artifact（会话产物文件名），供识图工具引用。"""
+    import json
+
+    meta_path = session_dir(session_id) / "meta.json"
+    if not meta_path.exists():
+        return
+    with _lock:
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001
+            return
+        images = list(meta.get("images") or [])
+        for i, it in enumerate(images):
+            if i >= len(artifacts):
+                break
+            art = (artifacts[i] or "").strip()
+            if art and "/" not in art and "\\" not in art and not art.startswith("."):
+                it["artifact"] = art[:120]
+        meta["images"] = images
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
 
 def destroy_session(session_id: str) -> None:
